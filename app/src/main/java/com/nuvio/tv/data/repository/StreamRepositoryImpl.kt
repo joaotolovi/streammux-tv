@@ -1269,9 +1269,12 @@ class StreamRepositoryImpl @Inject constructor(
 
         return when (val result = safeAddonApiCall(context, timeoutMs) { api.getStreams(streamUrl) }) {
             is NetworkResult.Success -> {
-                val streams = result.data.streams?.map { 
+                val answer = result.data.streams?.map { 
                     it.toDomain(resolvedAddonName, addonLogo).withoutEngineOnlyFields(usenetSourceSettings.available) 
                 } ?: emptyList()
+                val streams = stream.streammux.tv.PlanState.hear(streamUrl, answer) {
+                    fetchStreamsFromAddon(addon, type, videoId, timeoutMs)
+                }
                 Log.d(TAG, "Streams success addon=$resolvedAddonName count=${streams.size} url=${streamUrl.redactLinksForLog()}")
                 NetworkResult.Success(streams)
             }

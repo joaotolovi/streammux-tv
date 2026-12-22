@@ -1,5 +1,6 @@
 package stream.streammux.tv
 
+import com.nuvio.tv.BuildConfig
 import com.nuvio.tv.core.build.AppFeaturePolicy
 import com.nuvio.tv.core.deeplink.DeepLinkParser
 import com.nuvio.tv.data.local.PlayerSettings
@@ -7,6 +8,7 @@ import com.nuvio.tv.data.local.StreamAutoPlayMode
 import com.nuvio.tv.data.local.resolveExperienceMode
 import com.nuvio.tv.domain.model.AppTheme
 import com.nuvio.tv.domain.model.ExperienceMode
+import com.nuvio.tv.domain.model.Stream
 import com.nuvio.tv.ui.screens.settings.SettingsCategory
 import com.nuvio.tv.ui.screens.settings.visibleSettingsCategories
 import org.junit.Assert.assertEquals
@@ -95,4 +97,27 @@ class StreamMuxHooksTest {
         assertEquals("TV da Joana", DeviceHeaders.headerText("TV da Joaná\n"))
         assertEquals("Android TV", DeviceHeaders.headerText("テレビ"))
     }
+
+    @Test
+    fun `without a plan the search says so and offers nothing`() {
+        val ours = BuildConfig.STREAMMUX_API_URL.trimEnd('/')
+        val refusal = listOf(offer(externalUrl = "$ours/account?upgrade=1"))
+        val film = listOf(offer(url = "$ours/mux/1/playlist.m3u8"))
+
+        assertEquals(refusal, PlanState.hear("https://example.com/stream/movie/tt1.json", refusal) {})
+        assertNull(PlanState.missing.value)
+
+        assertTrue(PlanState.hear("$ours/stremio/a/b/stream/movie/tt1.json", refusal) {}.isEmpty())
+        assertEquals(false, PlanState.missing.value?.managed)
+        PlanState.hear("$ours/managed/a/b/stream/movie/tt1.json", refusal) {}
+        assertEquals(true, PlanState.missing.value?.managed)
+
+        assertEquals(film, PlanState.hear("$ours/stremio/a/b/stream/movie/tt1.json", film) {})
+        assertNull(PlanState.missing.value)
+    }
+
+    private fun offer(url: String? = null, externalUrl: String? = null) = Stream(
+        name = null, title = null, description = null, url = url, ytId = null, infoHash = null, fileIdx = null,
+        externalUrl = externalUrl, behaviorHints = null, addonName = "StreamMux", addonLogo = null
+    )
 }

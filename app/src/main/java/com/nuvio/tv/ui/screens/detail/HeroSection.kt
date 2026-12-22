@@ -58,6 +58,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.draw.clipToBounds
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import stream.streammux.tv.hint
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.drawBehind
@@ -495,6 +496,9 @@ fun HeroContentSection(
                     }
                 ) {
                     var rateOpen by remember { mutableStateOf(false) }
+                    val missingPlan = stream.streammux.tv.missingPlan()
+                    val locked = isPlayEnabled && missingPlan != null &&
+                        sourceSignal?.phase != com.nuvio.tv.core.stream.SourcePrefetchPhase.SEARCHING
                     val latestActionsFocusChanged by rememberUpdatedState(onActionsFocusChanged)
                     DisposableEffect(Unit) { onDispose { latestActionsFocusChanged(false) } }
                     Row(
@@ -522,11 +526,13 @@ fun HeroContentSection(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         PlayButton(
-                            text = if (isPlayEnabled) nextToWatch?.displayText else stringResource(R.string.playback_unavailable),
+                            text = if (locked) stringResource(R.string.smx_plan_missing)
+                                else if (isPlayEnabled) nextToWatch?.displayText else stringResource(R.string.playback_unavailable),
                             enabled = isPlayEnabled,
-                            loading = isPlayEnabled && stream.streammux.tv.waitsForStream(sourceSignal),
+                            loading = isPlayEnabled && !locked && stream.streammux.tv.waitsForStream(sourceSignal),
+                            locked = locked,
                             onClick = onPlayClick,
-                            onLongPress = onPlayLongPress,
+                            onLongPress = onPlayLongPress.takeUnless { locked },
                             focusRequester = playButtonFocusRequester,
                             restoreFocusToken = restorePlayFocusToken,
                             onFocusRestored = {
@@ -659,6 +665,15 @@ fun HeroContentSection(
                         }
                     }
 
+                    if (locked && missingPlan != null) {
+                        Text(
+                            text = missingPlan.hint(),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = NuvioTheme.extendedColors.textSecondary,
+                            modifier = Modifier.fillMaxWidth(0.6f).padding(bottom = 14.dp)
+                        )
+                    }
+
                     val sourceLineShown = sourceLineEnabled && sourceSignal != null
                     if (sourceLineEnabled) {
                         Column(modifier = Modifier.animateContentSize()) {
@@ -706,6 +721,8 @@ internal fun PlayButton(
     text: String?,
     enabled: Boolean = true,
     loading: Boolean = false,
+    /** Keeps the focus, as [loading] does: a disabled button would send the remote elsewhere. */
+    locked: Boolean = false,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     onLongPress: (() -> Unit)? = null,
@@ -731,7 +748,7 @@ internal fun PlayButton(
         onClick = {
             if (longPressTriggered) {
                 longPressTriggered = false
-            } else if (!loading) {
+            } else if (!loading && !locked) {
                 onClick()
             }
         },
@@ -810,7 +827,7 @@ internal fun PlayButton(
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.sm),
-            modifier = Modifier.graphicsLayer { alpha = if (loading) .55f else 1f }.animateContentSize(
+            modifier = Modifier.graphicsLayer { alpha = if (loading || locked) .55f else 1f }.animateContentSize(
                 animationSpec = tween(
                     durationMillis = NuvioMotion.tokens.durations.fast,
                     easing = NuvioMotion.tokens.easings.standard
@@ -819,7 +836,7 @@ internal fun PlayButton(
         ) {
             if (loading) com.nuvio.tv.ui.components.LoadingIndicator(Modifier.size(18.dp), androidx.tv.material3.LocalContentColor.current)
             else Icon(
-                painter = playPainter,
+                painter = if (locked) androidx.compose.ui.graphics.vector.rememberVectorPainter(stream.streammux.tv.PlanState.icon) else playPainter,
                 contentDescription = null,
                 modifier = Modifier.size(18.dp)
             )

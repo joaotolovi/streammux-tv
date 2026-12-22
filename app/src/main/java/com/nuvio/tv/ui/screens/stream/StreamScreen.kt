@@ -1094,10 +1094,12 @@ private fun RightStreamSection(
                     )                    ),
                 contentAlignment = Alignment.Center
             ) {
+                val missingPlan = stream.streammux.tv.missingPlan()
                 when {
                     isLoading -> {
                         LoadingState(showAddonLogo = showAddonLogo)
                     }
+                    streams.isEmpty() && missingPlan != null -> stream.streammux.tv.NoPlan(missingPlan)
                     error != null -> {
                         ErrorState(
                             message = error,
