@@ -267,7 +267,7 @@ object StreamPrefetchCache {
          */
         republishOnDedup: Boolean = false
     ) {
-        if (type.isBlank() || videoId.isBlank()) return
+        if (type.isBlank() || videoId.isBlank() || stream.streammux.tv.StreamMux.skipsSearch(source)) return
         val key = keyOf(type, videoId, season, episode)
         synchronized(lock) {
             if (!permittedLocked()) return

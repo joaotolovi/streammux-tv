@@ -130,6 +130,7 @@ object DeepLinkParser {
     }
 
     private fun looksLikeAddonHost(host: String): Boolean {
+        if (com.nuvio.tv.BuildConfig.STREAMMUX) return false
         return host.contains('.') ||
             host.equals("localhost", ignoreCase = true) ||
             host.any(Char::isDigit)

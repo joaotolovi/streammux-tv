@@ -1070,6 +1070,7 @@ internal fun PlayerRuntimeController.tryParsingErrorProbeFallback(
         // A Blu-ray clip under another name, or a web listing of a disc folder. Probed only now,
         // so streams that play never pay for it.
         if (BlurayPlaylistResolver.READ_IN_EXOPLAYER && !isInBackground && currentStreamBluray == null &&
+            HlsParameterSetInitDataSource.videoFiles[probedUrl] == null &&
             !BlurayPlaylistResolver.isLikelyBdavM2tsName(probedUrl, currentFilename)
         ) {
             val bluray = PlayerMediaSourceFactory.probeBlurayLayout(url = probedUrl, headers = currentHeaders)

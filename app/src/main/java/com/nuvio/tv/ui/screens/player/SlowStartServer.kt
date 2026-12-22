@@ -11,15 +11,15 @@ import okio.ByteString.Companion.decodeBase64
  * indexer. Public CDNs keep the normal limits.
  */
 internal object SlowStartServer {
-    const val FIRST_DATA_WAIT_MS = 60_000L
+    val FIRST_DATA_WAIT_MS = if (com.nuvio.tv.BuildConfig.STREAMMUX) stream.streammux.tv.StreamMux.START_WAIT_MS else 60_000L
     /** Connect plus the first data, with room for one look-up of the link. */
     const val LOOKUP_WAIT_CAP_MS = 75_000L
     /** The start-up watchdog waits this long while no data has arrived yet. */
-    const val STARTUP_CEILING_MS = 80_000L
+    val STARTUP_CEILING_MS = if (com.nuvio.tv.BuildConfig.STREAMMUX) stream.streammux.tv.StreamMux.START_WAIT_MS + 20_000L else 80_000L
 
     fun matches(url: String?): Boolean {
         val u = url?.trim()?.toHttpUrlOrNull() ?: return false
-        return isLocalHost(u.host) || isUsenet(url) || isNoted(u.toString())
+        return stream.streammux.tv.StreamMux.serves(u) || isLocalHost(u.host) || isUsenet(url) || isNoted(u.toString())
     }
 
     /** A Usenet entry by what its add-on calls it: an NZB indexer, "Usenet", or Easynews. */

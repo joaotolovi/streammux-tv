@@ -13,6 +13,7 @@ class ServerConfigurationStore @Inject constructor(
     @param:ApplicationContext private val context: Context
 ) {
     fun loadActive(): ServerConfiguration {
+        if (BuildConfig.STREAMMUX) return stream.streammux.tv.StreamMux.server()
         if (!BuildConfig.FEATURE_CUSTOM_SERVER_CONNECTIONS_ENABLED) return officialConfiguration()
         val preferences = context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
         if (!preferences.getBoolean(KEY_CUSTOM_ENABLED, false)) return officialConfiguration()

@@ -46,7 +46,7 @@ internal object PlayerPlaybackNetworking {
 
     private val playbackHostnameVerifier: HostnameVerifier = ServerTrust.uncheckedClientVerifier
 
-    internal const val FALLBACK_USER_AGENT = "NuvioPlayer/1.0"
+    internal val FALLBACK_USER_AGENT = if (com.nuvio.tv.BuildConfig.STREAMMUX) stream.streammux.tv.StreamMux.PLAYER_AGENT else "NuvioPlayer/1.0"
     internal val UA_REJECTION_CODES = setOf(428, 403)
     private const val FALLBACK_UA_HOSTS_MAX = 64
 

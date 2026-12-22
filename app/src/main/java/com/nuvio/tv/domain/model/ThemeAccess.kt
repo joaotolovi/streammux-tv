@@ -28,7 +28,7 @@ fun resolveAppTheme(
     entitlements: CosmeticEntitlements
 ): AppTheme {
     if (selectedTheme == null) {
-        return AppTheme.SILVER
+        return if (com.nuvio.tv.BuildConfig.STREAMMUX) AppTheme.VIOLET else AppTheme.SILVER
     }
     return if (selectedTheme in availableAppThemes(entitlements)) {
         selectedTheme

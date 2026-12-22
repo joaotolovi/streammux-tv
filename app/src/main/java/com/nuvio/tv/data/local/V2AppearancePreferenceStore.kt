@@ -102,7 +102,7 @@ object V2AppearancePreferenceStore {
                 else GlassTintMode.entries.firstOrNull { it.name == p[tint] } ?: GlassTintMode.NEUTRAL,
             settingsBackground = SettingsBackground.decode(p[background]) ?: SettingsBackground.POSTERS,
             playerChromeStyle = PlayerChromeStyle.entries.firstOrNull { it.name == p[player] } ?: PlayerChromeStyle.INVISIBLE,
-            introAnimationEnabled = p[intro] ?: true,
+            introAnimationEnabled = !com.nuvio.tv.BuildConfig.STREAMMUX && p[intro] ?: true,
             introSoundEnabled = p[introSound] ?: true,
             glassPreset = storedFrost(p),
             profilePickerPosters = p[pickerPosters] ?: true,

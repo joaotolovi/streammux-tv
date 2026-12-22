@@ -31,6 +31,7 @@ internal object MpvStartupWatchdogPolicy {
     )
 
     fun limitsFor(url: String, usenetSession: Boolean): Limits {
+        if (stream.streammux.tv.StreamMux.serves(url)) return (stream.streammux.tv.StreamMux.START_WAIT_MS / POLL_INTERVAL_MS).toInt().let { Limits(it, it) }
         val path = url.substringBefore('#').substringBefore('?').lowercase()
         val transportStream = path.endsWith(".m2ts") || path.endsWith(".mts") || path.endsWith(".ts")
         return if (usenetSession && transportStream) slowProbeLimits else defaultLimits

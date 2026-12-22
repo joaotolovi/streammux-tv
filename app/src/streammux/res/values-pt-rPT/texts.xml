@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Upstream texts about managing add-ons, which StreamMux does for the account. -->
+<resources>
+    <string name="essential_playback_header_subtitle">Próximo episódio, legendas e áudio.</string>
+    <string name="account_sign_out_confirm_subtitle">Seu progresso e sua biblioteca ficam salvos na sua conta.</string>
+    <string name="profile_delete_confirm_subtitle">Isso exclui este perfil e tudo dele, incluindo biblioteca e histórico. Não dá para desfazer.</string>
+    <string name="home_no_addons">Sua conta ainda não tem catálogos. Confira em streammux.stream.</string>
+    <string name="home_no_catalog_addons">Sua conta ainda não tem catálogos. Confira em streammux.stream.</string>
+    <string name="home_error_no_addons">Sua conta ainda não tem catálogos</string>
+    <string name="home_error_no_catalog_addons">Sua conta ainda não tem catálogos</string>
+    <string name="search_error_no_catalogs">Sua conta ainda não tem um catálogo de busca</string>
+    <string name="search_error_load_addons_failed">Não foi possível carregar os catálogos</string>
+    <string name="stream_no_streams_hint">Tente de novo em instantes ou escolha outro título.</string>
+    <string name="error_stream_no_supported_addon">Nenhuma fonte disponível para este título agora. Tente de novo em instantes.</string>
+    <string name="error_stream_tried_none">Nenhuma fonte disponível para este título agora. Tente de novo em instantes.</string>
+    <string name="error_stream_tried_generic">Nenhuma fonte disponível para este título agora. Tente de novo em instantes.</string>
+    <string name="error_stream_tried_issues">Nenhuma fonte disponível para este título agora. Tente de novo em instantes.</string>
+    <string name="error_meta_no_supported_addon">Não foi possível abrir os detalhes deste título. Tente de novo em instantes.</string>
+    <string name="error_meta_no_addon_for_id">Não foi possível abrir os detalhes deste título. Tente de novo em instantes.</string>
+    <string name="error_meta_tried_none">Não foi possível abrir os detalhes deste título. Tente de novo em instantes.</string>
+    <string name="error_meta_tried_generic">Não foi possível abrir os detalhes deste título. Tente de novo em instantes.</string>
+    <string name="error_meta_tried_issues">Não foi possível abrir os detalhes deste título. Tente de novo em instantes.</string>
+    <string name="subtitle_tab_addons">StreamMux</string>
+    <string name="subtitle_loading_addon">Carregando legendas…</string>
+    <string name="stream_info_subtitle_source_addon">StreamMux</string>
+</resources>

@@ -669,3 +669,5 @@ if (arcBuiltInUsenet) {
     extra["usenetNdkVersion"] = android.ndkVersion
     apply(from = rootProject.file("native/usenet/android.gradle.kts"))
 }
+
+apply(from = rootProject.file("streammux/streammux.gradle"))

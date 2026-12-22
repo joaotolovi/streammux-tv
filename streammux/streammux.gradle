@@ -1,0 +1,93 @@
+// StreamMux TV: the "streammux" flavor on top of Nuvio Arc. Applied from the last line of
+// app/build.gradle.kts, so the upstream build file changes by that one line only.
+//
+//   ./gradlew :app:assembleStreammuxRelease
+//   -PstreammuxApiUrl=http://10.0.2.2:8080   another backend (tests)
+//   -PstreammuxLinkUrl=http://…/link         another approval page (tests)
+
+def text = { String value -> "\"${value}\"".toString() }
+def option = { String name, String fallback -> (project.findProperty(name) ?: fallback).toString() }
+
+android {
+    // One APK for every TV, next to the ones per processor.
+    splits { abi { universalApk true } }
+    defaultConfig {
+        buildConfigField("boolean", "STREAMMUX", "false")
+        buildConfigField("String", "STREAMMUX_API_URL", text(""))
+        buildConfigField("String", "STREAMMUX_LINK_URL", text(""))
+    }
+    productFlavors {
+        streammux {
+            dimension "distribution"
+            applicationId "stream.streammux.tv"
+            // Ours, raised on every release: 1.2.3 is code 10203.
+            versionName rootProject.file("streammux/version.txt").text.trim()
+            versionCode versionName.split(/\./).inject(0) { code, part -> code * 100 + part.toInteger() }
+            buildConfigField("boolean", "STREAMMUX", "true")
+            buildConfigField("String", "STREAMMUX_API_URL", text(option("streammuxApiUrl", "https://mystreamux.joaotolovi.com")))
+            buildConfigField("String", "STREAMMUX_LINK_URL", text(option("streammuxLinkUrl", "https://streammux.stream/link")))
+            // The updater looks at our site instead of upstream's GitHub, in the same format.
+            buildConfigField("String", "GITHUB_OWNER", text("streammux"))
+            buildConfigField("String", "GITHUB_REPO", text("tv"))
+            buildConfigField("boolean", "UPDATE_CHECK_ENABLED", "true")
+            buildConfigField("boolean", "FEATURE_PLUGINS_ENABLED", "false")
+            buildConfigField("boolean", "FEATURE_IN_APP_UPDATES_ENABLED", "true")
+            buildConfigField("boolean", "FEATURE_IN_APP_TRAILERS_ENABLED", "true")
+            buildConfigField("boolean", "FEATURE_EXTERNAL_TRAILERS_ENABLED", "true")
+            buildConfigField("boolean", "FEATURE_EXTERNAL_PLAYBACK_KEEP_ALIVE_ENABLED", "true")
+            buildConfigField("boolean", "FEATURE_CUSTOM_SERVER_CONNECTIONS_ENABLED", "false")
+        }
+    }
+    sourceSets {
+        streammux {
+            java.srcDir("src/full/java")
+            manifest.srcFile("src/full/AndroidManifest.xml")
+            res.srcDir(layout.buildDirectory.dir("generated/streammux/res"))
+        }
+    }
+}
+
+configurations.named("streammuxImplementation") { extendsFrom(configurations.getByName("fullImplementation")) }
+
+// Every upstream text that names the app, with our name in it. Generated on each build,
+// so texts that upstream adds or rewords follow by themselves.
+abstract class StreamMuxTexts extends DefaultTask {
+    @InputFiles @PathSensitive(PathSensitivity.RELATIVE) abstract ConfigurableFileCollection getTexts()
+    @OutputDirectory abstract DirectoryProperty getOutput()
+
+    // The credit to Nuvio and to Arc keeps their names.
+    static final List<String> KEEP = ["licenses_attributions_nuvio", "about_made_with_love"]
+
+    @TaskAction
+    void write() {
+        File out = output.get().asFile
+        out.deleteDir()
+        def entry = ~/(?s)<(string|plurals|string-array)\s+name="([^"]+)"[^>]*>.*?<\/\1>/
+        texts.files.each { File file ->
+            StringBuilder body = new StringBuilder()
+            entry.matcher(file.getText("UTF-8")).with { found ->
+                while (found.find()) {
+                    String whole = found.group(), name = found.group(2)
+                    if (KEEP.any { name.startsWith(it) }) continue
+                    int open = whole.indexOf(">") + 1
+                    String inside = whole.substring(open)
+                    String named = inside.replaceAll(/\bNuvio(\s|&#160;)(Arc|TV)\b/, "StreamMux").replaceAll(/\b(Nuvio|Arc)\b/, "StreamMux")
+                    if (named != inside) body << "    " << whole.substring(0, open) << named << "\n"
+                }
+            }
+            if (body.length() == 0) return
+            File target = new File(out, "${file.parentFile.name}/streammux_names.xml")
+            target.parentFile.mkdirs()
+            target.setText("""<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools" xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
+${body}</resources>
+""", "UTF-8")
+        }
+    }
+}
+
+def names = tasks.register("streammuxTexts", StreamMuxTexts) {
+    texts.from(fileTree("src/main/res") { include("values*/strings.xml") })
+    output.set(layout.buildDirectory.dir("generated/streammux/res"))
+}
+tasks.configureEach { if (it.name ==~ /preStreammux\w+Build/) it.dependsOn(names) }

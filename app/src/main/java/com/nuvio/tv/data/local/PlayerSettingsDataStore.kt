@@ -1133,7 +1133,7 @@ class PlayerSettingsDataStore @Inject constructor(
         ioScope.launch {
             profileManager.activeProfileId.flatMapLatest { pid ->
                 com.nuvio.tv.core.stream.StreamPrefetchCache.updatePolicy(pid, false)
-                store(pid).data.map { prefs -> pid to (prefs.typed(speculativeStreamSearchEnabledKey) ?: false) }
+                store(pid).data.map { prefs -> pid to (com.nuvio.tv.BuildConfig.STREAMMUX || prefs.typed(speculativeStreamSearchEnabledKey) ?: false) }
             }.collect { (pid, enabled) ->
                 if (pid == profileManager.activeProfileId.value) {
                     com.nuvio.tv.core.stream.StreamPrefetchCache.updatePolicy(pid, enabled)
@@ -1747,7 +1747,7 @@ class PlayerSettingsDataStore @Inject constructor(
             Log.w("PlayerSettingsDataStore", "Corrupt preference value, using defaults", e)
             PlayerSettings()
         }
-        }
+        }.map(stream.streammux.tv.StreamMux::playback)
 
     val useLibass: Flow<Boolean> = profileManager.activeProfileId.flatMapLatest { pid ->
         factory.get(pid, FEATURE).data.onStart { migrateProfile(pid) }

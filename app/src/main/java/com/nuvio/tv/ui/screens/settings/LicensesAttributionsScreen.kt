@@ -69,7 +69,7 @@ import com.nuvio.tv.ui.components.TVDB_URL
 import com.nuvio.tv.ui.components.tvdbCreditShown
 import com.nuvio.tv.ui.util.rememberRawSvgPainter
 
-private const val NuvioRepositoryUrl = "https://github.com/ysosrs123/NuvioTV-Fork"
+private val NuvioRepositoryUrl = if (com.nuvio.tv.BuildConfig.STREAMMUX) "https://github.com/joaotolovi/streammux-tv" else "https://github.com/ysosrs123/NuvioTV-Fork"
 private const val TmdbUrl = "https://www.themoviedb.org"
 private const val TraktUrl = "https://trakt.tv"
 private const val TvMazeUrl = "https://www.tvmaze.com"

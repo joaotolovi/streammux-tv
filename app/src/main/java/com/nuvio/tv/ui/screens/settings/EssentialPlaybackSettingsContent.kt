@@ -69,7 +69,7 @@ fun EssentialPlaybackSettingsContent(
             }
             item(key = "playback_basics") {
                 SettingsGroupCard(modifier = Modifier.fillMaxWidth(), title = stringResource(R.string.essential_playback_basics)) {
-                    SettingsActionRow(
+                    if (!com.nuvio.tv.BuildConfig.STREAMMUX) SettingsActionRow(
                         title = stringResource(R.string.essential_stream_selection),
                         subtitle = stringResource(R.string.essential_stream_selection_subtitle),
                         value = when (settings?.streamAutoPlayMode) {
@@ -106,6 +106,7 @@ fun EssentialPlaybackSettingsContent(
                                 viewModel.setStreamAutoPlayNextEpisodeEnabled(!current.streamAutoPlayNextEpisodeEnabled)
                             }
                         },
+                        modifier = if (com.nuvio.tv.BuildConfig.STREAMMUX && initialFocusRequester != null) Modifier.focusRequester(initialFocusRequester) else Modifier,
                         enabled = settings != null
                     )
                     SettingsToggleRow(
@@ -120,7 +121,7 @@ fun EssentialPlaybackSettingsContent(
                         },
                         enabled = settings != null
                     )
-                    SettingsToggleRow(
+                    if (!com.nuvio.tv.BuildConfig.STREAMMUX) SettingsToggleRow(
                         title = stringResource(R.string.essential_p2p_streams),
                         subtitle = stringResource(R.string.essential_p2p_streams_subtitle),
                         checked = torrentSettings?.p2pEnabled == true,

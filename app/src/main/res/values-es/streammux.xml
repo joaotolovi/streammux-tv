@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="smx_signin_title">Todo listo para ver.</string>
+    <string name="smx_signin_body">Inicia sesión una vez. Tus fuentes, idiomas y subtítulos vienen con tu cuenta.</string>
+    <string name="smx_signin_scan">Escanea con el móvil</string>
+    <string name="smx_signin_or_open">o abre %1$s y escribe</string>
+    <string name="smx_signin_retry">Reintentar</string>
+    <string name="smx_signin_with_password">Entrar con correo y contraseña</string>
+    <string name="smx_signin_with_qr">Entrar con el código QR</string>
+    <string name="smx_signin_unavailable">No se pudo obtener un código. Revisa la conexión.</string>
+    <string name="smx_signin_preparing">Trayendo tus catálogos…</string>
+    <string name="smx_play_waiting">Buscando el stream…</string>
+</resources>

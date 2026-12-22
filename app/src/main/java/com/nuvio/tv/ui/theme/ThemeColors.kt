@@ -129,7 +129,7 @@ object ThemeColors {
             AppTheme.GRAPHITE -> SupporterThemeColors.Graphite
             AppTheme.CRIMSON -> Crimson
             AppTheme.OCEAN -> Ocean
-            AppTheme.VIOLET -> Violet
+            AppTheme.VIOLET -> if (com.nuvio.tv.BuildConfig.STREAMMUX) stream.streammux.tv.StreamMuxPalette else Violet
             AppTheme.EMERALD -> Emerald
             AppTheme.AMBER -> Amber
             AppTheme.COPPER -> Copper

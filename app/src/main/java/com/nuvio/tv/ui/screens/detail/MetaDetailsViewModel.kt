@@ -380,6 +380,7 @@ class MetaDetailsViewModel @Inject constructor(
      * never performed by focus, regardless of the optional search setting.
      */
     fun onEpisodeFocusedForPrefetch(episode: Video) {
+        if (com.nuvio.tv.BuildConfig.STREAMMUX) return
         val meta = _uiState.value.meta ?: return
         if (episode.id.isBlank()) return
         episodeFocusPrefetchRequests.tryEmit(

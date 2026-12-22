@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Upstream texts about managing add-ons, which StreamMux does for the account. -->
+<resources>
+    <string name="essential_playback_header_subtitle">Next episode, subtitles and audio.</string>
+    <string name="account_sign_out_confirm_subtitle">Your progress and library stay saved in your account.</string>
+    <string name="profile_delete_confirm_subtitle">This deletes this profile and everything in it, including library and history. It cannot be undone.</string>
+    <string name="home_no_addons">Your account has no catalogs yet. Check streammux.stream.</string>
+    <string name="home_no_catalog_addons">Your account has no catalogs yet. Check streammux.stream.</string>
+    <string name="home_error_no_addons">Your account has no catalogs yet</string>
+    <string name="home_error_no_catalog_addons">Your account has no catalogs yet</string>
+    <string name="search_error_no_catalogs">Your account has no search catalog yet</string>
+    <string name="search_error_load_addons_failed">Could not load the catalogs</string>
+    <string name="stream_no_streams_hint">Try again in a moment or pick another title.</string>
+    <string name="error_stream_no_supported_addon">No source available for this title right now. Try again in a moment.</string>
+    <string name="error_stream_tried_none">No source available for this title right now. Try again in a moment.</string>
+    <string name="error_stream_tried_generic">No source available for this title right now. Try again in a moment.</string>
+    <string name="error_stream_tried_issues">No source available for this title right now. Try again in a moment.</string>
+    <string name="error_meta_no_supported_addon">Could not open the details of this title. Try again in a moment.</string>
+    <string name="error_meta_no_addon_for_id">Could not open the details of this title. Try again in a moment.</string>
+    <string name="error_meta_tried_none">Could not open the details of this title. Try again in a moment.</string>
+    <string name="error_meta_tried_generic">Could not open the details of this title. Try again in a moment.</string>
+    <string name="error_meta_tried_issues">Could not open the details of this title. Try again in a moment.</string>
+    <string name="subtitle_tab_addons">StreamMux</string>
+    <string name="subtitle_loading_addon">Loading subtitles…</string>
+    <string name="stream_info_subtitle_source_addon">StreamMux</string>
+</resources>

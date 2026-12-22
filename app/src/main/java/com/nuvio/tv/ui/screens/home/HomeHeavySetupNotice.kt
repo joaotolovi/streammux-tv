@@ -19,6 +19,7 @@ private const val NOTICE_DELAY_MS = 4_000L
 /** Once Home has loaded, tells the viewer when their add-ons load more than the box or Arc's memory allowance can hold. */
 @Composable
 internal fun HeavySetupNoticeHost(homeReady: Boolean, onNavigateToAddons: () -> Unit) {
+    if (com.nuvio.tv.BuildConfig.STREAMMUX) return
     val context = LocalContext.current
     var shown by remember { mutableStateOf<HeavySetup.Check?>(null) }
     LaunchedEffect(homeReady) {

@@ -59,7 +59,7 @@ class ExperienceModeDataStore @Inject constructor(
 // Everyone starts on Advanced. Essential counts only when picked from Settings, so older
 // Essential choices (first-run screen, or synced from another device) read as Advanced.
 internal fun resolveExperienceMode(storedMode: String?, essentialChosen: Boolean): ExperienceMode =
-    if (storedMode == ExperienceMode.ESSENTIAL.name && essentialChosen) {
+    if (com.nuvio.tv.BuildConfig.STREAMMUX || storedMode == ExperienceMode.ESSENTIAL.name && essentialChosen) {
         ExperienceMode.ESSENTIAL
     } else {
         ExperienceMode.ADVANCED

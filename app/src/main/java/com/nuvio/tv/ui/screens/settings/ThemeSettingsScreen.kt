@@ -533,7 +533,7 @@ fun ThemeSettingsContent(
                     )
                 }
             }
-            item(key = "launcher_artwork") {
+            if (!com.nuvio.tv.BuildConfig.STREAMMUX) item(key = "launcher_artwork") {
                 SettingsGroupCard(
                     modifier = Modifier.fillMaxWidth(),
                     title = stringResource(R.string.appearance_launcher_artwork),

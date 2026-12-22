@@ -524,6 +524,7 @@ fun HeroContentSection(
                         PlayButton(
                             text = if (isPlayEnabled) nextToWatch?.displayText else stringResource(R.string.playback_unavailable),
                             enabled = isPlayEnabled,
+                            loading = isPlayEnabled && stream.streammux.tv.waitsForStream(sourceSignal),
                             onClick = onPlayClick,
                             onLongPress = onPlayLongPress,
                             focusRequester = playButtonFocusRequester,
@@ -704,6 +705,7 @@ fun HeroContentSection(
 internal fun PlayButton(
     text: String?,
     enabled: Boolean = true,
+    loading: Boolean = false,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     onLongPress: (() -> Unit)? = null,
@@ -729,7 +731,7 @@ internal fun PlayButton(
         onClick = {
             if (longPressTriggered) {
                 longPressTriggered = false
-            } else {
+            } else if (!loading) {
                 onClick()
             }
         },
@@ -808,14 +810,15 @@ internal fun PlayButton(
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.sm),
-            modifier = Modifier.animateContentSize(
+            modifier = Modifier.graphicsLayer { alpha = if (loading) .55f else 1f }.animateContentSize(
                 animationSpec = tween(
                     durationMillis = NuvioMotion.tokens.durations.fast,
                     easing = NuvioMotion.tokens.easings.standard
                 )
             )
         ) {
-            Icon(
+            if (loading) com.nuvio.tv.ui.components.LoadingIndicator(Modifier.size(18.dp), androidx.tv.material3.LocalContentColor.current)
+            else Icon(
                 painter = playPainter,
                 contentDescription = null,
                 modifier = Modifier.size(18.dp)

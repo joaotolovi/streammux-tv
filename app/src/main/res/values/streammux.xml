@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="smx_signin_title">Everything ready to watch.</string>
+    <string name="smx_signin_body">Sign in once. Your sources, languages and subtitles come with your account.</string>
+    <string name="smx_signin_scan">Scan with your phone</string>
+    <string name="smx_signin_or_open">or open %1$s and enter</string>
+    <string name="smx_signin_retry">Try again</string>
+    <string name="smx_signin_with_password">Sign in with email and password</string>
+    <string name="smx_signin_with_qr">Sign in with the QR code</string>
+    <string name="smx_signin_unavailable">Could not get a code. Check the connection.</string>
+    <string name="smx_signin_preparing">Bringing your catalogs…</string>
+    <string name="smx_play_waiting">Finding the stream…</string>
+</resources>

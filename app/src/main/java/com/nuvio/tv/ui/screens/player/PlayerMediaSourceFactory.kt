@@ -990,7 +990,7 @@ internal class PlayerMediaSourceFactory(
                 DefaultTsPayloadReaderFactory.FLAG_IGNORE_SPLICE_INFO_STREAM or
                 DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES
         private const val PLAYLIST_CLIP_PLACEHOLDER_MS = 60_000L
-        internal const val DEFAULT_USER_AGENT =
+        internal val DEFAULT_USER_AGENT = if (com.nuvio.tv.BuildConfig.STREAMMUX) stream.streammux.tv.StreamMux.PLAYER_AGENT else
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
                 "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 
@@ -1627,6 +1627,7 @@ internal class PlayerMediaSourceFactory(
             if (!url.startsWith("http://", ignoreCase = true) && !url.startsWith("https://", ignoreCase = true)) {
                 return@withContext NetworkProbe(null)
             }
+            HlsParameterSetInitDataSource.videoFiles[url]?.let { return@withContext NetworkProbe(it) }
             val sanitizedHeaders = sanitizeHeaders(headers)
             val probeClient = client.withHeadersKeptOnRedirect(sanitizedHeaders)
             if (checkBluray) {

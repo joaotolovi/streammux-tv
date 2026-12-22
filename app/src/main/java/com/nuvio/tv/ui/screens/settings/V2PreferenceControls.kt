@@ -53,7 +53,7 @@ internal fun V2PreferenceControls(part: V2PreferencePart, initialFocusRequester:
     val device = LocalDeviceUiPreferences.current
     val appearance = LocalV2Appearance.current
     if (part == V2PreferencePart.EXPERIENCE) SettingsGroupCard(title = stringResource(R.string.v2_experience_title)) {
-        V2ChoiceRow(
+        if (!com.nuvio.tv.BuildConfig.STREAMMUX) V2ChoiceRow(
             title = stringResource(R.string.v2_experience_title),
             subtitle = stringResource(R.string.v2_experience_subtitle),
             initialFocusRequester = initialFocusRequester,
@@ -67,7 +67,7 @@ internal fun V2PreferenceControls(part: V2PreferencePart, initialFocusRequester:
             }
         )
         if (appearance != null) {
-            SettingsToggleRow(
+            if (!com.nuvio.tv.BuildConfig.STREAMMUX) SettingsToggleRow(
                 title = stringResource(R.string.v2_intro_animation_title),
                 subtitle = stringResource(R.string.v2_intro_animation_subtitle),
                 checked = appearance.introAnimationEnabled,
@@ -87,6 +87,7 @@ internal fun V2PreferenceControls(part: V2PreferencePart, initialFocusRequester:
             }
             V2ChoiceRow(
                 title = stringResource(R.string.v2_look_title),
+                initialFocusRequester = initialFocusRequester.takeIf { com.nuvio.tv.BuildConfig.STREAMMUX },
                 selected = appearance.visualStyle,
                 options = listOf(
                     VisualStyle.CINEMATIC_GLASS to stringResource(R.string.v2_style_frosted),

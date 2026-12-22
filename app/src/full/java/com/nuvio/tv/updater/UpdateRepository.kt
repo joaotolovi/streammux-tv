@@ -14,7 +14,7 @@ class UpdateRepository @Inject constructor(private val gitHubReleaseApi: GitHubR
     // After the repository rename GitHub serves release files under the new name; the old name still redirects.
     private val downloadPrefixes = listOf(BuildConfig.GITHUB_REPO, BuildConfig.GITHUB_REPO_NEW_NAME).map {
         "https://github.com/${BuildConfig.GITHUB_OWNER}/$it/releases/download/"
-    }
+    } + listOfNotNull(stream.streammux.tv.StreamMux.downloads)
 
     suspend fun getLatestUpdate(supportedAbis: List<String>): Result<AppUpdate> = try {
         // List releases includes prereleases; /latest does not. Inspect all pages.

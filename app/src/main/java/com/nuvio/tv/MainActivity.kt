@@ -965,6 +965,12 @@ open class MainActivity : ComponentActivity() {
                         )
                     }
 
+                    if (stream.streammux.tv.signInGate(authState, hasSeenAuthQrOnFirstLaunch == false, installedAddons.orEmpty().isNotEmpty()) {
+                            profileSyncService.pullFromRemote()
+                            startupSyncService.requestSyncNow()
+                            appOnboardingDataStore.setHasSeenAuthQrOnFirstLaunch(true)
+                        }) return@Surface
+
                     if (
                         hasSeenAuthQrOnFirstLaunch == false &&
                         authState !is AuthState.FullAccount &&
@@ -1078,7 +1084,7 @@ open class MainActivity : ComponentActivity() {
                     val effectiveExperienceMode = resolveStartExperienceMode(mainUiPrefs.experienceMode, layoutChosen)
                     val needsExperienceSelection = effectiveExperienceMode == null
                     val followsLaunchTargets = launchTargetsReady(mainUiPrefs.experienceMode, layoutChosen)
-                    val needsEssentialAddonSetup =
+                    val needsEssentialAddonSetup = !com.nuvio.tv.BuildConfig.STREAMMUX &&
                         effectiveExperienceMode == ExperienceMode.ESSENTIAL &&
                             installedAddons.orEmpty().isEmpty() &&
                             !mainUiPrefs.addonSetupSkipped

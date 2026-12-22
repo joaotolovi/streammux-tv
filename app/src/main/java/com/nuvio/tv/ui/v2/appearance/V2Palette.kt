@@ -64,7 +64,7 @@ private fun lookPalette(accent: ThemeColorPalette, appearance: V2AppearancePrefe
         surfaceVariant = Color(0xFF242424), panel = Color(0xFF141414),
         field = Color(0xFF202020), menu = Color(0xFF181818), modal = Color(0xFF1B1B1B),
         focusBackground = Color.Black.copy(alpha = .04f)
-    ) else palette
+    ) else if (com.nuvio.tv.BuildConfig.STREAMMUX) stream.streammux.tv.onStreamMuxBlack(palette) else palette
 }
 
 /** Obsidian's glass body: black with the faintest warmth, so the cut edge and the stone read against it. */

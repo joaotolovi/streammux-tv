@@ -34,7 +34,7 @@ internal fun visibleSettingsCategories(
     isDebugBuild: Boolean,
     reportsAvailable: Boolean = false
 ): List<SettingsCategory> = SettingsCategory.entries.filter { category ->
-    when (category) {
+    stream.streammux.tv.StreamMux.showsSettings(category) && when (category) {
         SettingsCategory.ACCOUNT,
         SettingsCategory.PROFILES,
         SettingsCategory.BACKUP -> isPrimaryProfile

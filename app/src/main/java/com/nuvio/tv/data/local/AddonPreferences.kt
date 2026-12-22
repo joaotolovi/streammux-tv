@@ -243,7 +243,7 @@ class AddonPreferences @Inject constructor(
         }
     }
 
-    private fun getDefaultAddons(): Set<String> = setOf(
+    private fun getDefaultAddons(): Set<String> = if (com.nuvio.tv.BuildConfig.STREAMMUX) emptySet() else setOf(
         "https://v3-cinemeta.strem.io",
         "https://opensubtitles-v3.strem.io"
     )

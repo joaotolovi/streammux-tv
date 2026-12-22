@@ -1,3 +1,7 @@
+> **StreamMux TV** is a modified version of [Nuvio Arc](https://github.com/ysosrs123/NuvioTV-Fork), changed since December 2026 to sign in to a StreamMux
+> account and play from it. Same licence, GPL-3.0. What we changed is in [streammux/README.md](streammux/README.md).
+> It is not made or supported by the Nuvio project. What follows is the original README.
+
 <p align="center">
   <img src="docs/readme/banner.jpg" alt="Nuvio Arc: Scout, the stats panel, thumbnails and the Calendar" width="100%">
 </p>

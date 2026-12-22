@@ -21,7 +21,7 @@ internal fun UpdateChannelSettings(initialFocusRequester: FocusRequester?, modif
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     SettingsToggleRow(
         title = stringResource(R.string.about_update_banner_title),
-        subtitle = stringResource(R.string.about_fork_updates_subtitle),
+        subtitle = stringResource(if (com.nuvio.tv.BuildConfig.STREAMMUX) R.string.about_update_banner_subtitle else R.string.about_fork_updates_subtitle),
         checked = state.updateBannerEnabled,
         onToggle = { viewModel.setUpdateBannerEnabled(!state.updateBannerEnabled) },
         modifier = modifier.then(if (initialFocusRequester != null)

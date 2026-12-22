@@ -67,7 +67,7 @@ object ArcBrandArt {
         val width = max(1, (source.width * height.toFloat() / source.height).roundToInt())
         val pixels = if (height == source.height) srcPixels else ArcPixels.areaResample(srcPixels, source.width, source.height, width, height)
         source.recycle()
-        if (!glass) palette.mapPixels(pixels)
+        if (!glass && !com.nuvio.tv.BuildConfig.STREAMMUX) palette.mapPixels(pixels)
         if (height <= SharpenBelow) ArcPixels.sharpen(pixels, width, height)
         val out = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         out.setPixels(pixels, 0, width, 0, 0, width, height)

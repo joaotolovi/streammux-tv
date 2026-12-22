@@ -124,7 +124,7 @@ object NetworkModule {
             .readTimeout(60, TimeUnit.SECONDS)
             .addInterceptor { chain ->
                 val version = BuildConfig.VERSION_NAME.ifBlank { "dev" }
-                val request = chain.request().newBuilder()
+                val request = with(stream.streammux.tv.DeviceHeaders) { chain.request().newBuilder().withDevice(context, chain.request().url) }
                     .header("User-Agent", "Nuvio/$version")
                     .header("Accept-Language", buildAcceptLanguageHeader())
                     .build()
@@ -583,7 +583,7 @@ object NetworkModule {
     @Named("github")
     fun provideGitHubRetrofit(okHttpClient: OkHttpClient, moshi: Moshi): Retrofit =
         Retrofit.Builder()
-            .baseUrl("https://api.github.com/")
+            .baseUrl(stream.streammux.tv.StreamMux.updates ?: "https://api.github.com/")
             .client(okHttpClient)
             .addConverterFactory(MoshiConverterFactory.create(moshi))
             .build()
