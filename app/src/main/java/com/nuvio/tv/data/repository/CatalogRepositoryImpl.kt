@@ -1,120 +1,192 @@
 package com.nuvio.tv.data.repository
 
 import android.content.Context
+import android.os.SystemClock
 import android.util.Log
 import com.nuvio.tv.core.network.NetworkResult
 import com.nuvio.tv.core.network.safeApiCall
-import com.nuvio.tv.core.logging.redactLinksForLog
-import com.nuvio.tv.core.health.AddonHealthStore
-import com.nuvio.tv.core.health.HealthOutcome
-import com.nuvio.tv.core.util.canonicalizeAddonUrl
 import com.nuvio.tv.core.poster.withCustomPosterUrls
+import com.nuvio.tv.core.profile.ProfileManager
 import com.nuvio.tv.data.mapper.toDomainOrNull
-import com.nuvio.tv.data.local.LayoutPreferenceDataStore
-import com.nuvio.tv.data.mediaserver.ArtworkOnDemand
 import com.nuvio.tv.data.mediaserver.ServerCatalog
 import com.nuvio.tv.data.mediaserver.messageRes
 import com.nuvio.tv.data.mediaserver.serverFailure
+import com.nuvio.tv.data.local.LayoutPreferenceDataStore
 import com.nuvio.tv.data.remote.api.AddonApi
-import com.nuvio.tv.data.remote.dto.CatalogResponseDto
 import com.nuvio.tv.domain.model.CatalogRow
 import com.nuvio.tv.domain.model.ContentType
-import com.nuvio.tv.domain.model.MetaPreview
 import com.nuvio.tv.domain.repository.CatalogRepository
-import com.squareup.moshi.Moshi
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
-import java.io.File
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import java.net.URLEncoder
-import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
-class CatalogRepositoryImpl @Inject constructor(
-    @ApplicationContext private val context: Context,
+class CatalogRepositoryImpl(
+    private val context: Context,
     private val api: AddonApi,
     private val layoutPreferenceDataStore: LayoutPreferenceDataStore,
-    private val healthStore: AddonHealthStore,
     private val serverCatalog: ServerCatalog,
-    private val builtInCatalogs: com.nuvio.tv.core.catalog.BuiltInCatalogs = com.nuvio.tv.core.catalog.BuiltInCatalogs.None
+    private val activeProfileIdFlow: StateFlow<Int>? = null,
+    prefetchDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val elapsedRealtimeMs: () -> Long = SystemClock::elapsedRealtime
 ) : CatalogRepository {
+    @Inject
+    constructor(
+        @ApplicationContext context: Context,
+        api: AddonApi,
+        layoutPreferenceDataStore: LayoutPreferenceDataStore,
+        serverCatalog: ServerCatalog,
+        profileManager: ProfileManager
+    ) : this(
+        context = context,
+        api = api,
+        layoutPreferenceDataStore = layoutPreferenceDataStore,
+        serverCatalog = serverCatalog,
+        activeProfileIdFlow = profileManager.activeProfileId,
+        prefetchDispatcher = Dispatchers.IO,
+        elapsedRealtimeMs = SystemClock::elapsedRealtime
+    )
+
     companion object {
         private const val TAG = "CatalogRepository"
-
-        // In-memory freshness cache: short TTL, drop-stale,
-        // skip-network-on-hit. Keyed on the fully-resolved catalogue URL.
-        private const val CATALOG_CACHE_TTL_MS = 90_000L
-        private const val CATALOG_CACHE_MAX_ENTRIES = 64
-
-        // Searches get their own LRU: every typed word asks every search catalog, which would
-        // otherwise push the Home rows out of the one above.
-        private const val SEARCH_CACHE_MAX_ENTRIES = 48
-
-        // Disk first-paint cache. DIFFERENT purpose to the in-memory cache: it is a
-        // stale-while-revalidate FIRST PAINT, not a freshness gate. On a disk hit we
-        // serve the stored row immediately and ALWAYS revalidate over the network,
-        // swapping in the fresh row when it lands (unless identical). Only skip==0,
-        // no-extra requests -- the first page of a home row -- are eligible. The
-        // ceiling only caps how old a row may be before we stop serving it at all.
-        // One small file per row, see CatalogDiskStore for the size limits.
-        private const val DISK_CACHE_DIR_NAME = "catalog_rows"
-        private const val LEGACY_DISK_CACHE_FILE_NAME = "catalog_rows_v1.json"
-
-        private data class CacheEntry(val row: CatalogRow, val storedAtMs: Long)
-
-        // access-ordered LinkedHashMap wrapped for LRU eviction; synchronized
-        // because catalogue fetches run concurrently across rows.
-        private val catalogCache: MutableMap<String, CacheEntry> = lruCache(CATALOG_CACHE_MAX_ENTRIES)
-        private val searchCache: MutableMap<String, CacheEntry> = lruCache(SEARCH_CACHE_MAX_ENTRIES)
-
-        private fun lruCache(maxEntries: Int): MutableMap<String, CacheEntry> =
-            Collections.synchronizedMap(
-                object : LinkedHashMap<String, CacheEntry>(16, 0.75f, true) {
-                    override fun removeEldestEntry(eldest: Map.Entry<String, CacheEntry>): Boolean =
-                        size > maxEntries
-                }
-            )
-
-        private fun cacheFor(extraArgs: Map<String, String>): MutableMap<String, CacheEntry> =
-            if (extraArgs.containsKey("search")) searchCache else catalogCache
-
-        /** Drops rows past the freshness limit, which a read would fetch again anyway; returns how many went. */
-        internal fun dropStaleRows(nowMs: Long = System.currentTimeMillis()): Int =
-            com.nuvio.tv.core.player.PausedCacheRelease.dropOlderThan(catalogCache, nowMs, CATALOG_CACHE_TTL_MS) { it.storedAtMs } +
-                com.nuvio.tv.core.player.PausedCacheRelease.dropOlderThan(searchCache, nowMs, CATALOG_CACHE_TTL_MS) { it.storedAtMs }
+        private const val PREFETCH_TTL_MS = 30_000L
+        private const val IN_FLIGHT_PREFETCH_MAX_AGE_MS = PREFETCH_TTL_MS * 2L
+        private const val MAX_PREFETCH_CONCURRENCY = 3
     }
 
-    private val moshi: Moshi = Moshi.Builder().build()
-    private val catalogResponseAdapter = moshi.adapter(CatalogResponseDto::class.java)
-
-    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val diskStore: CatalogDiskStore? by lazy {
-        runCatching {
-            val cacheDir = context.cacheDir
-            CatalogDiskStore(
-                dir = File(cacheDir, DISK_CACHE_DIR_NAME),
-                legacyFiles = listOf(File(cacheDir, LEGACY_DISK_CACHE_FILE_NAME)),
-                scope = ioScope
-            )
-        }.getOrNull()
+    private class PrefetchedCatalogEntry(
+        val createdAtMs: Long,
+        val deferred: Deferred<NetworkResult<CatalogRow>>,
+        @Volatile var completedAtMs: Long? = null
+    ) {
+        fun isExpired(nowMs: Long): Boolean {
+            if (deferred.isCancelled) return true
+            val completedAt = completedAtMs
+            return if (completedAt != null) {
+                nowMs - completedAt > PREFETCH_TTL_MS
+            } else {
+                nowMs - createdAtMs > IN_FLIGHT_PREFETCH_MAX_AGE_MS
+            }
+        }
     }
+
+    private val prefetchScope = CoroutineScope(SupervisorJob() + prefetchDispatcher)
+    private val prefetchSemaphore = Semaphore(MAX_PREFETCH_CONCURRENCY)
+    private val prefetchedCatalogs = ConcurrentHashMap<String, PrefetchedCatalogEntry>()
 
     init {
-        ioScope.launch { runCatching { diskStore?.warm() } }
+        activeProfileIdFlow?.let { flow ->
+            prefetchScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                flow.drop(1).collect {
+                    clearPrefetchedCatalogs()
+                }
+            }
+        }
     }
 
-    // Mapping, merging and comparing up to a hundred items per row stays off the main thread,
-    // which has the Home to draw while the rows arrive. A caller's ArtworkOnDemand still applies.
+    private fun prefetchCacheKey(
+        profileId: Int,
+        url: String,
+        posterScreen: com.nuvio.tv.core.poster.CustomPosterScreen
+    ): String = "$profileId|$url|${posterScreen.name}"
+
+    private fun evictExpiredPrefetches(nowMs: Long) {
+        for ((key, entry) in prefetchedCatalogs) {
+            if (entry.isExpired(nowMs)) {
+                if (prefetchedCatalogs.remove(key, entry)) {
+                    entry.deferred.cancel()
+                }
+            }
+        }
+    }
+
+    override fun prefetchCatalog(
+        addonBaseUrl: String,
+        addonId: String,
+        addonName: String,
+        catalogId: String,
+        catalogName: String,
+        type: String,
+        skipStep: Int,
+        supportsSkip: Boolean,
+        posterScreen: com.nuvio.tv.core.poster.CustomPosterScreen,
+        profileId: Int?
+    ) {
+        if (ServerCatalog.isServerAddon(addonBaseUrl)) return
+        val currentActiveProfileId = activeProfileIdFlow?.value
+        val targetProfileId = profileId ?: currentActiveProfileId ?: 1
+        if (profileId != null && currentActiveProfileId != null && currentActiveProfileId != profileId) {
+            return
+        }
+        val url = buildCatalogUrl(addonBaseUrl, type, catalogId, skip = 0, extraArgs = emptyMap())
+        val now = elapsedRealtimeMs()
+        evictExpiredPrefetches(now)
+        val cacheKey = prefetchCacheKey(targetProfileId, url, posterScreen)
+        val existing = prefetchedCatalogs[cacheKey]
+        if (existing != null && !existing.isExpired(now)) {
+            return
+        }
+        val deferred = prefetchScope.async {
+            if (activeProfileIdFlow != null && activeProfileIdFlow.value != targetProfileId) {
+                throw CancellationException("Active profile changed before catalog prefetch")
+            }
+            prefetchSemaphore.withPermit {
+                if (activeProfileIdFlow != null && activeProfileIdFlow.value != targetProfileId) {
+                    throw CancellationException("Active profile changed during catalog prefetch")
+                }
+                fetchRemoteCatalog(
+                    url = url,
+                    addonBaseUrl = addonBaseUrl,
+                    addonId = addonId,
+                    addonName = addonName,
+                    catalogId = catalogId,
+                    catalogName = catalogName,
+                    type = type,
+                    skip = 0,
+                    skipStep = skipStep,
+                    extraArgs = emptyMap(),
+                    supportsSkip = supportsSkip,
+                    posterScreen = posterScreen
+                )
+            }
+        }
+        val entry = PrefetchedCatalogEntry(now, deferred)
+        deferred.invokeOnCompletion { entry.completedAtMs = elapsedRealtimeMs() }
+        val previous = prefetchedCatalogs.put(cacheKey, entry)
+        previous?.deferred?.cancel()
+        if (activeProfileIdFlow != null && activeProfileIdFlow.value != targetProfileId) {
+            if (prefetchedCatalogs.remove(cacheKey, entry)) {
+                entry.deferred.cancel()
+            }
+        }
+    }
+
+    override fun clearPrefetchedCatalogs() {
+        val entries = prefetchedCatalogs.values.toList()
+        prefetchedCatalogs.clear()
+        entries.forEach { it.deferred.cancel() }
+    }
+
     override fun getCatalog(
         addonBaseUrl: String,
         addonId: String,
@@ -127,199 +199,22 @@ class CatalogRepositoryImpl @Inject constructor(
         extraArgs: Map<String, String>,
         supportsSkip: Boolean,
         posterScreen: com.nuvio.tv.core.poster.CustomPosterScreen
-    ): Flow<NetworkResult<CatalogRow>> = flow {
-        emit(NetworkResult.Loading)
+    ): Flow<NetworkResult<CatalogRow>> = getCatalog(
+        addonBaseUrl = addonBaseUrl,
+        addonId = addonId,
+        addonName = addonName,
+        catalogId = catalogId,
+        catalogName = catalogName,
+        type = type,
+        skip = skip,
+        skipStep = skipStep,
+        extraArgs = extraArgs,
+        supportsSkip = supportsSkip,
+        posterScreen = posterScreen,
+        bypassPrefetch = false
+    )
 
-        val posterPattern = com.nuvio.tv.core.poster.patternForScreen(
-            layoutPreferenceDataStore.customPosterUrlPattern.first(),
-            posterScreen,
-            layoutPreferenceDataStore.customPosterEnabledScreens.first()
-        )
-
-        builtInCatalogs.provider(addonBaseUrl)?.let { provider ->
-            val row = try {
-                provider.catalog(addonBaseUrl, addonId, addonName, catalogId, catalogName, type, skip, extraArgs, posterPattern)
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                emit(NetworkResult.Error(error.message.orEmpty()))
-                return@flow
-            }
-            emit(NetworkResult.Success(row))
-            return@flow
-        }
-
-        if (ServerCatalog.isServerAddon(addonBaseUrl)) {
-            val row = try {
-                serverCatalog.catalog(addonBaseUrl, addonId, addonName, catalogId, catalogName, type, skip, extraArgs, posterPattern)
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                emit(NetworkResult.Error(context.getString(error.serverFailure().messageRes())))
-                return@flow
-            }
-            emit(NetworkResult.Success(row))
-            // Same first-page condition as the disk cache below, whose callers already take a
-            // second row for the same request.
-            if (skip == 0 && extraArgs.isEmpty() && currentCoroutineContext()[ArtworkOnDemand.Key] == null) {
-                serverCatalog.settledArtwork(row, posterPattern)?.let { emit(NetworkResult.Success(it)) }
-            }
-            return@flow
-        }
-
-        val url = buildCatalogUrl(addonBaseUrl, type, catalogId, skip, extraArgs)
-        fun CatalogRow.withPosterPattern(): CatalogRow =
-            if (posterPattern.isBlank()) this else copy(items = items.withCustomPosterUrls(posterPattern))
-
-        // 1) In-memory freshness cache hit within TTL: serve and skip the network.
-        val memoryCache = cacheFor(extraArgs)
-        val cached = memoryCache[url]
-        if (cached != null) {
-            if (System.currentTimeMillis() - cached.storedAtMs <= CATALOG_CACHE_TTL_MS) {
-                Log.d(TAG, "Catalog cache hit type=$type catalogId=$catalogId skip=$skip url=${url.redactLinksForLog()}")
-                emit(NetworkResult.Success(cached.row.withPosterPattern()))
-                return@flow
-            } else {
-                memoryCache.remove(url)
-            }
-        }
-
-        // 2) Disk first-paint cache (first page of a home row only). Serve stale
-        //    immediately, then fall through to revalidate over the network.
-        val diskEligible = skip == 0 && extraArgs.isEmpty()
-        var servedDiskRow: CatalogRow? = null
-        if (diskEligible) {
-            val diskRow = runCatching {
-                readDiskRow(
-                    url = url,
-                    addonBaseUrl = addonBaseUrl,
-                    addonId = addonId,
-                    addonName = addonName,
-                    catalogId = catalogId,
-                    catalogName = catalogName,
-                    type = type,
-                    skip = skip,
-                    skipStep = skipStep,
-                    supportsSkip = supportsSkip
-                )
-            }.getOrNull()?.withPosterPattern()
-            if (diskRow != null) {
-                Log.d(TAG, "Catalog disk hit (serving stale, revalidating) type=$type catalogId=$catalogId url=${url.redactLinksForLog()}")
-                servedDiskRow = diskRow
-                emit(NetworkResult.Success(diskRow))
-            }
-        }
-
-        Log.d(
-            TAG,
-            "Fetching catalog addonId=$addonId addonName=$addonName type=$type catalogId=$catalogId skip=$skip skipStep=$skipStep supportsSkip=$supportsSkip url=${url.redactLinksForLog()}"
-        )
-
-        val healthT0 = android.os.SystemClock.elapsedRealtime()
-        val fetched = try {
-            safeApiCall(context) { api.getCatalog(url) }
-        } catch (e: CancellationException) {
-            Log.d(
-                TAG,
-                "Catalog fetch cancelled addonId=$addonId catalogId=$catalogId " +
-                    "afterMs=${android.os.SystemClock.elapsedRealtime() - healthT0} diskRowShown=${servedDiskRow != null}"
-            )
-            throw e
-        }
-        when (val result = fetched) {
-            is NetworkResult.Success -> {
-                recordAddonHealth(addonBaseUrl, HealthOutcome.SUCCESS, android.os.SystemClock.elapsedRealtime() - healthT0)
-                val catalogRow = buildCatalogRow(
-                    data = result.data,
-                    addonBaseUrl = addonBaseUrl,
-                    addonId = addonId,
-                    addonName = addonName,
-                    catalogId = catalogId,
-                    catalogName = catalogName,
-                    type = type,
-                    skip = skip,
-                    skipStep = skipStep,
-                    supportsSkip = supportsSkip,
-                    extraArgs = extraArgs
-                )
-                Log.d(
-                    TAG,
-                    "Catalog fetch success addonId=$addonId type=$type catalogId=$catalogId items=${catalogRow.items.size}"
-                )
-                // The addon's own declared TTL, against the local one.
-                // declared=null means the addon sent no cacheMaxAge.
-                Log.i(
-                    TAG,
-                    "CATALOG_TTL declared=${result.data.cacheMaxAge} " +
-                        "localMs=$CATALOG_CACHE_TTL_MS " +
-                        "addonName=$addonName catalogId=$catalogId"
-                )
-
-                memoryCache[url] = CacheEntry(catalogRow, System.currentTimeMillis())
-                if (diskEligible) {
-                    val data = result.data
-                    runCatching {
-                        diskStore?.put(url, data.metas.size) { sink -> catalogResponseAdapter.toJson(sink, data) }
-                    }
-                }
-
-                // Emit the fresh row unless it is identical to the disk row already
-                // served (avoids a needless row swap / focus disruption).
-                val shownRow = catalogRow.withPosterPattern()
-                if (servedDiskRow == null || servedDiskRow != shownRow) {
-                    emit(NetworkResult.Success(shownRow))
-                }
-            }
-            is NetworkResult.Error -> {
-                recordAddonHealth(addonBaseUrl, HealthOutcome.FAILURE, android.os.SystemClock.elapsedRealtime() - healthT0)
-                Log.w(
-                    TAG,
-                    "Catalog fetch failed addonId=$addonId type=$type catalogId=$catalogId code=${result.code} message=${result.message} url=$url"
-                        .redactLinksForLog()
-                )
-                // If a disk row was already served, keep it on screen rather than
-                // surfacing the error and blanking the row.
-                if (servedDiskRow == null) {
-                    // A ranked row's copy too old to show first still beats an empty row when the add-on fails.
-                    val olderCopy = if (diskEligible) {
-                        runCatching {
-                            readDiskRow(
-                                url = url,
-                                addonBaseUrl = addonBaseUrl,
-                                addonId = addonId,
-                                addonName = addonName,
-                                catalogId = catalogId,
-                                catalogName = catalogName,
-                                type = type,
-                                skip = skip,
-                                skipStep = skipStep,
-                                supportsSkip = supportsSkip,
-                                servedWithinMs = CatalogDiskStore.MAX_AGE_MS
-                            )
-                        }.getOrNull()?.withPosterPattern()
-                    } else {
-                        null
-                    }
-                    if (olderCopy != null) {
-                        Log.d(TAG, "Catalog fetch failed, showing the older disk copy catalogId=$catalogId")
-                        emit(NetworkResult.Success(olderCopy))
-                    } else {
-                        emit(result)
-                    }
-                }
-            }
-            NetworkResult.Loading -> { /* Already emitted */ }
-        }
-    }.flowOn(Dispatchers.Default)
-
-    private fun recordAddonHealth(baseUrl: String, outcome: HealthOutcome, latencyMs: Long) {
-        ioScope.launch {
-            healthStore.record(AddonHealthStore.addonKey(canonicalizeAddonUrl(baseUrl)), outcome, latencyMs)
-        }
-    }
-
-    private fun buildCatalogRow(
-        data: CatalogResponseDto,
+    override fun getCatalog(
         addonBaseUrl: String,
         addonId: String,
         addonName: String,
@@ -328,61 +223,87 @@ class CatalogRepositoryImpl @Inject constructor(
         type: String,
         skip: Int,
         skipStep: Int,
+        extraArgs: Map<String, String>,
         supportsSkip: Boolean,
-        extraArgs: Map<String, String>
-    ): CatalogRow {
-        // On duplicate IDs keep the FIRST (catalogue order is
-        // meaningful) but backfill visual/metadata fields the first copy lacks from
-        // the dropped duplicate, so a richer poster/background/description is not lost.
-        // Metas may contain null elements and entries with
-        // blank id/name (malformed-entry guard). Skip those; toDomainOrNull
-        // returns null for a blank id or name.
-        val rawItemCount = catalogPageTake(data.metas.size)
-        if (rawItemCount < data.metas.size) {
-            Log.i(TAG, "CATALOG_PAGE_CAP catalogId=$catalogId items=${data.metas.size} kept=$rawItemCount")
+        posterScreen: com.nuvio.tv.core.poster.CustomPosterScreen,
+        bypassPrefetch: Boolean
+    ): Flow<NetworkResult<CatalogRow>> = flow {
+        emit(NetworkResult.Loading)
+
+        if (ServerCatalog.isServerAddon(addonBaseUrl)) {
+            val row = try {
+                serverCatalog.catalog(addonBaseUrl, addonId, addonName, catalogId, catalogName, type, skip, extraArgs)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                emit(NetworkResult.Error(context.getString(error.serverFailure().messageRes())))
+                return@flow
+            }
+            emit(NetworkResult.Success(row))
+            return@flow
         }
-        val merged = LinkedHashMap<String, MetaPreview>(rawItemCount)
-        data.metas.subList(0, rawItemCount).forEach { dto ->
-            val item = dto?.toDomainOrNull(type, addonBaseUrl) ?: return@forEach
-            val prior = merged[item.id]
-            merged[item.id] = if (prior == null) {
-                item
-            } else {
-                prior.copy(
-                    poster = prior.poster ?: item.poster,
-                    background = prior.background ?: item.background,
-                    logo = prior.logo ?: item.logo,
-                    description = prior.description ?: item.description,
-                    releaseInfo = prior.releaseInfo ?: item.releaseInfo,
-                    imdbRating = prior.imdbRating ?: item.imdbRating,
-                    landscapePoster = prior.landscapePoster ?: item.landscapePoster,
-                    behaviorHints = prior.behaviorHints ?: item.behaviorHints
-                )
+
+        val url = buildCatalogUrl(addonBaseUrl, type, catalogId, skip, extraArgs)
+        val consumerProfileId = activeProfileIdFlow?.value
+        if (!bypassPrefetch && skip == 0 && extraArgs.isEmpty()) {
+            val now = elapsedRealtimeMs()
+            evictExpiredPrefetches(now)
+            val cacheKey = prefetchCacheKey(consumerProfileId ?: 1, url, posterScreen)
+            val prefetched = prefetchedCatalogs[cacheKey]
+            if (prefetched != null && !prefetched.isExpired(now)) {
+                val wasDone = prefetched.deferred.isCompleted
+                val result = try {
+                    prefetched.deferred.await()
+                } catch (error: CancellationException) {
+                    currentCoroutineContext().ensureActive()
+                    prefetchedCatalogs.remove(cacheKey, prefetched)
+                    if (consumerProfileId != null && activeProfileIdFlow?.value != consumerProfileId) {
+                        return@flow
+                    }
+                    null
+                }
+                if (consumerProfileId != null && activeProfileIdFlow?.value != consumerProfileId) {
+                    return@flow
+                }
+                if (result != null) {
+                    prefetchedCatalogs.remove(cacheKey, prefetched)
+                    when (result) {
+                        is NetworkResult.Success -> {
+                            emit(result)
+                            return@flow
+                        }
+                        is NetworkResult.Error -> {
+                            if (!wasDone) {
+                                emit(result)
+                                return@flow
+                            }
+                        }
+                        NetworkResult.Loading -> Unit
+                    }
+                }
             }
         }
-        val items = merged.values.toList()
-        return CatalogRow(
+
+        val result = fetchRemoteCatalog(
+            url = url,
+            addonBaseUrl = addonBaseUrl,
             addonId = addonId,
             addonName = addonName,
-            addonBaseUrl = addonBaseUrl,
             catalogId = catalogId,
             catalogName = catalogName,
-            type = ContentType.fromString(type),
-            rawType = type,
-            items = items,
-            isLoading = false,
-            hasMore = supportsSkip && rawItemCount > 0,
-            currentPage = if (skipStep > 0) skip / skipStep else 0,
-            supportsSkip = supportsSkip,
+            type = type,
+            skip = skip,
             skipStep = skipStep,
-            nextSkip = if (supportsSkip && rawItemCount > 0) skip + rawItemCount else skip,
-            extraArgs = extraArgs
+            extraArgs = extraArgs,
+            supportsSkip = supportsSkip,
+            posterScreen = posterScreen
         )
+        if (result !is NetworkResult.Loading) {
+            emit(result)
+        }
     }
 
-    // ---- disk first-paint cache -------------------------------------------------
-
-    private suspend fun readDiskRow(
+    private suspend fun fetchRemoteCatalog(
         url: String,
         addonBaseUrl: String,
         addonId: String,
@@ -392,40 +313,61 @@ class CatalogRepositoryImpl @Inject constructor(
         type: String,
         skip: Int,
         skipStep: Int,
+        extraArgs: Map<String, String>,
         supportsSkip: Boolean,
-        servedWithinMs: Long = CatalogDiskFreshness.servedWithinMs(catalogId, catalogName)
-    ): CatalogRow? {
-        val store = diskStore ?: return null
-        val dto = store.read(url, servedWithinMs) { source -> catalogResponseAdapter.fromJson(source) }
-        if (dto == null) {
-            store.storedAgeMs(url)?.takeIf { it > servedWithinMs }?.let { ageMs ->
-                Log.d(TAG, "Catalog disk copy skipped for age catalogId=$catalogId ageMin=${ageMs / 60_000} limitMin=${servedWithinMs / 60_000}")
-            }
-            return null
-        }
-        return buildCatalogRow(
-            data = dto,
-            addonBaseUrl = addonBaseUrl,
-            addonId = addonId,
-            addonName = addonName,
-            catalogId = catalogId,
-            catalogName = catalogName,
-            type = type,
-            skip = skip,
-            skipStep = skipStep,
-            supportsSkip = supportsSkip,
-            extraArgs = emptyMap()
+        posterScreen: com.nuvio.tv.core.poster.CustomPosterScreen
+    ): NetworkResult<CatalogRow> {
+        Log.d(
+            TAG,
+            "Fetching catalog addonId=$addonId addonName=$addonName type=$type catalogId=$catalogId skip=$skip skipStep=$skipStep supportsSkip=$supportsSkip url=$url"
         )
-    }
 
-    override suspend fun clearCaches() {
-        // In-memory freshness LRU: a synchronizedMap, so a single clear() is
-        // atomic on its own.
-        catalogCache.clear()
-        searchCache.clear()
-        // A write already in progress may land after this, which is a fresh fetch
-        // doing exactly what it should.
-        runCatching { diskStore?.clear() }
+        return when (val result = safeApiCall(context) { api.getCatalog(url) }) {
+            is NetworkResult.Success -> {
+                val rawItemCount = result.data.metas.size
+                val posterPattern = layoutPreferenceDataStore.customPosterUrlPattern
+                    .let { flow -> flow.first() }
+                val enabledScreens = layoutPreferenceDataStore.customPosterEnabledScreens.first()
+
+                val items = result.data.metas
+                    .mapNotNull { it?.toDomainOrNull(type, addonBaseUrl) }
+                    .distinctBy { it.id }
+                    .withCustomPosterUrls(
+                        com.nuvio.tv.core.poster.patternForScreen(posterPattern, posterScreen, enabledScreens)
+                    )
+                Log.d(
+                    TAG,
+                    "Catalog fetch success addonId=$addonId type=$type catalogId=$catalogId items=${items.size}"
+                )
+
+                val catalogRow = CatalogRow(
+                    addonId = addonId,
+                    addonName = addonName,
+                    addonBaseUrl = addonBaseUrl,
+                    catalogId = catalogId,
+                    catalogName = catalogName,
+                    type = ContentType.fromString(type),
+                    rawType = type,
+                    items = items,
+                    isLoading = false,
+                    hasMore = supportsSkip && rawItemCount > 0,
+                    currentPage = if (skipStep > 0) skip / skipStep else 0,
+                    supportsSkip = supportsSkip,
+                    skipStep = skipStep,
+                    nextSkip = if (supportsSkip && rawItemCount > 0) skip + rawItemCount else skip,
+                    extraArgs = extraArgs
+                )
+                NetworkResult.Success(catalogRow)
+            }
+            is NetworkResult.Error -> {
+                Log.w(
+                    TAG,
+                    "Catalog fetch failed addonId=$addonId type=$type catalogId=$catalogId code=${result.code} message=${result.message} url=$url"
+                )
+                result
+            }
+            NetworkResult.Loading -> NetworkResult.Loading
+        }
     }
 
     private fun buildCatalogUrl(
@@ -468,11 +410,3 @@ class CatalogRepositoryImpl @Inject constructor(
         return URLEncoder.encode(value, "UTF-8").replace("+", "%20")
     }
 }
-
-/**
- * A single catalogue answer of many thousands of entries (whole channel lists sent as one page) is taken in slices:
- * the rest is asked for from this position when the row is scrolled, where the addon supports that.
- */
-internal const val MAX_CATALOG_PAGE_ITEMS = 2_000
-
-internal fun catalogPageTake(received: Int, limit: Int = MAX_CATALOG_PAGE_ITEMS): Int = minOf(received, limit)

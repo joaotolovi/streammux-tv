@@ -24,10 +24,8 @@ class SimklRatings @Inject constructor(
     override val providerId = TrackingProviderId.SIMKL
     override val changes: Flow<Any?> = sync.state
 
-    // Simkl files every rated title into one of the viewer's lists, so only titles already watched there get a star.
     override fun supports(media: TrackingMediaReference): Boolean =
-        media.episode == null && media.hasResolvableIdentity &&
-            sync.state.value.snapshot.ratingEntry(media)?.let { it.watchedSomething() || it.userRating != null } == true
+        media.episode == null && media.hasResolvableIdentity
 
     override fun rating(media: TrackingMediaReference): Double? =
         sync.state.value.snapshot.ratingEntry(media)?.userRating?.toDouble()
@@ -45,7 +43,7 @@ class SimklRatings @Inject constructor(
                     entry = snapshot.ratingEntry(media),
                     rating = rating
                 ),
-                retryPolicy = SimklRetryPolicy.INTERACTIVE
+                retryPolicy = SimklRetryPolicy.SYNC_WRITE
             )
         )
         val notFound = simklNotFoundCount(response.body)
@@ -65,9 +63,6 @@ internal fun SimklSyncSnapshot.ratingEntry(media: TrackingMediaReference): Simkl
             )
     }
 }
-
-internal fun SimklLibraryEntry.watchedSomething(): Boolean =
-    status == SimklListStatus.COMPLETED || watchedEpisodesCount > 0 || !lastWatchedAt.isNullOrBlank()
 
 internal fun SimklSyncSnapshot.withRating(
     media: TrackingMediaReference,

@@ -2,7 +2,6 @@ package com.nuvio.tv.ui.screens.detail
 
 import com.nuvio.tv.core.tracking.TrackingMembershipRemovalConfirmation
 import com.nuvio.tv.domain.model.DetailImdbRatingsVisibility
-import com.nuvio.tv.data.local.DetailButtonLabels
 import com.nuvio.tv.domain.model.EpisodeOptionsOverlayStyle
 import com.nuvio.tv.domain.model.Meta
 import com.nuvio.tv.domain.model.MetaPreview
@@ -17,7 +16,6 @@ import com.nuvio.tv.domain.model.MDBListRatings
 import com.nuvio.tv.domain.model.HomeImdbRatingsVisibility
 
 enum class MoreLikeThisSource {
-    WETRAKR,
     TMDB,
     TRAKT,
     SIMKL
@@ -30,7 +28,6 @@ enum class CommentsMode {
 
 data class MetaDetailsUiState(
     val isLoading: Boolean = true,
-    val heroPresentationToken: Int = 0,
     val meta: Meta? = null,
     val error: String? = null,
     val selectedSeason: Int = 1,
@@ -78,8 +75,6 @@ data class MetaDetailsUiState(
     val episodeShuffle: com.nuvio.tv.domain.model.EpisodeShuffleSettings = com.nuvio.tv.domain.model.EpisodeShuffleSettings(),
     val shufflePoolEmpty: Boolean = false,
     val episodeOptionsOverlayStyle: EpisodeOptionsOverlayStyle = EpisodeOptionsOverlayStyle.BLUR,
-    val episodeSynopsisUnderRow: Boolean = true,
-    val detailButtonLabels: DetailButtonLabels = DetailButtonLabels.ALWAYS,
     val overallRatingsVisibility: HomeImdbRatingsVisibility = HomeImdbRatingsVisibility.SHOW_ALL,
     val detailImdbRatingsVisibility: DetailImdbRatingsVisibility = DetailImdbRatingsVisibility.SHOW_ALL,
     val showFullReleaseDate: Boolean = true,
@@ -89,8 +84,6 @@ data class MetaDetailsUiState(
     val collectionName: String? = null,
     val relatedWatchedStatus: Map<String, Boolean> = emptyMap(),
     val episodeImdbRatings: Map<Pair<Int, Int>, Double> = emptyMap(),
-    val parentalGuide: List<com.nuvio.tv.data.repository.ParentalGuideEntry> = emptyList(),
-    val parentalGuidePending: Boolean = false,
     val isEpisodeRatingsLoading: Boolean = false,
     val episodeRatingsError: String? = null,
     val mdbListRatings: MDBListRatings? = null,
@@ -151,5 +144,4 @@ sealed class MetaDetailsEvent {
     data class OnShowMessage(val message: String, val isError: Boolean) : MetaDetailsEvent()
     data object OnClearMessage : MetaDetailsEvent()
     data object OnLifecyclePause : MetaDetailsEvent()
-    data object OnLifecycleResume : MetaDetailsEvent()
 }

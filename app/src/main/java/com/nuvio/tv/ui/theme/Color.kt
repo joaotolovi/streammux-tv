@@ -102,13 +102,10 @@ data class NuvioContrastPair(
 class NuvioColorScheme(
     palette: ThemeColorPalette,
     amoledMode: Boolean = false,
-    amoledSurfacesMode: Boolean = false,
-    glassPresentation: Boolean = false
+    amoledSurfacesMode: Boolean = false
 ) {
     private val pureBlack = NuvioPrimitives.black
     private val pureBlackSurfaces = amoledMode && amoledSurfacesMode
-    /** Nuvio Original's Pure Black Look: black page and black surfaces. */
-    val isPureBlack: Boolean get() = pureBlackSurfaces
 
     val Background = if (amoledMode) pureBlack else palette.background
     val BackgroundElevated = if (pureBlackSurfaces) pureBlack else palette.backgroundElevated
@@ -132,9 +129,9 @@ class NuvioColorScheme(
     val OnSecondaryVariant = palette.onSecondaryVariant
 
     val TextPrimary = NuvioPrimitives.white
-    val TextSecondary = if (glassPresentation) Color(0xFFDCE2E7) else NuvioPrimitives.neutral400
-    val TextTertiary = if (glassPresentation) Color(0xFFBDC8D1) else NuvioPrimitives.neutral600
-    val TextDisabled = NuvioPrimitives.neutral700
+    val TextSecondary = if (com.nuvio.tv.BuildConfig.STREAMMUX) Color.White.copy(alpha = .62f) else NuvioPrimitives.neutral400
+    val TextTertiary = if (com.nuvio.tv.BuildConfig.STREAMMUX) Color.White.copy(alpha = .42f) else NuvioPrimitives.neutral600
+    val TextDisabled = if (com.nuvio.tv.BuildConfig.STREAMMUX) Color.White.copy(alpha = .26f) else NuvioPrimitives.neutral700
     val TextInverse = NuvioPrimitives.neutral925
 
     val FocusRing = palette.focusRing
@@ -287,9 +284,9 @@ object NuvioColors {
     val PrimaryVariant = NuvioPrimitives.neutral650
     val OnPrimary = NuvioPrimitives.white
     val TextPrimary = NuvioPrimitives.white
-    val TextSecondary = NuvioPrimitives.neutral400
-    val TextTertiary = NuvioPrimitives.neutral600
-    val TextDisabled = NuvioPrimitives.neutral700
+    val TextSecondary = if (com.nuvio.tv.BuildConfig.STREAMMUX) Color.White.copy(alpha = .62f) else NuvioPrimitives.neutral400
+    val TextTertiary = if (com.nuvio.tv.BuildConfig.STREAMMUX) Color.White.copy(alpha = .42f) else NuvioPrimitives.neutral600
+    val TextDisabled = if (com.nuvio.tv.BuildConfig.STREAMMUX) Color.White.copy(alpha = .26f) else NuvioPrimitives.neutral700
     val Rating = NuvioPrimitives.rating
     val Error = NuvioPrimitives.error
     val Success = NuvioPrimitives.success

@@ -171,6 +171,9 @@ internal class AudioSubtitleSyncController(
 
     @Volatile
     private var sourceKey: String = ""
+
+    @Volatile
+    private var persistenceKey: String = ""
     private val preferences by lazy { appContext.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE) }
 
     @Volatile
@@ -337,14 +340,15 @@ internal class AudioSubtitleSyncController(
 
     /** Pick up a model downloaded from Settings while this session is running. */
     private fun refreshRecognizer() {
-        if (session != null && enabled && !released && recognizer == null && !recognizerHeldForMemory &&
+        if (session != null && enabled && !released && recognizer == null &&
             SubtitleSyncStatus.speechModel.value.downloaded && !audioIsForeign()) {
             ensureRecognizer()
         }
     }
 
-    fun onSourceChanged(newSourceKey: String) {
+    fun onSourceChanged(newSourceKey: String, newPersistenceKey: String = newSourceKey) {
         sourceKey = newSourceKey
+        persistenceKey = newPersistenceKey.ifBlank { newSourceKey }
         timeline.clear()
         decoder?.discontinuity()
         asr?.clear()
@@ -716,45 +720,6 @@ internal class AudioSubtitleSyncController(
             if (recognizer != null) SharedRecognizer.release()
             recognizer = null
         }
-        Fft.clear()
-    }
-
-    /**
-     * Gives the speech model back while no subtitle is being synced, so it is not held for a
-     * whole film that never needs it. It stays loaded for a while (see [SharedRecognizer]), so a
-     * session that starts soon after gets it back at once.
-     */
-    fun releaseIdleRecognizer() {
-        synchronized(recognizerLock) {
-            if (session != null || recognizer == null) return
-            asr?.setRecognizer(null)
-            recognizer = null
-            SharedRecognizer.release()
-        }
-    }
-
-    @Volatile
-    private var recognizerHeldForMemory = false
-
-    /**
-     * A paused small box short of memory: the speech model is closed now instead of kept, and not loaded again until
-     * [resumeRecognizer]. Blocks up to [RECOGNITION_WAIT_MS]: call off the main thread. True when the model was closed.
-     */
-    fun releaseRecognizerForMemory(): Boolean {
-        recognizerHeldForMemory = true
-        val (engine, held) = synchronized(recognizerLock) {
-            (asr to recognizer).also { recognizer = null }
-        }
-        val idle = engine?.detachRecognizer(RECOGNITION_WAIT_MS) ?: true
-        if (held != null) SharedRecognizer.release()
-        return idle && SharedRecognizer.closeNowIfUnused()
-    }
-
-    /** Playing again after [releaseRecognizerForMemory]: the model loads again if a subtitle is being synced. */
-    fun resumeRecognizer() {
-        if (!recognizerHeldForMemory) return
-        recognizerHeldForMemory = false
-        refreshRecognizer()
     }
 
     /**
@@ -899,11 +864,6 @@ internal class AudioSubtitleSyncController(
         fallbackCandidates = emptyList()
         fallbackState = FallbackState.Idle
         fallbackListeners.clear()
-        // Only the speech model uses these references: without it the title is not looked up.
-        if (key != null && enabled && !AsrModel.isReady(appContext)) {
-            contentKey = null
-            return
-        }
         if (key != null && enabled) loadFallbackCandidates(key, type!!, videoId!!)
     }
 
@@ -964,12 +924,11 @@ internal class AudioSubtitleSyncController(
     private fun fetchReference(
         candidate: ReferenceCandidate,
         urgent: Boolean = false,
-        onFailed: (() -> Unit)? = null,
         onReady: ((List<Triple<Long, Long, String>>) -> Unit)?,
     ) {
         referenceHeaders.putIfAbsent(candidate.url, candidate)
         referenceRequestedAt.putIfAbsent(candidate.url, SystemClock.elapsedRealtime())
-        referenceFetcher.fetch(candidate.url, urgent, onFailed, onReady)
+        referenceFetcher.fetch(candidate.url, urgent, onReady)
     }
 
     private val referenceHeaders = ConcurrentHashMap<String, ReferenceCandidate>()
@@ -1042,16 +1001,8 @@ internal class AudioSubtitleSyncController(
         val finished = java.util.concurrent.atomic.AtomicInteger(0)
         // Speech is recognised while they download, so the words are ready when one matches.
         engine.expectReferences(REFERENCE_WAIT_MS)
-        // A reference that fails to download counts as finished too, or recognition would wait for it for ever.
-        val onFailed: () -> Unit = {
-            if (session === current && finished.incrementAndGet() == references.size && matched.get() == 0) {
-                engine.expectReferences(0L)
-                noUsableReference = true
-                updateListening()
-            }
-        }
         for (candidate in references) {
-            fetchReference(candidate, urgent = true, onFailed = onFailed) { dialogue ->
+            fetchReference(candidate, urgent = true) { dialogue ->
                 if (session !== current) return@fetchReference
                 val bridgingAt = SystemClock.elapsedRealtime()
                 val referenceTrack = SubtitleSpeechTrack.fromCues(dialogue)
@@ -1082,28 +1033,11 @@ internal class AudioSubtitleSyncController(
      */
     fun prepareRecognizer() {
         recognizerPreparationRequested = true
-        if (!enabled || released || audioIsForeign()) return
-        if (!AsrModel.isReady(appContext)) {
-            // No model: speech is not kept for a recogniser that will not come.
-            if (!recognizerUnavailable) {
-                recognizerUnavailable = true
-                updateListening()
-            }
-            return
-        }
-        if (session == null && !loadsRecognizerBeforeSession) return
-        ensureRecognizer()
+        if (enabled && !released && !audioIsForeign() && AsrModel.isReady(appContext)) ensureRecognizer()
     }
 
-    /**
-     * Whether the speech model is loaded while AutoSync still analyses, so a takeover can recognise
-     * at once. Off on low-memory TVs: there it is loaded only once a subtitle is really being synced.
-     */
-    @Volatile
-    var loadsRecognizerBeforeSession: Boolean = true
-
     private fun ensureRecognizer() {
-        if (recognizer != null || released || recognizerFailed || recognizerHeldForMemory) return
+        if (recognizer != null || released || recognizerFailed) return
         if (!recognizerLoading.compareAndSet(false, true)) return
         recognizerAcquireStartedAtMs = 0L
         val requestedAt = SystemClock.elapsedRealtime()
@@ -1135,14 +1069,8 @@ internal class AudioSubtitleSyncController(
                     )
                     recognizerAcquireMs = SystemClock.elapsedRealtime() - startedAt
                     synchronized(recognizerLock) {
-                        // Also when everything that asked for it has stopped while it loaded.
-                        if (released || !enabled || (session == null && !recognizerPreparationRequested)) {
+                        if (released || !enabled) {
                             SharedRecognizer.release()
-                            return@execute
-                        }
-                        if (recognizerHeldForMemory) {
-                            SharedRecognizer.release()
-                            SharedRecognizer.closeNowIfUnused()
                             return@execute
                         }
                         val seconds = recognizerAcquireMs / 100 / 10.0
@@ -1199,7 +1127,8 @@ internal class AudioSubtitleSyncController(
     }
 
     /** Versioned: syncs saved by earlier builds could hold a 0.1% stretch found on too little audio. */
-    private fun rememberKey(subtitleKey: String): String = "$REMEMBER_PREFIX${sourceKey.hashCode()}:${subtitleKey.hashCode()}"
+    private fun rememberKey(subtitleKey: String): String =
+        "$REMEMBER_PREFIX${persistenceKey.hashCode()}:${subtitleKey.hashCode()}"
 
     /**
      * Stored as "savedAtMs;" followed by "fromMs,scale,shiftMs" per segment, separated by "|".
@@ -1323,8 +1252,6 @@ internal class AudioSubtitleSyncController(
             recognizer?.let(engine::setRecognizer)
             asr = engine
         }
-        // What was decided before the engine existed (no model, foreign audio) applies to it too.
-        updateListening()
         analyzer.chunkListener = SpeechSegmenter(engine::offerSegment)
         liveAnalyzer.chunkListener = SpeechSegmenter(engine::offerSegment)
         return AudioSyncDecoder(analyzer, liveAnalyzer) { mime ->
@@ -1441,7 +1368,6 @@ internal class AudioSubtitleSyncController(
         private const val ALIGN_INTERVAL_MS = 8_000L
         private const val SEARCH_INTERVAL_MS = 3_000L
         private const val RECOGNIZER_REFRESH_MS = 1_000L
-        private const val RECOGNITION_WAIT_MS = 1_000L
         private const val DIAGNOSTICS_HEARTBEAT_MS = 15_000L
         private const val PREFERENCES = "nuvio_audio_sync"
         private const val REMEMBER_PREFIX = "v3:"

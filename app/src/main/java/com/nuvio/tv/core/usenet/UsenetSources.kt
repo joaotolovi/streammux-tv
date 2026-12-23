@@ -259,13 +259,6 @@ data class UsenetSourceConfiguration(
     /** Zero means unlimited fetching, independently of how many results are listed. */
     fun indexerResults(indexer: UsenetIndexer): Int = indexer.fetchResultsLimit ?: indexerResults
 
-    /**
-     * How many results a search asks [indexer] for. Its unlimited choice stops at [MAX_INDEXER_RESULTS]:
-     * every page is a request against the indexer's daily allowance, and a long-running show has thousands.
-     */
-    fun fetchAllowance(indexer: UsenetIndexer): Int =
-        indexerResults(indexer).takeIf { it in 1..MAX_INDEXER_RESULTS } ?: MAX_INDEXER_RESULTS
-
     /** The enabled providers, as the engine is given them. */
     fun servers(): List<String> = providers.filter { it.enabled }.map { it.serverUrl() }
 
@@ -274,9 +267,6 @@ data class UsenetSourceConfiguration(
 
     fun validate() {
         ranking.validate()
-        require(addonNameFormat.length <= MAX_USENET_ADDON_NAME_LENGTH && customAddonName.length <= MAX_USENET_ADDON_NAME_LENGTH) {
-            "Addon name or label format too long"
-        }
         require(providers.size <= 64 && indexers.size <= 20) { "Too many providers or indexers" }
         require(providers.map { it.id }.distinct().size == providers.size)
         require(indexers.map { it.id }.distinct().size == indexers.size)
@@ -311,9 +301,7 @@ internal fun <T> List<T>.replaceOrAdd(value: T, id: (T) -> String): List<T> =
 /** 1 is the highest priority. */
 val USENET_PRIORITIES = 1..5
 
-internal const val DEFAULT_USENET_ADDON_NAME_FORMAT = "Built-in Usenet"
-internal const val MAX_USENET_ADDON_NAME_LENGTH = 120
-internal const val USENET_INDEXER_NAME_TOKEN = "{indexer.name}"
+internal const val DEFAULT_USENET_ADDON_NAME_FORMAT = "{indexer.name}"
 internal const val LEGACY_USENET_INDEXER_NAME_TOKEN = "{indexer}"
 
 @Serializable
@@ -327,7 +315,7 @@ data class UsenetIndexerMetadata(
 
 internal enum class UsenetIndexerVariable(val token: String, val descriptionRes: Int) {
     CUSTOM_NAME("{indexer.customName}", R.string.usenet_indexer_variable_custom_name),
-    NAME(USENET_INDEXER_NAME_TOKEN, R.string.usenet_indexer_variable_name),
+    NAME(DEFAULT_USENET_ADDON_NAME_FORMAT, R.string.usenet_indexer_variable_name),
     AGGREGATOR("{indexer.aggregator}", R.string.usenet_indexer_variable_aggregator),
     HOST("{indexer.host}", R.string.usenet_indexer_variable_host),
     URL("{indexer.url}", R.string.usenet_indexer_variable_url),
@@ -345,7 +333,7 @@ internal fun usenetIndexerPreviewMetadata(tagline: String) = UsenetIndexerMetada
 private val indexerVariablePattern = Regex("\\{indexer(?:\\.[a-zA-Z]+)?\\}")
 
 internal fun normalizeUsenetAddonNameFormat(format: String): String =
-    format.trim().take(MAX_USENET_ADDON_NAME_LENGTH).ifEmpty { DEFAULT_USENET_ADDON_NAME_FORMAT }
+    format.trim().ifEmpty { DEFAULT_USENET_ADDON_NAME_FORMAT }
 
 internal fun formatUsenetAddonName(format: String, customName: String, indexer: UsenetIndexerMetadata): String {
     val name = indexer.name ?: customName

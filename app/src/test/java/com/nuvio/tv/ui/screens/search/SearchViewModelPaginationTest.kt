@@ -134,7 +134,6 @@ class SearchViewModelPaginationTest {
         private val returnedPageSize: Int = 100
     ) : CatalogRepository {
         val queries = mutableListOf<String>()
-        override suspend fun clearCaches() = Unit
         val skips = mutableListOf<Int>()
 
         override fun getCatalog(
@@ -250,7 +249,6 @@ class SearchViewModelPaginationTest {
             watchedSeriesStateHolder = watchedSeries,
             posterOptions = mockk<PosterOptionsController>(relaxed = true),
             serverCatalog = mockk { every { searchAddons } returns flowOf(emptyList()) },
-            catalogSpeed = SearchCatalogSpeed(),
             context = mockk<Context>(relaxed = true)
         )
     }

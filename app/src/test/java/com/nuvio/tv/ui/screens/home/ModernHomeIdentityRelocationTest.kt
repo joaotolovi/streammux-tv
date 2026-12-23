@@ -9,6 +9,21 @@ import org.junit.Test
 class ModernHomeIdentityRelocationTest {
 
     @Test
+    fun `focused continue watching card follows itself when its new progress moves it to the front`() {
+        val before = continueWatchingIdentities(
+            inProgress("tt1", position = 60_000L, lastWatched = 2L),
+            inProgress("tt2", position = 30_000L, lastWatched = 1L)
+        )
+        // tt2 was played: its progress and time changed, and it moved to the front.
+        val after = continueWatchingIdentities(
+            inProgress("tt2", position = 95_000L, lastWatched = 3L),
+            inProgress("tt1", position = 60_000L, lastWatched = 2L)
+        )
+
+        assertEquals(0, findRelocatedItemIndex(before, after, storedIndex = 1))
+    }
+
+    @Test
     fun `focused item follows its identity when items are inserted`() {
         val relocatedIndex = findRelocatedItemIndex(
             previousIdentities = listOf("movie:a", "movie:b"),
@@ -58,60 +73,35 @@ class ModernHomeIdentityRelocationTest {
         assertEquals(listOf("movie:a", "series:b"), identities)
     }
 
-    @Test
-    fun `continue watching card is found after its progress changed and it moved to the front`() {
-        val avatar = cwItem("avatar", position = 1_000L)
-        val before = cwRow(avatar, cwItem("suzume", position = 60_000L))
-        val after = cwRow(cwItem("suzume", position = 240_000L), avatar)
-
-        val relocated = findRelocatedItemIndex(
-            previousIdentities = buildCarouselRowLookups(listOf(before)).itemIdentitiesByRow["cw"]?.list,
-            currentIdentities = buildCarouselRowLookups(listOf(after)).itemIdentitiesByRow["cw"]!!.list,
-            storedIndex = 1
+    private fun inProgress(contentId: String, position: Long, lastWatched: Long) = ContinueWatchingItem.InProgress(
+        WatchProgress(
+            contentId = contentId,
+            contentType = "movie",
+            name = contentId,
+            poster = null,
+            backdrop = null,
+            logo = null,
+            videoId = contentId,
+            season = null,
+            episode = null,
+            episodeTitle = null,
+            position = position,
+            duration = 6_000_000L,
+            lastWatched = lastWatched
         )
-
-        assertEquals(0, relocated)
-    }
-
-    @Test
-    fun `focused card moved to the front puts the row back at its start`() {
-        assertEquals(0 to 0, scrollKeepingFocusedSlot(0, 0, oldFocusedIndex = 1, newFocusedIndex = 0))
-        assertEquals(0 to 0, scrollKeepingFocusedSlot(2, 40, oldFocusedIndex = 3, newFocusedIndex = 0))
-    }
-
-    @Test
-    fun `focused card keeps its slot when it moves further along`() {
-        assertEquals(3 to 40, scrollKeepingFocusedSlot(2, 40, oldFocusedIndex = 3, newFocusedIndex = 4))
-        assertEquals(5 to 12, scrollKeepingFocusedSlot(4, 12, oldFocusedIndex = 4, newFocusedIndex = 5))
-    }
-
-    private fun cwRow(vararg items: ModernCarouselItem) = HeroCarouselRow(
-        key = "cw",
-        title = "Continue watching",
-        globalRowIndex = -1,
-        items = StableList(items.toList())
     )
 
-    private fun cwItem(id: String, position: Long): ModernCarouselItem {
-        val item = ContinueWatchingItem.InProgress(
-            progress = WatchProgress(
-                contentId = id,
-                contentType = "movie",
-                name = id,
-                poster = null,
-                backdrop = null,
-                logo = null,
-                videoId = id,
-                season = null,
-                episode = null,
-                episodeTitle = null,
-                position = position,
-                duration = 600_000L,
-                lastWatched = position
-            )
+    private fun continueWatchingIdentities(vararg items: ContinueWatchingItem): List<String> {
+        val row = HeroCarouselRow(
+            key = MODERN_CONTINUE_WATCHING_ROW_KEY,
+            title = "Continue Watching",
+            globalRowIndex = -1,
+            items = StableList(items.map { item ->
+                catalogItem(key = continueWatchingItemKey(item), id = item.contentId(), type = "movie")
+                    .copy(payload = ModernPayload.ContinueWatching(item))
+            })
         )
-        return catalogItem(key = continueWatchingItemKey(item), id = id, type = "movie")
-            .copy(payload = ModernPayload.ContinueWatching(item))
+        return buildCarouselRowLookups(listOf(row)).itemIdentitiesByRow[row.key]!!.list
     }
 
     private fun catalogItem(key: String, id: String, type: String): ModernCarouselItem {

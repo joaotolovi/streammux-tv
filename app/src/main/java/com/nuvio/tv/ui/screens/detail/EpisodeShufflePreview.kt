@@ -55,9 +55,8 @@ import com.nuvio.tv.ui.components.PlayManualOverrideDialog
 import com.nuvio.tv.ui.theme.NuvioTheme
 import com.nuvio.tv.ui.util.localizeEpisodeTitle
 import com.nuvio.tv.ui.screens.ambient.AmbientDialogEffect
-import com.nuvio.tv.ui.v2.components.SurfaceKind
-import com.nuvio.tv.ui.v2.components.arcPage
-import com.nuvio.tv.ui.v2.components.arcSurface
+import com.nuvio.tv.ui.util.contentTextDirection
+import com.nuvio.tv.ui.util.toAbsoluteAlignment
 
 @Composable
 internal fun EpisodeShufflePreview(
@@ -96,7 +95,7 @@ internal fun EpisodeShufflePreview(
         }
         Column(
             modifier = Modifier.fillMaxSize()
-                .then(Modifier.arcPage(Brush.linearGradient(listOf(Color(0xFF070707), Color(0xFF101010), Color(0xFF151515)))))
+                .background(Brush.linearGradient(listOf(Color(0xFF070707), Color(0xFF101010), Color(0xFF151515))))
                 .onPreviewKeyEvent { event ->
                     if (starting) return@onPreviewKeyEvent true
                     val native = event.nativeKeyEvent
@@ -141,11 +140,16 @@ internal fun EpisodeShufflePreview(
                         color = NuvioTheme.colors.Primary)
                     Text(stringResource(R.string.season_episode_format, episode.season ?: 0, episode.episode ?: 0),
                         style = MaterialTheme.typography.titleMedium, color = NuvioTheme.colors.TextSecondary)
-                    Text(episode.title.localizeEpisodeTitle(LocalContext.current),
-                        style = if (compact) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.headlineLarge,
+                    val episodeName = episode.title.localizeEpisodeTitle(LocalContext.current)
+                    Text(episodeName,
+                        modifier = Modifier.align(episodeName.contentTextDirection().toAbsoluteAlignment()),
+                        style = (if (compact) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.headlineLarge)
+                            .copy(textDirection = episodeName.contentTextDirection()),
                         color = NuvioTheme.colors.TextPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     episode.overview?.takeIf { it.isNotBlank() }?.let {
-                        Text(it, style = MaterialTheme.typography.bodyMedium, color = NuvioTheme.colors.TextSecondary,
+                        Text(it, modifier = Modifier.align(it.contentTextDirection().toAbsoluteAlignment()),
+                            style = MaterialTheme.typography.bodyMedium.copy(textDirection = it.contentTextDirection()),
+                            color = NuvioTheme.colors.TextSecondary,
                             maxLines = if (compact) 3 else 4, overflow = TextOverflow.Ellipsis)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -215,7 +219,7 @@ private fun ShuffleEpisodeArtwork(episode: Video, isWatched: Boolean, hidden: Bo
     }
     Box(
         modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f)
-            .clip(RoundedCornerShape(16.dp)).arcSurface(SurfaceKind.PLAIN, RoundedCornerShape(16.dp), NuvioTheme.colors.BackgroundCard),
+            .clip(RoundedCornerShape(16.dp)).background(NuvioTheme.colors.BackgroundCard),
         contentAlignment = Alignment.Center
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {

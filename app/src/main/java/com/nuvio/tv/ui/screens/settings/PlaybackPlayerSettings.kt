@@ -1,29 +1,13 @@
 package com.nuvio.tv.ui.screens.settings
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.nuvio.tv.R
 import com.nuvio.tv.data.local.AutoSkipSegmentType
 import com.nuvio.tv.data.local.InternalPlayerEngine
-import com.nuvio.tv.data.local.PlayerControlsHide
 import com.nuvio.tv.data.local.PlayerPreference
 import com.nuvio.tv.data.local.PlayerSettings
-import com.nuvio.tv.data.local.StatsPanelCorner
-import com.nuvio.tv.ui.theme.NuvioTheme
 
 @Composable
 internal fun PlaybackPlayerSection(
@@ -170,13 +154,6 @@ internal fun PlaybackPlayerInterfaceSection(
     val internalPlayer = settings.playerPreference != PlayerPreference.EXTERNAL
 
     SettingsToggleRow(
-        title = stringResource(R.string.playback_chapters),
-        subtitle = stringResource(R.string.playback_chapters_sub),
-        checked = settings.chaptersEnabled,
-        onToggle = { onUpdate { setChaptersEnabled(!settings.chaptersEnabled) } },
-        enabled = internalPlayer
-    )
-    SettingsToggleRow(
         title = stringResource(R.string.playback_loading_overlay),
         subtitle = stringResource(R.string.playback_loading_overlay_sub),
         checked = settings.loadingOverlayEnabled,
@@ -188,12 +165,6 @@ internal fun PlaybackPlayerInterfaceSection(
         subtitle = stringResource(R.string.playback_show_loading_status_sub),
         checked = settings.showPlayerLoadingStatus,
         onToggle = { onUpdate { setShowPlayerLoadingStatus(!settings.showPlayerLoadingStatus) } }
-    )
-    SettingsToggleRow(
-        title = stringResource(R.string.playback_show_loading_source),
-        subtitle = stringResource(R.string.playback_show_loading_source_sub),
-        checked = settings.showPlayerLoadingSource,
-        onToggle = { onUpdate { setShowPlayerLoadingSource(!settings.showPlayerLoadingSource) } }
     )
     SettingsToggleRow(
         title = stringResource(R.string.playback_pause_overlay),
@@ -209,57 +180,6 @@ internal fun PlaybackPlayerInterfaceSection(
         onToggle = { onUpdate { setOsdClockEnabled(!settings.osdClockEnabled) } },
         enabled = internalPlayer
     )
-    var showControlsHidePicker by remember { mutableStateOf(false) }
-    SettingsActionRow(
-        title = stringResource(R.string.playback_controls_hide),
-        subtitle = stringResource(R.string.playback_controls_hide_sub),
-        value = controlsHideLabel(settings.controlsHideSeconds),
-        onClick = { showControlsHidePicker = true },
-        enabled = internalPlayer
-    )
-    if (showControlsHidePicker && internalPlayer) {
-        SettingsSingleChoiceDialog(
-            title = stringResource(R.string.playback_controls_hide),
-            options = PlayerControlsHide.choicesSeconds.map { SettingsPickerOption(it, controlsHideLabel(it)) },
-            selectedValue = PlayerControlsHide.sanitize(settings.controlsHideSeconds),
-            onOptionSelected = { seconds ->
-                onUpdate { setControlsHideSeconds(seconds) }
-                showControlsHidePicker = false
-            },
-            onDismiss = { showControlsHidePicker = false }
-        )
-    }
-    var showStatsCornerPicker by remember { mutableStateOf(false) }
-    SettingsActionRow(
-        title = stringResource(R.string.playback_stats_corner),
-        subtitle = stringResource(R.string.playback_stats_corner_sub),
-        value = statsCornerLabel(settings.statsPanelCorner),
-        onClick = { showStatsCornerPicker = true },
-        enabled = internalPlayer
-    )
-    if (showStatsCornerPicker && internalPlayer) {
-        SettingsSingleChoiceDialog(
-            title = stringResource(R.string.playback_stats_corner),
-            subtitle = stringResource(R.string.playback_stats_corner_sub),
-            options = StatsPanelCorner.entries.map { corner ->
-                SettingsPickerOption(corner, statsCornerLabel(corner), leading = { StatsCornerSketch(corner) })
-            },
-            selectedValue = settings.statsPanelCorner,
-            maxHeight = 400.dp,
-            onOptionSelected = { corner ->
-                onUpdate { setStatsPanelCorner(corner) }
-                showStatsCornerPicker = false
-            },
-            onDismiss = { showStatsCornerPicker = false }
-        )
-    }
-    SettingsToggleRow(
-        title = stringResource(R.string.playback_skip_bar),
-        subtitle = stringResource(R.string.playback_skip_bar_sub),
-        checked = settings.skipBarEnabled,
-        onToggle = { onUpdate { setSkipBarEnabled(!settings.skipBarEnabled) } },
-        enabled = internalPlayer
-    )
     SettingsToggleRow(
         title = stringResource(R.string.playback_parental_guide),
         subtitle = stringResource(R.string.playback_parental_guide_sub),
@@ -267,51 +187,22 @@ internal fun PlaybackPlayerInterfaceSection(
         onToggle = { onUpdate { setParentalGuideEnabled(!settings.parentalGuideEnabled) } },
         enabled = internalPlayer
     )
-}
-
-@Composable
-private fun statsCornerLabel(corner: StatsPanelCorner): String {
-    val left = corner.isOnLeft(LocalLayoutDirection.current == LayoutDirection.Rtl)
-    return stringResource(
-        when {
-            corner.isStrip -> R.string.playback_stats_corner_across_top
-            corner.isTop && left -> R.string.playback_stats_corner_top_left
-            corner.isTop -> R.string.playback_stats_corner_top_right
-            left -> R.string.playback_stats_corner_bottom_left
-            else -> R.string.playback_stats_corner_bottom_right
-        }
+    // Chapters work on both engines.
+    SettingsToggleRow(
+        title = stringResource(R.string.playback_exo_chapters_title),
+        subtitle = stringResource(R.string.playback_exo_chapters_sub),
+        checked = settings.exoChaptersEnabled,
+        onToggle = { onUpdate { setExoChaptersEnabled(!settings.exoChaptersEnabled) } },
+        enabled = internalPlayer
+    )
+    SettingsToggleRow(
+        title = stringResource(R.string.playback_chapter_title_title),
+        subtitle = stringResource(R.string.playback_chapter_title_sub),
+        checked = settings.chapterTitleEnabled,
+        onToggle = { onUpdate { setChapterTitleEnabled(!settings.chapterTitleEnabled) } },
+        enabled = internalPlayer && settings.exoChaptersEnabled
     )
 }
-
-@Composable
-private fun StatsCornerSketch(corner: StatsPanelCorner) {
-    val shape = RoundedCornerShape(NuvioTheme.radii.xs)
-    Box(
-        modifier = Modifier
-            .size(width = 36.dp, height = 21.dp)
-            .background(NuvioTheme.colors.TextSecondary.copy(alpha = 0.25f), shape)
-            .padding(NuvioTheme.spacing.xxs)
-    ) {
-        Box(
-            modifier = Modifier
-                .size(width = if (corner.isStrip) 32.dp else 11.dp, height = if (corner.isStrip) 6.dp else 13.dp)
-                .align(
-                    when (corner) {
-                        StatsPanelCorner.TOP_END -> Alignment.TopEnd
-                        StatsPanelCorner.TOP_START -> Alignment.TopStart
-                        StatsPanelCorner.BOTTOM_END -> Alignment.BottomEnd
-                        StatsPanelCorner.BOTTOM_START -> Alignment.BottomStart
-                        StatsPanelCorner.ACROSS_TOP -> Alignment.TopCenter
-                    }
-                )
-                .background(NuvioTheme.colors.TextPrimary.copy(alpha = 0.8f), shape)
-        )
-    }
-}
-
-@Composable
-private fun controlsHideLabel(seconds: Int): String =
-    stringResource(R.string.playback_controls_hide_seconds, PlayerControlsHide.sanitize(seconds))
 
 @Composable
 private fun playerPreferenceLabel(preference: PlayerPreference): String = when (preference) {

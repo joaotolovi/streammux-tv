@@ -8,8 +8,6 @@ import android.content.pm.PackageInstaller
 import android.os.Build
 import android.util.Log
 import java.io.File
-import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.concurrent.thread
 
 private const val TAG = "UpdateInstall"
 
@@ -18,28 +16,10 @@ private const val TAG = "UpdateInstall"
  * started; a background install that still needs confirmation is dropped and the downloaded APK waits for the banner.
  * A failed session is retried without dex metadata, then falls back to the system installer screen. A session the
  * user declined, or that was abandoned on purpose, is left alone so the user is not asked again.
- * The work runs off the screen thread, and the broadcast is released before a retry copies the whole APK into a new
- * session, so a slow disk can't run past the broadcast time limit.
  */
 class UpdateInstallResultReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
-        val appContext = context.applicationContext
-        val pending = goAsync()
-        val released = AtomicBoolean(false)
-        val release = { if (released.compareAndSet(false, true)) pending.finish() }
-        thread(name = "UpdateInstallResult") {
-            try {
-                handleResult(appContext, intent, release)
-            } catch (e: Exception) {
-                Log.w(TAG, "Update install result failed", e)
-            } finally {
-                release()
-            }
-        }
-    }
-
-    private fun handleResult(context: Context, intent: Intent, release: () -> Unit) {
         val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
         val sessionId = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1)
         val background = intent.getBooleanExtra(EXTRA_BACKGROUND, false)
@@ -47,7 +27,6 @@ class UpdateInstallResultReceiver : BroadcastReceiver() {
         val apkFile = intent.getStringExtra(EXTRA_APK_PATH)?.let(::File)
         val message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
         Log.i(TAG, "Session $sessionId status=$status background=$background dm=$withDexMetadata message=$message")
-        note(context, "result status=$status" + (message?.let { " ${it.take(60)}" } ?: ""))
 
         when (status) {
             PackageInstaller.STATUS_SUCCESS -> Unit
@@ -60,7 +39,7 @@ class UpdateInstallResultReceiver : BroadcastReceiver() {
                             .onFailure {
                                 Log.w(TAG, "Install confirmation screen unavailable", it)
                                 runCatching { context.packageManager.packageInstaller.abandonSession(sessionId) }
-                                retryAfterFailure(context, apkFile, status, background = false, withDexMetadata = false, release)
+                                retryAfterFailure(context, apkFile, background = false, withDexMetadata = false)
                             }
                     }
                 }
@@ -68,43 +47,19 @@ class UpdateInstallResultReceiver : BroadcastReceiver() {
             PackageInstaller.STATUS_FAILURE_ABORTED -> UpdateRelaunchReceiver.cancelReopen(context)
             else -> {
                 UpdateRelaunchReceiver.cancelReopen(context)
-                retryAfterFailure(context, apkFile, status, background, withDexMetadata, release)
+                retryAfterFailure(context, apkFile, background, withDexMetadata)
             }
         }
     }
 
-    private fun retryAfterFailure(
-        context: Context,
-        apkFile: File?,
-        status: Int,
-        background: Boolean,
-        withDexMetadata: Boolean,
-        release: () -> Unit
-    ) {
-        if (apkFile == null || !apkFile.exists()) {
-            note(context, "not retried: downloaded file missing")
-            return
-        }
-        val retry = installRetryAfterFailure(status, background, withDexMetadata)
+    private fun retryAfterFailure(context: Context, apkFile: File?, background: Boolean, withDexMetadata: Boolean) {
+        if (apkFile == null || !apkFile.exists()) return
         runCatching {
-            when (retry) {
-                InstallRetry.SESSION_WITHOUT_PROFILE -> {
-                    // Once released, Android may end the process mid-copy; this line shows a retry that never finished.
-                    note(context, "retry without profile started")
-                    release()
-                    ApkInstaller.install(context, apkFile, background, withDexMetadata = false)
-                }
-                InstallRetry.SYSTEM_INSTALLER -> ApkInstaller.launchSystemInstaller(context, apkFile)
-                InstallRetry.NONE -> note(context, "not retried")
+            when {
+                withDexMetadata -> ApkInstaller.install(context, apkFile, background, withDexMetadata = false)
+                !background -> ApkInstaller.launchSystemInstaller(context, apkFile)
             }
-        }.onFailure {
-            Log.w(TAG, "Update install retry failed", it)
-            note(context, "retry ${retry.name.lowercase()} failed: ${it.javaClass.simpleName} ${it.message.orEmpty().take(60)}")
-        }
-    }
-
-    private fun note(context: Context, step: String) {
-        runCatching { UpdateInstallLog.note(context, step) }.onFailure { Log.w(TAG, "Install log not saved", it) }
+        }.onFailure { Log.w(TAG, "Update install retry failed", it) }
     }
 
     private fun confirmationIntent(intent: Intent): Intent? =
@@ -142,13 +97,3 @@ class UpdateInstallResultReceiver : BroadcastReceiver() {
         }
     }
 }
-
-internal enum class InstallRetry { NONE, SESSION_WITHOUT_PROFILE, SYSTEM_INSTALLER }
-
-/** A session that failed for lack of space needs the same room again without its profile, so it is not retried. */
-internal fun installRetryAfterFailure(status: Int, background: Boolean, withDexMetadata: Boolean): InstallRetry =
-    when {
-        withDexMetadata && status != PackageInstaller.STATUS_FAILURE_STORAGE -> InstallRetry.SESSION_WITHOUT_PROFILE
-        !background -> InstallRetry.SYSTEM_INSTALLER
-        else -> InstallRetry.NONE
-    }

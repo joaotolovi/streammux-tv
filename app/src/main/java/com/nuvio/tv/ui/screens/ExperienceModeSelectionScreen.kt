@@ -1,6 +1,5 @@
 package com.nuvio.tv.ui.screens
 
-import com.nuvio.tv.ui.v2.components.ArcOwnSurface
 import com.nuvio.tv.ui.theme.NuvioTheme
 
 import androidx.compose.foundation.BorderStroke
@@ -56,9 +55,9 @@ class ExperienceModeSelectionViewModel @Inject constructor(
 ) : ViewModel() {
     suspend fun choose(mode: ExperienceMode) {
         experienceModeDataStore.setMode(mode)
-        // Both modes use the Modern layout; setting it here marks
-        // has_chosen_layout so the layout-picker step is skipped.
-        layoutPreferenceDataStore.setLayout(HomeLayout.MODERN)
+        if (mode == ExperienceMode.ESSENTIAL) {
+            layoutPreferenceDataStore.setLayout(HomeLayout.MODERN)
+        }
     }
 }
 
@@ -138,11 +137,13 @@ private fun ExperienceModeCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    ArcOwnSurface(
+    Surface(
         onClick = onClick,
         modifier = modifier.height(210.dp),
-        rest = NuvioTheme.colors.BackgroundCard,
-        focusedRest = NuvioTheme.colors.FocusBackground,
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = NuvioTheme.colors.BackgroundCard,
+            focusedContainerColor = NuvioTheme.colors.FocusBackground
+        ),
         border = ClickableSurfaceDefaults.border(
             border = Border(
                 border = BorderStroke(NuvioTheme.spacing.hairline, NuvioTheme.colors.Border),
@@ -153,9 +154,9 @@ private fun ExperienceModeCard(
                 shape = RoundedCornerShape(NuvioTheme.radii.md)
             )
         ),
-        shape = RoundedCornerShape(NuvioTheme.radii.md),
-        scale = 1f
-    ) { focusedInk ->
+        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f)
+    ) {
         Card(
             onClick = onClick,
             colors = CardDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
@@ -171,19 +172,19 @@ private fun ExperienceModeCard(
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = focusedInk ?: NuvioTheme.colors.TextSecondary
+                    tint = NuvioTheme.colors.TextSecondary
                 )
                 Spacer(modifier = Modifier.height(18.dp))
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                    color = focusedInk ?: NuvioTheme.colors.TextPrimary
+                    color = NuvioTheme.colors.TextPrimary
                 )
                 Spacer(modifier = Modifier.height(NuvioTheme.spacing.sm))
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = focusedInk ?: NuvioTheme.colors.TextSecondary
+                    color = NuvioTheme.colors.TextSecondary
                 )
             }
         }

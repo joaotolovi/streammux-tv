@@ -1,6 +1,5 @@
 package com.nuvio.tv.ui.screens.collection
 
-import com.nuvio.tv.data.mediaserver.ServerCatalog
 import android.content.Context
 import androidx.lifecycle.SavedStateHandle
 import com.nuvio.tv.MainDispatcherRule
@@ -63,10 +62,7 @@ class CollectionEditorViewModelReorderTest {
             addonRepository = addonRepository,
             tmdbCollectionSourceResolver = mockk<TmdbCollectionSourceResolver>(relaxed = true),
             traktPublicListSourceResolver = mockk<TraktPublicListSourceResolver>(relaxed = true),
-            collectionSyncService = mockk<CollectionSyncService>(relaxed = true),
-            serverCatalog = mockk<ServerCatalog>(relaxed = true) {
-                every { searchAddons } returns flowOf(emptyList())
-            }
+            collectionSyncService = mockk<CollectionSyncService>(relaxed = true)
         )
     }
 

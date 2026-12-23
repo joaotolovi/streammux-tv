@@ -1,9 +1,7 @@
 package com.nuvio.tv.core.di
 
-import com.nuvio.tv.core.network.IPv4FirstDns
 import com.nuvio.tv.BuildConfig
 import com.nuvio.tv.core.network.NoDelaySocketFactory
-import com.nuvio.tv.core.player.PlayerSessionTracker
 import com.nuvio.tv.core.profile.ProfileScopedCredentialStore
 import com.nuvio.tv.core.profile.ProfileManager
 import com.nuvio.tv.core.tracking.TrackingProviderId
@@ -57,7 +55,6 @@ object MdbListModule {
     fun http(configuration: MdbListConfiguration): MdbListHttpClient = MdbListHttpClient(
         OkHttpMdbListEngine(
             OkHttpClient.Builder()
-                .dns(IPv4FirstDns())
                 .socketFactory(NoDelaySocketFactory)
                 .connectTimeout(15, TimeUnit.SECONDS)
                 .readTimeout(30, TimeUnit.SECONDS)
@@ -102,7 +99,6 @@ object MdbListModule {
     ) = MdbListSyncRepository(
         storage, auth, api, profiles.activeProfileId,
         CoroutineScope(SupervisorJob() + Dispatchers.IO),
-        playerOpen = { PlayerSessionTracker.isOpenNow },
         ratingsEnabled = { settings.ratingSource.value == TrackingProviderId.MDBLIST }
     )
 }

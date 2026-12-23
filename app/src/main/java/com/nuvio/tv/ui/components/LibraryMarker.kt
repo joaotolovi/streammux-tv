@@ -8,10 +8,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
-import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
@@ -30,32 +27,6 @@ val LocalLibraryMembershipLookup = staticCompositionLocalOf<State<LibraryMembers
 }
 
 @Composable
-fun PosterCornerMarker(
-    isWatched: Boolean,
-    itemId: String?,
-    itemType: String?,
-    modifier: Modifier = Modifier,
-    isInLibrary: Boolean? = null,
-    watchedMarker: @Composable (Modifier) -> Unit = { WatchedMarker(modifier = it) },
-    libraryMarker: @Composable (Modifier) -> Unit = { LibraryMarker(modifier = it) }
-) {
-    when {
-        isWatched -> watchedMarker(modifier)
-        isInLibrary != null -> if (isInLibrary) libraryMarker(modifier)
-        itemId != null && itemType != null -> if (rememberPosterInLibrary(itemId, itemType)) libraryMarker(modifier)
-    }
-}
-
-@Composable
-fun rememberPosterInLibrary(itemId: String, itemType: String): Boolean {
-    val lookup = LocalLibraryMembershipLookup.current
-    val inLibrary by remember(lookup, itemId, itemType) {
-        derivedStateOf { lookup.value.contains(itemId, itemType) }
-    }
-    return inLibrary
-}
-
-@Composable
 fun LibraryMarker(
     modifier: Modifier = Modifier,
     size: Dp = 21.dp,
@@ -66,7 +37,7 @@ fun LibraryMarker(
 
     Icon(
         imageVector = Icons.Default.Bookmark,
-        tint = palette.onSecondary.copy(alpha = 0.8f),
+        tint = palette.onSecondary,
         contentDescription = stringResource(R.string.cd_in_library),
         modifier = modifier
             .size(size)

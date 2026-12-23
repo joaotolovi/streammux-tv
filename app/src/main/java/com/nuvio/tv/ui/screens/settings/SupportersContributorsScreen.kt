@@ -45,7 +45,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -85,20 +84,8 @@ import com.nuvio.tv.data.repository.SupporterMember
 import com.nuvio.tv.domain.model.MemberTier
 import com.nuvio.tv.ui.components.NuvioDialog
 import com.nuvio.tv.ui.screens.detail.requestFocusAfterFrames
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import java.util.Locale
 import com.nuvio.tv.core.util.firstGraphemeOrNull
-import com.nuvio.tv.ui.v2.components.arcSurface
-import com.nuvio.tv.ui.v2.components.arcLook
-import com.nuvio.tv.ui.v2.components.SurfaceKind
-import com.nuvio.tv.ui.v2.components.ArcLook
-import com.nuvio.tv.ui.v2.components.arcControlFocusContent
-import com.nuvio.tv.ui.v2.components.arcControlFocusFill
-import com.nuvio.tv.ui.v2.components.arcControlLine
-import com.nuvio.tv.ui.v2.components.arcSurfaceColor
-import com.nuvio.tv.ui.v2.components.arcControlSurface
 
 private val SUPPORT_URL: String
     get() = BuildConfig.SUPPORT_URL
@@ -116,6 +103,13 @@ fun SupportersContributorsScreen(
     val membershipBackFocusRequester = remember { FocusRequester() }
 
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val checkoutLink = if (showMembershipQr && uiState.membership.overview?.subscriptionActive != true) {
+        viewModel.membershipLinks.collectAsStateWithLifecycle(initialValue = null).value
+    } else null
+    val hideMembershipQr = {
+        showMembershipQr = false
+        viewModel.refreshMembership()
+    }
     val tabFocusRequesters = remember {
         SupportersContributorsTab.entries.associateWith { FocusRequester() }
     }
@@ -128,7 +122,7 @@ fun SupportersContributorsScreen(
 
     BackHandler {
         when {
-            showMembershipQr -> showMembershipQr = false
+            showMembershipQr -> hideMembershipQr()
             uiState.selectedContributor != null -> {
                 pendingContributorRestoreKey = uiState.selectedContributor?.id
                 viewModel.dismissContributorDetails()
@@ -193,13 +187,13 @@ fun SupportersContributorsScreen(
         ) {
             SupporterMembershipPanel(
                 state = uiState.membership,
-                supportUrl = SUPPORT_URL,
+                checkoutLink = checkoutLink,
                 modifier = Modifier.weight(0.35f),
                 actionFocusRequester = membershipActionFocusRequester,
                 backFocusRequester = membershipBackFocusRequester,
                 showQr = showMembershipQr,
                 onShowQr = { showMembershipQr = true },
-                onHideQr = { showMembershipQr = false },
+                onHideQr = hideMembershipQr,
                 onRefresh = viewModel::refreshMembership
             )
 
@@ -280,11 +274,8 @@ private fun SupportersContentPanel(
         modifier = modifier
             .fillMaxSize()
             .clip(RoundedCornerShape(28.dp))
-            .then(
-                if (arcLook() == ArcLook.STANDARD) Modifier.background(Color.Black.copy(alpha = 0.85f))
-                    .border(NuvioTheme.spacing.hairline, NuvioTheme.colors.Border, RoundedCornerShape(28.dp))
-                else Modifier.arcSurface(SurfaceKind.PANEL, RoundedCornerShape(28.dp), Color.Black.copy(alpha = 0.85f))
-            )
+            .background(NuvioTheme.colors.BackgroundElevated)
+            .border(NuvioTheme.spacing.hairline, NuvioTheme.colors.Border, RoundedCornerShape(28.dp))
             .padding(NuvioTheme.spacing.xl),
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
@@ -614,104 +605,22 @@ private fun TabErrorState(
                 color = NuvioTheme.colors.TextSecondary,
                 textAlign = TextAlign.Center
             )
-            SupportersButton(
-                text = stringResource(R.string.action_retry),
+            Button(
                 onClick = onRetry,
                 modifier = Modifier
                     .focusRequester(retryFocusRequester)
-                    .focusProperties { start = leftFocusRequester }
-            )
+                    .focusProperties { start = leftFocusRequester },
+                colors = ButtonDefaults.colors(
+                    containerColor = NuvioTheme.colors.Secondary,
+                    focusedContainerColor = NuvioTheme.colors.SecondaryVariant,
+                    contentColor = NuvioTheme.colors.OnSecondary,
+                    focusedContentColor = NuvioTheme.colors.OnSecondaryVariant
+                ),
+                shape = ButtonDefaults.shape(RoundedCornerShape(50))
+            ) {
+                Text(text = stringResource(R.string.action_retry))
+            }
         }
-    }
-}
-
-/** The Standard Look's own colours on this page. Every other look draws these cards, tabs and buttons its own way. */
-private val StandardCardFill = Color.Black.copy(alpha = 0.85f)
-private val StandardEdge = Color.White
-private val StandardSelectedEdge = StandardEdge.copy(alpha = 0.8f)
-private val StandardButtonFill = StandardEdge.copy(alpha = 0.14f)
-private val StandardButtonFocus = StandardEdge.copy(alpha = 0.24f)
-
-private val PersonCardShape = RoundedCornerShape(22.dp)
-private val TabShape = RoundedCornerShape(999.dp)
-
-@Composable
-private fun standardLook(): Boolean = arcLook() == ArcLook.STANDARD
-
-@Composable
-private fun onControl(focused: Boolean, color: Color): Color = if (focused) arcControlFocusContent(color) else color
-
-@Composable
-private fun Modifier.supportersControl(focused: Boolean, shape: Shape, fallback: Color): Modifier =
-    if (standardLook()) {
-        this
-    } else {
-        val body = arcSurfaceColor(fallback)
-        arcControlSurface(
-            focused = focused,
-            shape = shape,
-            fallback = if (focused) arcControlFocusFill(body) else body,
-            restBorder = BorderStroke(NuvioTheme.spacing.hairline, arcControlLine(NuvioTheme.colors.Border))
-        )
-    }
-
-@Composable
-private fun supportersCardColors(rest: Color) = if (standardLook()) {
-    CardDefaults.colors(containerColor = rest, focusedContainerColor = StandardCardFill)
-} else {
-    CardDefaults.colors(containerColor = Color.Transparent, focusedContainerColor = Color.Transparent)
-}
-
-/** [keepRest] keeps the resting edge in the other looks too: the selected tab's mark. */
-@Composable
-private fun supportersCardBorder(shape: RoundedCornerShape, rest: Border, keepRest: Boolean = false) = if (standardLook()) {
-    CardDefaults.border(
-        border = rest,
-        focusedBorder = Border(border = BorderStroke(NuvioTheme.spacing.xxs, StandardEdge), shape = shape)
-    )
-} else {
-    CardDefaults.border(border = if (keepRest) rest else Border.None, focusedBorder = Border.None)
-}
-
-/** Only the Standard Look grows a card: the other looks' surfaces would not grow with it. */
-@Composable
-private fun supportersCardScale() =
-    CardDefaults.scale(focusedScale = if (standardLook()) 1.02f else 1f, pressedScale = 1f)
-
-@Composable
-private fun SupportersButton(
-    text: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-    quiet: Boolean = false
-) {
-    if (!standardLook()) {
-        SettingsDialogActionButton(text = text, onClick = onClick, primary = !quiet, enabled = enabled, modifier = modifier)
-        return
-    }
-    Button(
-        onClick = onClick,
-        enabled = enabled,
-        modifier = modifier,
-        colors = if (quiet) {
-            ButtonDefaults.colors(
-                containerColor = StandardCardFill,
-                focusedContainerColor = StandardButtonFill,
-                contentColor = NuvioTheme.colors.TextPrimary,
-                focusedContentColor = StandardEdge
-            )
-        } else {
-            ButtonDefaults.colors(
-                containerColor = StandardButtonFill,
-                focusedContainerColor = StandardButtonFocus,
-                contentColor = StandardEdge,
-                focusedContentColor = StandardEdge
-            )
-        },
-        shape = ButtonDefaults.shape(RoundedCornerShape(50))
-    ) {
-        Text(text = text)
     }
 }
 
@@ -734,15 +643,23 @@ private fun SupporterCard(
                 start = leftFocusRequester
                 if (upFocusRequester != null) up = upFocusRequester
             }
-            .onFocusChanged { isFocused = it.isFocused }
-            .supportersControl(isFocused, PersonCardShape, StandardCardFill),
-        colors = supportersCardColors(StandardCardFill),
-        border = supportersCardBorder(
-            PersonCardShape,
-            Border(border = BorderStroke(NuvioTheme.spacing.hairline, NuvioTheme.colors.Border), shape = PersonCardShape)
+            .onFocusChanged { isFocused = it.isFocused },
+        colors = CardDefaults.colors(
+            containerColor = NuvioTheme.colors.BackgroundCard,
+            focusedContainerColor = NuvioTheme.colors.BackgroundCard
         ),
-        shape = CardDefaults.shape(PersonCardShape),
-        scale = supportersCardScale()
+        border = CardDefaults.border(
+            border = Border(
+                border = BorderStroke(NuvioTheme.spacing.hairline, NuvioTheme.colors.Border),
+                shape = RoundedCornerShape(22.dp)
+            ),
+            focusedBorder = Border(
+                border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
+                shape = RoundedCornerShape(22.dp)
+            )
+        ),
+        shape = CardDefaults.shape(RoundedCornerShape(22.dp)),
+        scale = CardDefaults.scale(focusedScale = 1.02f, pressedScale = 1f)
     ) {
         Row(
             modifier = Modifier
@@ -761,7 +678,7 @@ private fun SupporterCard(
                 Text(
                     text = supporter.name,
                     style = MaterialTheme.typography.titleMedium,
-                    color = onControl(isFocused, NuvioTheme.colors.TextPrimary),
+                    color = NuvioTheme.colors.TextPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -769,16 +686,16 @@ private fun SupporterCard(
                 Text(
                     text = supporterTierLabel(supporter.membershipLevel),
                     style = MaterialTheme.typography.bodyMedium,
-                    color = onControl(isFocused, NuvioTheme.colors.TextSecondary),
+                    color = NuvioTheme.colors.TextSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                formatSupporterDate(supporter.supporterSince)?.let { date ->
+                formatMembershipDate(supporter.supporterSince)?.let { date ->
                     Spacer(modifier = Modifier.height(NuvioTheme.spacing.xs))
                     Text(
                         text = stringResource(R.string.supporters_since, date),
                         style = MaterialTheme.typography.bodySmall,
-                        color = onControl(isFocused, NuvioTheme.colors.TextSecondary),
+                        color = NuvioTheme.colors.TextSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -788,7 +705,7 @@ private fun SupporterCard(
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.OpenInNew,
                 contentDescription = null,
-                tint = if (isFocused) arcControlFocusContent(StandardEdge) else NuvioTheme.colors.TextTertiary,
+                tint = if (isFocused) NuvioTheme.colors.FocusRing else NuvioTheme.colors.TextTertiary,
                 modifier = Modifier.size(20.dp)
             )
         }
@@ -814,15 +731,23 @@ private fun SponsorCard(
                 start = leftFocusRequester
                 if (upFocusRequester != null) up = upFocusRequester
             }
-            .onFocusChanged { isFocused = it.isFocused }
-            .supportersControl(isFocused, PersonCardShape, StandardCardFill),
-        colors = supportersCardColors(StandardCardFill),
-        border = supportersCardBorder(
-            PersonCardShape,
-            Border(border = BorderStroke(NuvioTheme.spacing.hairline, NuvioTheme.colors.Border), shape = PersonCardShape)
+            .onFocusChanged { isFocused = it.isFocused },
+        colors = CardDefaults.colors(
+            containerColor = NuvioTheme.colors.BackgroundCard,
+            focusedContainerColor = NuvioTheme.colors.BackgroundCard
         ),
-        shape = CardDefaults.shape(PersonCardShape),
-        scale = supportersCardScale()
+        border = CardDefaults.border(
+            border = Border(
+                border = BorderStroke(NuvioTheme.spacing.hairline, NuvioTheme.colors.Border),
+                shape = RoundedCornerShape(22.dp)
+            ),
+            focusedBorder = Border(
+                border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
+                shape = RoundedCornerShape(22.dp)
+            )
+        ),
+        shape = CardDefaults.shape(RoundedCornerShape(22.dp)),
+        scale = CardDefaults.scale(focusedScale = 1.02f, pressedScale = 1f)
     ) {
         Row(
             modifier = Modifier
@@ -840,7 +765,7 @@ private fun SponsorCard(
                 Text(
                     text = sponsor.name,
                     style = MaterialTheme.typography.titleMedium,
-                    color = onControl(isFocused, NuvioTheme.colors.TextPrimary),
+                    color = NuvioTheme.colors.TextPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -849,7 +774,7 @@ private fun SponsorCard(
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.OpenInNew,
                 contentDescription = null,
-                tint = if (isFocused) arcControlFocusContent(StandardEdge) else NuvioTheme.colors.TextTertiary,
+                tint = if (isFocused) NuvioTheme.colors.FocusRing else NuvioTheme.colors.TextTertiary,
                 modifier = Modifier.size(20.dp)
             )
         }
@@ -875,15 +800,23 @@ private fun ContributorCard(
                 start = leftFocusRequester
                 if (upFocusRequester != null) up = upFocusRequester
             }
-            .onFocusChanged { isFocused = it.isFocused }
-            .supportersControl(isFocused, PersonCardShape, StandardCardFill),
-        colors = supportersCardColors(StandardCardFill),
-        border = supportersCardBorder(
-            PersonCardShape,
-            Border(border = BorderStroke(NuvioTheme.spacing.hairline, NuvioTheme.colors.Border), shape = PersonCardShape)
+            .onFocusChanged { isFocused = it.isFocused },
+        colors = CardDefaults.colors(
+            containerColor = NuvioTheme.colors.BackgroundCard,
+            focusedContainerColor = NuvioTheme.colors.BackgroundCard
         ),
-        shape = CardDefaults.shape(PersonCardShape),
-        scale = supportersCardScale()
+        border = CardDefaults.border(
+            border = Border(
+                border = BorderStroke(NuvioTheme.spacing.hairline, NuvioTheme.colors.Border),
+                shape = RoundedCornerShape(22.dp)
+            ),
+            focusedBorder = Border(
+                border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
+                shape = RoundedCornerShape(22.dp)
+            )
+        ),
+        shape = CardDefaults.shape(RoundedCornerShape(22.dp)),
+        scale = CardDefaults.scale(focusedScale = 1.02f, pressedScale = 1f)
     ) {
         Row(
             modifier = Modifier
@@ -893,7 +826,7 @@ private fun ContributorCard(
             horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.lg)
         ) {
             PersonAvatar(
-                label = contributor.name,
+                label = contributor.login,
                 avatarUrl = contributor.avatarUrl,
                 modifier = Modifier.size(58.dp)
             )
@@ -904,13 +837,13 @@ private fun ContributorCard(
                     horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.sm)
                 ) {
                     Text(
-                        text = contributor.name,
+                        text = contributor.login,
                         style = MaterialTheme.typography.titleMedium,
-                        color = onControl(isFocused, NuvioTheme.colors.TextPrimary),
+                        color = NuvioTheme.colors.TextPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    contributorRoleLabel(contributor.githubLogin ?: contributor.name)?.let { role ->
+                    contributorRoleLabel(contributor.login)?.let { role ->
                         ContributorRoleBadge(role = role)
                     }
                 }
@@ -919,7 +852,7 @@ private fun ContributorCard(
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.OpenInNew,
                 contentDescription = null,
-                tint = if (isFocused) arcControlFocusContent(StandardEdge) else NuvioTheme.colors.TextTertiary,
+                tint = if (isFocused) NuvioTheme.colors.FocusRing else NuvioTheme.colors.TextTertiary,
                 modifier = Modifier.size(20.dp)
             )
         }
@@ -975,16 +908,12 @@ private fun PersonAvatar(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val avatarPx = with(androidx.compose.ui.platform.LocalDensity.current) { 72.dp.roundToPx() }
-    // Built once per avatar and decoded at the card's size, not at the full upload size.
-    val request = remember(context, avatarUrl, avatarPx) {
-        ImageRequest.Builder(context)
+    val painter = rememberAsyncImagePainter(
+        model = ImageRequest.Builder(context)
             .data(avatarUrl)
-            .size(avatarPx)
             .crossfade(true)
             .build()
-    }
-    val painter = rememberAsyncImagePainter(model = request)
+    )
 
     Box(
         modifier = modifier
@@ -1041,23 +970,26 @@ private fun RowScope.SupportersTabButton(
             .onFocusChanged { state ->
                 isFocused = state.isFocused
                 if (state.isFocused) onClick()
-            }
-            .supportersControl(isFocused, TabShape, if (selected) StandardCardFill else NuvioTheme.colors.Background),
-        colors = supportersCardColors(if (selected) StandardCardFill else NuvioTheme.colors.Background),
-        border = supportersCardBorder(
-            TabShape,
-            if (selected) {
+            },
+        colors = CardDefaults.colors(
+            containerColor = if (selected) NuvioTheme.colors.BackgroundCard else NuvioTheme.colors.Background,
+            focusedContainerColor = NuvioTheme.colors.BackgroundCard
+        ),
+        border = CardDefaults.border(
+            border = if (selected) {
                 Border(
-                    border = if (standardLook()) BorderStroke(NuvioTheme.spacing.hairline, StandardSelectedEdge)
-                        else NuvioTheme.focusRing.border(NuvioTheme.spacing.hairline),
-                    shape = TabShape
+                    border = NuvioTheme.focusRing.border(NuvioTheme.spacing.hairline, alpha = 0.8f),
+                    shape = RoundedCornerShape(999.dp)
                 )
             } else {
                 Border.None
             },
-            keepRest = selected
+            focusedBorder = Border(
+                border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
+                shape = RoundedCornerShape(999.dp)
+            )
         ),
-        shape = CardDefaults.shape(TabShape),
+        shape = CardDefaults.shape(RoundedCornerShape(999.dp)),
         scale = CardDefaults.scale(focusedScale = 1f, pressedScale = 1f)
     ) {
         Box(
@@ -1071,7 +1003,7 @@ private fun RowScope.SupportersTabButton(
                 text = label,
                 style = MaterialTheme.typography.bodyLarge,
                 color = when {
-                    isFocused -> arcControlFocusContent(NuvioTheme.colors.TextPrimary)
+                    isFocused -> NuvioTheme.colors.TextPrimary
                     selected -> NuvioTheme.colors.TextPrimary
                     else -> NuvioTheme.colors.TextSecondary
                 },
@@ -1130,19 +1062,38 @@ private fun SponsorDetailsDialog(
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md)) {
-            SupportersButton(
-                text = stringResource(R.string.sponsors_open_channel),
+            Button(
                 onClick = {
-                    val channelUrl = sponsor.channelUrl ?: return@SupportersButton
+                    val channelUrl = sponsor.channelUrl ?: return@Button
                     runCatching {
                         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(channelUrl)))
                     }
                 },
                 enabled = sponsor.channelUrl != null,
-                modifier = Modifier.focusRequester(primaryFocusRequester)
-            )
+                modifier = Modifier.focusRequester(primaryFocusRequester),
+                colors = ButtonDefaults.colors(
+                    containerColor = NuvioTheme.colors.Secondary,
+                    focusedContainerColor = NuvioTheme.colors.SecondaryVariant,
+                    contentColor = NuvioTheme.colors.OnSecondary,
+                    focusedContentColor = NuvioTheme.colors.OnSecondaryVariant
+                ),
+                shape = ButtonDefaults.shape(RoundedCornerShape(50))
+            ) {
+                Text(text = stringResource(R.string.sponsors_open_channel))
+            }
 
-            SupportersButton(text = stringResource(R.string.action_close), onClick = onDismiss, quiet = true)
+            Button(
+                onClick = onDismiss,
+                colors = ButtonDefaults.colors(
+                    containerColor = NuvioTheme.colors.BackgroundCard,
+                    focusedContainerColor = NuvioTheme.colors.FocusBackground,
+                    contentColor = NuvioTheme.colors.TextPrimary,
+                    focusedContentColor = NuvioTheme.colors.Primary
+                ),
+                shape = ButtonDefaults.shape(RoundedCornerShape(50))
+            ) {
+                Text(text = stringResource(R.string.action_close))
+            }
         }
     }
 }
@@ -1176,7 +1127,7 @@ private fun SupporterDetailsDialog(
                 modifier = Modifier.size(72.dp)
             )
             Text(
-                text = formatSupporterDate(supporter.supporterSince)?.let { date ->
+                text = formatMembershipDate(supporter.supporterSince)?.let { date ->
                     stringResource(R.string.supporters_since, date)
                 } ?: stringResource(R.string.supporters_since_unknown),
                 style = MaterialTheme.typography.bodyMedium,
@@ -1186,17 +1137,36 @@ private fun SupporterDetailsDialog(
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md)) {
-            SupportersButton(
-                text = stringResource(R.string.supporters_open_donations),
+            Button(
                 onClick = {
                     runCatching {
                         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(SUPPORT_URL)))
                     }
                 },
-                modifier = Modifier.focusRequester(primaryFocusRequester)
-            )
+                modifier = Modifier.focusRequester(primaryFocusRequester),
+                colors = ButtonDefaults.colors(
+                    containerColor = NuvioTheme.colors.Secondary,
+                    focusedContainerColor = NuvioTheme.colors.SecondaryVariant,
+                    contentColor = NuvioTheme.colors.OnSecondary,
+                    focusedContentColor = NuvioTheme.colors.OnSecondaryVariant
+                ),
+                shape = ButtonDefaults.shape(RoundedCornerShape(50))
+            ) {
+                Text(text = stringResource(R.string.supporters_open_donations))
+            }
 
-            SupportersButton(text = stringResource(R.string.action_close), onClick = onDismiss, quiet = true)
+            Button(
+                onClick = onDismiss,
+                colors = ButtonDefaults.colors(
+                    containerColor = NuvioTheme.colors.BackgroundCard,
+                    focusedContainerColor = NuvioTheme.colors.FocusBackground,
+                    contentColor = NuvioTheme.colors.TextPrimary,
+                    focusedContentColor = NuvioTheme.colors.Primary
+                ),
+                shape = ButtonDefaults.shape(RoundedCornerShape(50))
+            ) {
+                Text(text = stringResource(R.string.action_close))
+            }
         }
     }
 }
@@ -1208,8 +1178,7 @@ private fun ContributorDetailsDialog(
 ) {
     val context = LocalContext.current
     val primaryFocusRequester = remember { FocusRequester() }
-    val contributorSupportKey = contributor.githubLogin ?: contributor.name
-    val supportLink = contributorSupportLink(contributorSupportKey)
+    val supportLink = contributorSupportLink(contributor.login)
     var showSupportQr by remember(contributor.id) { mutableStateOf(false) }
     val supportQrBitmap = remember(supportLink?.kofiUrl) {
         supportLink?.kofiUrl?.let { url ->
@@ -1223,7 +1192,7 @@ private fun ContributorDetailsDialog(
 
     NuvioDialog(
         onDismiss = onDismiss,
-        title = contributor.name,
+        title = contributor.login,
         width = 560.dp,
         suppressFirstKeyUp = false
     ) {
@@ -1232,7 +1201,7 @@ private fun ContributorDetailsDialog(
             horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.lg)
         ) {
             PersonAvatar(
-                label = contributor.name,
+                label = contributor.login,
                 avatarUrl = contributor.avatarUrl,
                 modifier = Modifier.size(72.dp)
             )
@@ -1240,7 +1209,7 @@ private fun ContributorDetailsDialog(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.sm)
             ) {
-                contributorRoleLabel(contributorSupportKey)?.let { role ->
+                contributorRoleLabel(contributor.login)?.let { role ->
                     ContributorRoleBadge(role = role)
                 }
                 Text(
@@ -1276,10 +1245,9 @@ private fun ContributorDetailsDialog(
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md)) {
-            SupportersButton(
-                text = stringResource(R.string.contributors_open_github),
+            Button(
                 onClick = {
-                    val profileUrl = contributor.profileUrl ?: return@SupportersButton
+                    val profileUrl = contributor.profileUrl ?: return@Button
                     runCatching {
                         context.startActivity(
                             Intent(Intent.ACTION_VIEW, Uri.parse(profileUrl))
@@ -1287,24 +1255,53 @@ private fun ContributorDetailsDialog(
                     }
                 },
                 enabled = contributor.profileUrl != null,
-                modifier = Modifier.focusRequester(primaryFocusRequester)
-            )
-
-            supportLink?.kofiUrl?.let {
-                SupportersButton(
-                    text = stringResource(
-                        if (showSupportQr) {
-                            R.string.contributors_hide_kofi_qr
-                        } else {
-                            R.string.contributors_show_kofi_qr
-                        }
-                    ),
-                    onClick = { showSupportQr = !showSupportQr },
-                    quiet = true
-                )
+                modifier = Modifier.focusRequester(primaryFocusRequester),
+                colors = ButtonDefaults.colors(
+                    containerColor = NuvioTheme.colors.Secondary,
+                    focusedContainerColor = NuvioTheme.colors.SecondaryVariant,
+                    contentColor = NuvioTheme.colors.OnSecondary,
+                    focusedContentColor = NuvioTheme.colors.OnSecondaryVariant
+                ),
+                shape = ButtonDefaults.shape(RoundedCornerShape(50))
+            ) {
+                Text(text = stringResource(R.string.contributors_open_github))
             }
 
-            SupportersButton(text = stringResource(R.string.action_close), onClick = onDismiss, quiet = true)
+            supportLink?.kofiUrl?.let {
+                Button(
+                    onClick = { showSupportQr = !showSupportQr },
+                    colors = ButtonDefaults.colors(
+                        containerColor = NuvioTheme.colors.BackgroundCard,
+                        focusedContainerColor = NuvioTheme.colors.FocusBackground,
+                        contentColor = NuvioTheme.colors.TextPrimary,
+                        focusedContentColor = NuvioTheme.colors.Primary
+                    ),
+                    shape = ButtonDefaults.shape(RoundedCornerShape(50))
+                ) {
+                    Text(
+                        text = stringResource(
+                            if (showSupportQr) {
+                                R.string.contributors_hide_kofi_qr
+                            } else {
+                                R.string.contributors_show_kofi_qr
+                            }
+                        )
+                    )
+                }
+            }
+
+            Button(
+                onClick = onDismiss,
+                colors = ButtonDefaults.colors(
+                    containerColor = NuvioTheme.colors.BackgroundCard,
+                    focusedContainerColor = NuvioTheme.colors.FocusBackground,
+                    contentColor = NuvioTheme.colors.TextPrimary,
+                    focusedContentColor = NuvioTheme.colors.Primary
+                ),
+                shape = ButtonDefaults.shape(RoundedCornerShape(50))
+            ) {
+                Text(text = stringResource(R.string.action_close))
+            }
         }
     }
 }
@@ -1312,7 +1309,6 @@ private fun ContributorDetailsDialog(
 @Composable
 private fun contributorRoleLabel(login: String): String? = when (login.lowercase(Locale.ROOT)) {
     "milicevicivan" -> stringResource(R.string.contributor_role_translator)
-    "tapframe" -> stringResource(R.string.contributor_role_maintainer)
     else -> null
 }
 
@@ -1345,13 +1341,3 @@ private fun supporterTierLabel(tier: MemberTier): String = stringResource(
         MemberTier.SUPPORTER_PLUS -> R.string.supporters_level_supporter_plus
     }
 )
-
-private fun formatSupporterDate(rawDate: String?): String? {
-    if (rawDate.isNullOrBlank()) return null
-    return runCatching {
-        val formatter = DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.getDefault())
-        Instant.parse(rawDate)
-            .atZone(ZoneId.systemDefault())
-            .format(formatter)
-    }.getOrDefault(rawDate)
-}

@@ -1,13 +1,8 @@
 package com.nuvio.tv.data.mdblist
 
-import android.content.Context
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
 import com.nuvio.tv.data.local.ProfileDataStoreFactory
-import dagger.hilt.android.qualifiers.ApplicationContext
-import java.io.ByteArrayOutputStream
-import java.io.File
-import java.io.InputStream
-import java.io.OutputStream
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
@@ -16,17 +11,6 @@ import kotlinx.coroutines.flow.first
 interface MdbListSyncStorage {
     suspend fun load(profileId: Int): String?
     suspend fun save(profileId: Int, payload: String, checkScope: () -> Unit)
-
-    /** The saved history handed to [decode] as a stream; null when none is saved or [decode] gives null. */
-    suspend fun <T : Any> loadStream(profileId: Int, decode: (InputStream) -> T?): T? =
-        load(profileId)?.let { decode(it.byteInputStream()) }
-
-    /** Saves the history [encode] writes, without the whole text built first where the storage allows. */
-    suspend fun saveStream(profileId: Int, checkScope: () -> Unit, encode: (OutputStream) -> Unit) {
-        val text = ByteArrayOutputStream().also(encode).toString(Charsets.UTF_8.name())
-        save(profileId, text, checkScope)
-    }
-
     suspend fun remove(profileId: Int, checkScope: () -> Unit)
     suspend fun loadPlayback(profileId: Int): String? = null
     suspend fun savePlayback(profileId: Int, payload: String, checkScope: () -> Unit) {}
@@ -34,35 +18,28 @@ interface MdbListSyncStorage {
 }
 
 @Singleton
-class AndroidMdbListSyncStorage internal constructor(
-    private val factory: ProfileDataStoreFactory,
-    folder: File
+class AndroidMdbListSyncStorage @Inject constructor(
+    private val factory: ProfileDataStoreFactory
 ) : MdbListSyncStorage {
-    @Inject
-    constructor(factory: ProfileDataStoreFactory, @ApplicationContext context: Context) :
-        this(factory, File(context.filesDir, "datastore"))
+    override suspend fun load(profileId: Int): String? =
+        factory.get(profileId, FEATURE).data.first()[SNAPSHOT]
 
-    private val snapshots = MdbListSnapshotStore(
-        folder = folder,
-        store = { factory.get(it, FEATURE) },
-        isProfileDeleted = factory::isProfileDeleted
-    )
-
-    override suspend fun load(profileId: Int): String? = loadStream(profileId) { it.reader().readText() }
-
-    override suspend fun save(profileId: Int, payload: String, checkScope: () -> Unit) =
-        saveStream(profileId, checkScope) { output -> output.writer().also { it.write(payload) }.flush() }
-
-    override suspend fun <T : Any> loadStream(profileId: Int, decode: (InputStream) -> T?): T? =
-        snapshots.load(profileId, decode)
-
-    override suspend fun saveStream(profileId: Int, checkScope: () -> Unit, encode: (OutputStream) -> Unit) {
-        snapshots.save(profileId, checkScope, encode)
+    override suspend fun save(profileId: Int, payload: String, checkScope: () -> Unit) {
+        factory.get(profileId, FEATURE).edit { preferences ->
+            checkScope()
+            if (factory.isProfileDeleted(profileId)) throw CancellationException("MDBList profile removed")
+            preferences[SNAPSHOT] = payload
+            preferences.remove(PLAYBACK)
+        }
         clearPlaybackBestEffort(profileId, checkScope)
     }
 
     override suspend fun remove(profileId: Int, checkScope: () -> Unit) {
-        snapshots.remove(profileId, checkScope)
+        factory.get(profileId, FEATURE).edit { preferences ->
+            checkScope()
+            preferences.remove(SNAPSHOT)
+            preferences.remove(PLAYBACK)
+        }
         clearPlaybackBestEffort(profileId, checkScope)
     }
 
@@ -98,8 +75,9 @@ class AndroidMdbListSyncStorage internal constructor(
     }
 
     private companion object {
-        const val FEATURE = MdbListSnapshotStore.FEATURE
+        const val FEATURE = "mdblist_sync"
         const val PLAYBACK_FEATURE = "mdblist_playback"
-        val PLAYBACK = MdbListSnapshotStore.PLAYBACK
+        val SNAPSHOT = stringPreferencesKey("snapshot")
+        val PLAYBACK = stringPreferencesKey("playback")
     }
 }

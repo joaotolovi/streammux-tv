@@ -24,17 +24,13 @@ internal class BdavPgsReader(
     private var pending = ByteArray(16 * 1024)
     private var pendingLength = 0
     private var packetTimeUs = C.TIME_UNSET
-    /** Where the current packet's bytes start in [pending], after what an earlier packet left. */
-    private var packetStart = 0
 
     private var displaySet = ByteArray(16 * 1024)
-    private val sample = ParsableByteArray()
     private var displaySetLength = 0
     private var displaySetTimeUs = C.TIME_UNSET
 
     override fun seek() {
         pendingLength = 0
-        packetStart = 0
         packetTimeUs = C.TIME_UNSET
         resetDisplaySet()
     }
@@ -55,7 +51,6 @@ internal class BdavPgsReader(
 
     override fun packetStarted(pesTimeUs: Long, flags: Int) {
         packetTimeUs = pesTimeUs
-        packetStart = pendingLength
     }
 
     override fun consume(data: ParsableByteArray) {
@@ -67,21 +62,10 @@ internal class BdavPgsReader(
 
     override fun packetFinished(isEndOfInput: Boolean) {
         var position = 0
-        // A timed packet that is whole segments by itself starts afresh: what an earlier packet left
-        // behind lost its end, and joined to this one would shift every segment after it.
-        if (packetStart > 0 && packetTimeUs != C.TIME_UNSET && isWholeSegments(packetStart)) {
-            position = packetStart
-            resetDisplaySet()
-        }
         while (position + SEGMENT_HEADER_LENGTH <= pendingLength) {
             val type = pending[position].toInt() and 0xFF
-            if (!isSegmentType(type)) {
-                // Not a segment: the stream was damaged. Start again with the next packet.
-                position = pendingLength
-                resetDisplaySet()
-                break
-            }
-            val segmentLength = segmentLengthAt(position)
+            val segmentLength = SEGMENT_HEADER_LENGTH +
+                (((pending[position + 1].toInt() and 0xFF) shl 8) or (pending[position + 2].toInt() and 0xFF))
             // A segment cut by the packet's end waits for the rest in the next packet.
             if (position + segmentLength > pendingLength) break
             onSegment(type, position, segmentLength)
@@ -89,23 +73,8 @@ internal class BdavPgsReader(
         }
         pendingLength -= position
         System.arraycopy(pending, position, pending, 0, pendingLength)
-        packetStart = 0
         if (isEndOfInput) pendingLength = 0
     }
-
-    private fun segmentLengthAt(position: Int): Int = SEGMENT_HEADER_LENGTH +
-        (((pending[position + 1].toInt() and 0xFF) shl 8) or (pending[position + 2].toInt() and 0xFF))
-
-    private fun isWholeSegments(from: Int): Boolean {
-        var position = from
-        while (position + SEGMENT_HEADER_LENGTH <= pendingLength) {
-            if (!isSegmentType(pending[position].toInt() and 0xFF)) return false
-            position += segmentLengthAt(position)
-        }
-        return position == pendingLength
-    }
-
-    private fun isSegmentType(type: Int): Boolean = type in SEGMENT_PALETTE..SEGMENT_WINDOW || type == SEGMENT_END
 
     private fun onSegment(type: Int, position: Int, length: Int) {
         if (type == SEGMENT_PRESENTATION_COMPOSITION) {
@@ -119,8 +88,7 @@ internal class BdavPgsReader(
         System.arraycopy(pending, position, displaySet, displaySetLength, length)
         displaySetLength += length
         if (type == SEGMENT_END) {
-            sample.reset(displaySet, displaySetLength)
-            output.sampleData(sample, displaySetLength)
+            output.sampleData(ParsableByteArray(displaySet.copyOf(displaySetLength)), displaySetLength)
             output.sampleMetadata(displaySetTimeUs, C.BUFFER_FLAG_KEY_FRAME, displaySetLength, 0, null)
             resetDisplaySet()
         }
@@ -133,8 +101,6 @@ internal class BdavPgsReader(
 
     companion object {
         private const val SEGMENT_HEADER_LENGTH = 3
-        private const val SEGMENT_PALETTE = 0x14
-        private const val SEGMENT_WINDOW = 0x17
         const val SEGMENT_PRESENTATION_COMPOSITION = 0x16
         const val SEGMENT_END = 0x80
     }

@@ -9,6 +9,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
 
@@ -25,169 +26,6 @@ internal const val AFR_PREFLIGHT_FALLBACK_TIMEOUT_MS = 5_000L
 internal const val AFR_PREFLIGHT_TOTAL_TIMEOUT_MS = 18_000L
 /** Minimum remaining time to attempt NextLib / extractor after OkHttp. */
 internal const val AFR_PREFLIGHT_MIN_STAGE_MS = 2_000L
-
-/**
- * ExoPlayer engine path: cache-only preflight.
- *
- * Applies a display-mode switch before prepare() ONLY when a cached detection
- * exists (instant). No NextLib probe, no MediaExtractor probe: on a cache miss
- * the frame rate comes from ExoPlayer's own track format after prepare (see
- * PlayerRuntimeControllerAfrTrack.kt), so the blocking-native-probe hang on
- * non-faststart MP4s is structurally impossible on this path. The full probing
- * preflight below remains in use for the MPV engine only.
- */
-/**
- * Derives a video frame rate from the prewarm's already-held head bytes
- * (MKV only). Returns a provisional FrameRateDetection and records the seeded
- * raw rate on the controller so the track-format path can validate it against
- * ExoPlayer's reported rate after prepare (see maybeRunTrackFormatAfr). Gated
- * on ladder proximity: a rate that is not close to a standard rate is not
- * trusted to switch the panel, so it is left to the post-prepare path. The
- * entry is provisional only -- it is NOT written to the persistent cache here;
- * the track-format path promotes it after validation.
- */
-private fun PlayerRuntimeController.seedFrameRateFromPrewarmedHead(url: String, headers: Map<String, String>): FrameRateUtils.FrameRateDetection? {
-    val head = com.nuvio.tv.ui.screens.player.PrefetchWindowStore.peekHead(
-        android.net.Uri.parse(url), PlaybackPrewarmIdentity.from(url, headers, mapOf("Icy-MetaData" to "1"))
-    )
-        ?: return null
-    val hint = com.nuvio.tv.core.player.MatroskaAfrProbe.parseVideoFrameRateFromHead(head) ?: return null
-    if (!FrameRateUtils.isNearStandardRate(hint.rawFps)) {
-        Log.d(PlayerRuntimeController.TAG, "AFR seed rejected: fps=${hint.rawFps} not near a standard rate")
-        return null
-    }
-    val snapped = FrameRateUtils.snapToStandardRate(hint.rawFps)
-    val interlaced = com.nuvio.tv.core.player.MatroskaAfrProbe.parseVideoInterlaceFromHead(head)
-    afrSeededRateRaw = hint.rawFps
-    afrSeededInterlaced = interlaced
-    Log.i(PlayerRuntimeController.TAG, "AFR seed: fps=${hint.rawFps} snapped=$snapped ${hint.width}x${hint.height} (provisional, from prewarm head)")
-    return FrameRateUtils.FrameRateDetection(
-        raw = hint.rawFps,
-        snapped = snapped,
-        videoWidth = hint.width,
-        videoHeight = hint.height,
-        interlaced = interlaced
-    )
-}
-
-internal val PlayerRuntimeController.afrAllowSeamlessSwitch: Boolean
-    get() = lastAppliedPlayerSettings?.afrAllowSeamlessSwitch == true
-
-internal fun PlayerRuntimeController.afrOtherSizes(
-    dynamicRange: FrameRateUtils.FilmDynamicRange
-): FrameRateUtils.OtherSizes = FrameRateUtils.OtherSizes(
-    enabled = lastAppliedPlayerSettings?.afrAllowOtherSizes == true,
-    dynamicRange = dynamicRange
-)
-
-internal suspend fun PlayerRuntimeController.runAfrCachePreflightIfEnabled(
-    url: String,
-    headers: Map<String, String>,
-    frameRateMatchingMode: FrameRateMatchingMode,
-    resolutionMatchingEnabled: Boolean,
-    preflightToken: Long = afrPreflightGate.token()
-) {
-    fun isStale() = !afrPreflightGate.isCurrent(preflightToken)
-    if (isStale()) return
-    mpvDelayStartAfterAfrSwitch = false
-    mpvAfrDisplayHz = 0f
-    exoDelayStartAfterAfrSwitch = false
-
-    if (frameRateMatchingMode == FrameRateMatchingMode.OFF || com.nuvio.tv.core.formatcheck.FormatCheckSession.active) {
-        _uiState.update {
-            it.clearFrameRateDetection().copy(afrProbeRunning = false)
-        }
-        return
-    }
-
-    val activity = currentHostActivity()
-    if (activity == null) {
-        Log.w(PlayerRuntimeController.TAG, "AFR cache preflight skipped: host activity unavailable")
-        return
-    }
-
-    if (_uiState.value.afrProbeRunning || _uiState.value.detectedFrameRateSource != null) {
-        Log.d(PlayerRuntimeController.TAG, "AFR cache preflight: already running or completed, skipping")
-        return
-    }
-
-    // Keyed with the filename, as the cache writers key it, so their entries
-    // are visible here. Falls back to the URL-based key when no filename is
-    // known, the same rule the writers use, so the two sides never disagree.
-    val saved = FrameRateUtils.getCachedFrameRate(url, headers, currentFilename)
-    // A saved rate is checked against the track like a seed: another file can share the filename.
-    if (saved != null) {
-        afrSeededRateRaw = saved.raw
-        afrSeededInterlaced = saved.interlaced
-    }
-    val cached = saved
-        ?: seedFrameRateFromPrewarmedHead(url, headers)
-        ?: run {
-            Log.d(PlayerRuntimeController.TAG, "AFR cache preflight: miss; deferring to track-format AFR after prepare")
-            return
-        }
-
-    Log.d(PlayerRuntimeController.TAG, "AFR cache preflight: cache hit! Using cached FPS=${cached.snapped}")
-    _uiState.update {
-        it.copy(
-            detectedFrameRateRaw = cached.raw,
-            detectedFrameRate = cached.snapped,
-            detectedFrameRateSource = FrameRateSource.PROBE
-        )
-    }
-    val prefer23976ProbeBias = FrameRateUtils.prefers23976(cached.raw)
-    val targetFrameRate = FrameRateUtils.refineFrameRateForDisplay(
-        activity = activity,
-        detectedFps = cached.snapped,
-        prefer23976Near24 = prefer23976ProbeBias,
-        videoWidth = cached.videoWidth,
-        videoHeight = cached.videoHeight,
-        resolutionMatchingEnabled = resolutionMatchingEnabled,
-        otherSizes = afrOtherSizes(cached.dynamicRange)
-    )
-    val initialDisplayModeId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-        withContext(Dispatchers.Main) {
-            activity.window?.decorView?.display?.mode?.modeId
-        }
-    } else {
-        null
-    }
-
-    if (isStale()) return
-    val result = FrameRateUtils.matchFrameRateAndWait(
-        activity = activity,
-        frameRate = targetFrameRate,
-        videoWidth = cached.videoWidth,
-        videoHeight = cached.videoHeight,
-        resolutionMatchingEnabled = resolutionMatchingEnabled,
-        allowSeamlessSwitch = afrAllowSeamlessSwitch,
-        interlaced = cached.interlaced,
-        otherSizes = afrOtherSizes(cached.dynamicRange)
-    )
-    if (isStale()) return
-
-    if (result != null) {
-        val switchedDisplayMode = initialDisplayModeId != null &&
-            initialDisplayModeId != result.appliedMode.modeId
-        mpvDelayStartAfterAfrSwitch = switchedDisplayMode
-        mpvAfrDisplayHz = result.appliedMode.refreshRate
-        exoDelayStartAfterAfrSwitch = switchedDisplayMode
-        // Track-format AFR stands down when the cache path already ran a
-        // mode selection for this stream (whether or not the mode changed).
-        afrModeAppliedPreStart = true
-
-        _uiState.update {
-            it.copy(
-                displayModeInfo = DisplayModeInfo(
-                    width = result.appliedMode.physicalWidth,
-                    height = result.appliedMode.physicalHeight,
-                    refreshRate = result.appliedMode.refreshRate
-                ),
-                showDisplayModeInfo = true
-            )
-        }
-    }
-}
 
 /** A stream switch or a player release: a preflight still running for the old stream stands down. */
 internal fun PlayerRuntimeController.cancelAfrPreflight() {
@@ -206,10 +44,8 @@ internal suspend fun PlayerRuntimeController.runAfrPreflightIfEnabled(
     fun isStale() = !afrPreflightGate.isCurrent(preflightToken)
     if (isStale()) return
     mpvDelayStartAfterAfrSwitch = false
-    mpvAfrDisplayHz = 0f
-    exoDelayStartAfterAfrSwitch = false
 
-    if (frameRateMatchingMode == FrameRateMatchingMode.OFF || com.nuvio.tv.core.formatcheck.FormatCheckSession.active) {
+    if (frameRateMatchingMode == FrameRateMatchingMode.OFF) {
         _uiState.update {
             it.clearFrameRateDetection().copy(afrProbeRunning = false)
         }
@@ -254,15 +90,14 @@ internal suspend fun PlayerRuntimeController.runAfrPreflightIfEnabled(
                     detectedFrameRateSource = FrameRateSource.PROBE
                 )
             }
-            val prefer23976ProbeBias = FrameRateUtils.prefers23976(cached.raw)
-            val targetFrameRate = FrameRateUtils.refineFrameRateForDisplay(
-                activity = activity,
-                detectedFps = cached.snapped,
-                prefer23976Near24 = prefer23976ProbeBias,
-                videoWidth = cached.videoWidth,
-                videoHeight = cached.videoHeight,
-                resolutionMatchingEnabled = resolutionMatchingEnabled,
-                otherSizes = afrOtherSizes(cached.dynamicRange)
+            val prefer23976ProbeBias = cached.raw in 23.95f..23.999f
+            val targetFrameRate = FrameRateUtils.displayRateFor(
+                frameRate = FrameRateUtils.refineFrameRateForDisplay(
+                    activity = activity,
+                    detectedFps = cached.snapped,
+                    prefer23976Near24 = prefer23976ProbeBias
+                ),
+                interlaced = cached.interlaced
             )
             val initialDisplayModeId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 withContext(Dispatchers.Main) {
@@ -278,10 +113,7 @@ internal suspend fun PlayerRuntimeController.runAfrPreflightIfEnabled(
                 frameRate = targetFrameRate,
                 videoWidth = cached.videoWidth,
                 videoHeight = cached.videoHeight,
-                resolutionMatchingEnabled = resolutionMatchingEnabled,
-                allowSeamlessSwitch = afrAllowSeamlessSwitch,
-                interlaced = cached.interlaced,
-                otherSizes = afrOtherSizes(cached.dynamicRange)
+                resolutionMatchingEnabled = resolutionMatchingEnabled
             )
             if (isStale()) return
 
@@ -289,8 +121,6 @@ internal suspend fun PlayerRuntimeController.runAfrPreflightIfEnabled(
                 val switchedDisplayMode = initialDisplayModeId != null &&
                     initialDisplayModeId != result.appliedMode.modeId
                 mpvDelayStartAfterAfrSwitch = switchedDisplayMode
-                mpvAfrDisplayHz = result.appliedMode.refreshRate
-                exoDelayStartAfterAfrSwitch = switchedDisplayMode
 
                 _uiState.update {
                     it.copy(
@@ -399,15 +229,14 @@ internal suspend fun PlayerRuntimeController.runAfrPreflightIfEnabled(
             )
         }
 
-        val prefer23976ProbeBias = FrameRateUtils.prefers23976(detection.raw)
-        val targetFrameRate = FrameRateUtils.refineFrameRateForDisplay(
-            activity = activity,
-            detectedFps = detection.snapped,
-            prefer23976Near24 = prefer23976ProbeBias,
-            videoWidth = detection.videoWidth,
-            videoHeight = detection.videoHeight,
-            resolutionMatchingEnabled = resolutionMatchingEnabled,
-            otherSizes = afrOtherSizes(detection.dynamicRange)
+        val prefer23976ProbeBias = detection.raw in 23.95f..23.999f
+        val targetFrameRate = FrameRateUtils.displayRateFor(
+            frameRate = FrameRateUtils.refineFrameRateForDisplay(
+                activity = activity,
+                detectedFps = detection.snapped,
+                prefer23976Near24 = prefer23976ProbeBias
+            ),
+            interlaced = detection.interlaced
         )
         val initialDisplayModeId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             withContext(Dispatchers.Main) {
@@ -423,10 +252,7 @@ internal suspend fun PlayerRuntimeController.runAfrPreflightIfEnabled(
             frameRate = targetFrameRate,
             videoWidth = detection.videoWidth,
             videoHeight = detection.videoHeight,
-            resolutionMatchingEnabled = resolutionMatchingEnabled,
-            allowSeamlessSwitch = afrAllowSeamlessSwitch,
-            interlaced = detection.interlaced,
-            otherSizes = afrOtherSizes(detection.dynamicRange)
+            resolutionMatchingEnabled = resolutionMatchingEnabled
         )
         if (isStale()) return
 
@@ -434,8 +260,6 @@ internal suspend fun PlayerRuntimeController.runAfrPreflightIfEnabled(
             val switchedDisplayMode = initialDisplayModeId != null &&
                 initialDisplayModeId != result.appliedMode.modeId
             mpvDelayStartAfterAfrSwitch = switchedDisplayMode
-            mpvAfrDisplayHz = result.appliedMode.refreshRate
-            exoDelayStartAfterAfrSwitch = switchedDisplayMode
 
             _uiState.update {
                 it.copy(
@@ -454,6 +278,45 @@ internal suspend fun PlayerRuntimeController.runAfrPreflightIfEnabled(
             withContext(NonCancellable) {
                 _uiState.update { it.copy(afrProbeRunning = false) }
             }
+        }
+    }
+}
+
+/**
+ * The preflight probe cannot always see that a stream is interlaced. When the player's own track shows it and the
+ * display sits at the frame rate, switch once more to the field rate.
+ */
+internal fun PlayerRuntimeController.matchFieldRateForInterlacedTrack(format: androidx.media3.common.Format) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+    val state = _uiState.value
+    if (state.frameRateMatchingMode == FrameRateMatchingMode.OFF || state.afrProbeRunning) return
+    if (format.frameRate <= 0f || !com.nuvio.tv.core.player.VideoInterlace.isInterlaced(format)) return
+    val frameRate = FrameRateUtils.snapToStandardRate(format.frameRate)
+    val fieldRate = FrameRateUtils.displayRateFor(frameRate, interlaced = true)
+    if (fieldRate == frameRate) return
+    if (fieldRateSwitchJob?.isActive == true) return
+    val activity = currentHostActivity() ?: return
+    val refresh = activity.window?.decorView?.display?.mode?.refreshRate ?: return
+    if (!FrameRateUtils.isFrameRateNotFieldRate(refresh, frameRate)) return
+    Log.i(PlayerRuntimeController.TAG, "AFR: track is interlaced at ${frameRate}fps, display at ${refresh}Hz; switching to field rate")
+    val resolutionMatching = currentPlayerSettingsForReport.resolutionMatchingEnabled
+    fieldRateSwitchJob = scope.launch {
+        val result = FrameRateUtils.matchFrameRateAndWait(
+            activity = activity,
+            frameRate = fieldRate,
+            videoWidth = format.width.takeIf { it > 0 },
+            videoHeight = format.height.takeIf { it > 0 },
+            resolutionMatchingEnabled = resolutionMatching
+        ) ?: return@launch
+        _uiState.update {
+            it.copy(
+                displayModeInfo = DisplayModeInfo(
+                    width = result.appliedMode.physicalWidth,
+                    height = result.appliedMode.physicalHeight,
+                    refreshRate = result.appliedMode.refreshRate
+                ),
+                showDisplayModeInfo = true
+            )
         }
     }
 }

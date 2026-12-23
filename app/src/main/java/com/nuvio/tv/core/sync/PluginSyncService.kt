@@ -2,7 +2,6 @@ package com.nuvio.tv.core.sync
 
 import android.util.Log
 import com.nuvio.tv.core.auth.AuthManager
-import com.nuvio.tv.core.logging.forLog
 import com.nuvio.tv.core.profile.ProfileManager
 import com.nuvio.tv.data.local.PluginDataStore
 import com.nuvio.tv.data.local.PluginSyncProfile
@@ -28,8 +27,7 @@ class PluginSyncService @Inject constructor(
     private val authManager: AuthManager,
     private val pluginDataStore: PluginDataStore,
     private val profileManager: ProfileManager,
-    private val syncClientIdentity: SyncClientIdentity,
-    private val pendingChanges: AccountPendingChanges
+    private val syncClientIdentity: SyncClientIdentity
 ) {
     private suspend fun <T> withJwtRefreshRetry(block: suspend () -> T): T {
         return try {
@@ -53,29 +51,18 @@ class PluginSyncService @Inject constructor(
         )
     }
 
-    private fun pushSkipped(): Boolean {
-        val activeProfile = profileManager.activeProfile
-        return PluginSyncProfile.current() == null &&
-            activeProfile != null &&
-            !activeProfile.isPrimary &&
-            activeProfile.usesPrimaryPlugins
-    }
-
-    /** Called for every plugin repository change made on this box, signed in or not. */
-    fun markLocalChange() {
-        if (pushSkipped()) return
-        pendingChanges.mark(AccountSurface.PLUGINS, pluginProfileId(), pendingChanges.ownerFor(authManager.authState.value))
-    }
-
     suspend fun pushToRemote(): Result<Unit> = withContext(Dispatchers.IO) {
         try {
             val activeProfile = profileManager.activeProfile
             val profileId = pluginProfileId()
-            val sequence = pendingChanges.sequence(AccountSurface.PLUGINS, profileId)
             Log.d(TAG, "pushToRemote: activeProfile=${activeProfile?.id} isPrimary=${activeProfile?.isPrimary} usesPrimaryPlugins=${activeProfile?.usesPrimaryPlugins} profileId=$profileId")
 
-            if (pushSkipped()) {
-                Log.d(TAG, "Profile ${activeProfile?.id} uses primary plugins, skipping push")
+            if (PluginSyncProfile.current() == null &&
+                activeProfile != null &&
+                !activeProfile.isPrimary &&
+                activeProfile.usesPrimaryPlugins
+            ) {
+                Log.d(TAG, "Profile ${activeProfile.id} uses primary plugins, skipping push")
                 return@withContext Result.success(Unit)
             }
 
@@ -102,11 +89,10 @@ class PluginSyncService @Inject constructor(
                 postgrest.rpc("sync_push_plugins", params)
             }
 
-            pendingChanges.clear(AccountSurface.PLUGINS, profileId, sequence)
             Log.d(TAG, "Pushed ${localRepos.size} plugin repos to remote for profile $profileId")
             Result.success(Unit)
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to push plugins to remote", e.forLog())
+            Log.e(TAG, "Failed to push plugins to remote", e)
             Result.failure(e)
         }
     }
@@ -119,13 +105,6 @@ class PluginSyncService @Inject constructor(
                 )
 
             val profileId = pluginProfileId()
-            if (!pushSkipped() && pushLocalInsteadOfRemote(pendingChanges.pending(AccountSurface.PLUGINS, profileId), authManager.currentUserId)) {
-                Log.d(TAG, "Plugin repos changed here and not sent yet for profile $profileId; sending them")
-                pushToRemote()
-                return@withContext Result.success(
-                    pluginDataStore.repositories.first().map { RemotePluginInfo(url = it.url, repoType = it.type.name) }
-                )
-            }
 
             val remotePlugins = withJwtRefreshRetry {
                 postgrest.from("plugins")
@@ -142,7 +121,7 @@ class PluginSyncService @Inject constructor(
                 .map { RemotePluginInfo(url = it.url, repoType = it.repoType) }
             )
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to get remote repo URLs", e.forLog())
+            Log.e(TAG, "Failed to get remote repo URLs", e)
             Result.failure(e)
         }
     }

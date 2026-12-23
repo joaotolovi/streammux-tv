@@ -18,9 +18,6 @@ import io.mockk.unmockkAll
 import io.mockk.verify
 import kotlinx.coroutines.test.runTest
 import org.junit.After
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
@@ -30,7 +27,6 @@ class AndroidTvChannelManagerTest {
     private val packageManager: PackageManager = mockk(relaxed = true)
     private val contentResolver: ContentResolver = mockk(relaxed = true)
     private val prefs: TvChannelPreferences = mockk(relaxed = true)
-    private val appIconManager: com.nuvio.tv.launcher.AppIconManager = mockk(relaxed = true)
     private lateinit var manager: AndroidTvChannelManager
 
     private val channelId = 42L
@@ -39,7 +35,6 @@ class AndroidTvChannelManagerTest {
     fun setUp() {
         mockkStatic(Log::class)
         every { Log.d(any(), any()) } returns 0
-        every { Log.i(any(), any()) } returns 0
         every { Log.w(any(), any<String>()) } answers {
             println("Log.w: ${firstArg<String>()} - ${secondArg<String>()}")
             0
@@ -82,9 +77,7 @@ class AndroidTvChannelManagerTest {
         every { context.contentResolver } returns contentResolver
         every { context.packageName } returns "com.nuvio.tv"
         every { context.getString(any<Int>()) } returns "Continue Watching"
-        every { appIconManager.selectedEntry() } returns "com.nuvio.tv.launcher.AppIconOriginal"
-        coEvery { prefs.getLogoKey() } returns "com.nuvio.tv.launcher.AppIconOriginal"
-        manager = AndroidTvChannelManager(context, prefs, dagger.Lazy { appIconManager })
+        manager = AndroidTvChannelManager(context, prefs)
     }
 
     @After
@@ -102,24 +95,6 @@ class AndroidTvChannelManagerTest {
     fun `isSupported returns true on leanback device`() {
         every { packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) } returns true
         assert(manager.isSupported())
-    }
-
-    @Test
-    fun `isSupported returns false on Fire OS even with the leanback flag`() {
-        every { packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) } returns true
-        every { packageManager.hasSystemFeature("amazon.hardware.fire_tv") } returns true
-        assert(!manager.isSupported())
-    }
-
-    @Test
-    fun `reconcile with nothing to show creates no channel`() = runTest {
-        setupLeanback()
-        coEvery { prefs.getChannelId() } returns null
-
-        manager.reconcile(emptyList())
-
-        verify(exactly = 0) { contentResolver.insert(any(), any()) }
-        verify(exactly = 0) { contentResolver.query(any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -199,185 +174,6 @@ class AndroidTvChannelManagerTest {
         verify(exactly = 1) { contentResolver.delete(any(), null, null) }
     }
 
-    @Test
-    fun `a row the launcher already holds is left alone after a restart`() {
-        val values = mapOf<String, Any?>(
-            "title" to "Test Title", "weight" to 2147483646, "poster_art_uri" to null,
-            "last_playback_position_millis" to 61_000, "duration_millis" to 3_600_000
-        )
-        val stored = mapOf(
-            "title" to "Test Title", "weight" to "2147483646", "poster_art_uri" to null,
-            "last_playback_position_millis" to "60000", "duration_millis" to "3600000"
-        )
-
-        assertTrue(AndroidTvChannelManager.storedProgramMatches(values, stored))
-    }
-
-    @Test
-    fun `a changed title, position or picture is written again`() {
-        val stored = mapOf(
-            "title" to "Test Title", "last_playback_position_millis" to "60000", "poster_art_uri" to null
-        )
-
-        assertFalse(AndroidTvChannelManager.storedProgramMatches(mapOf("title" to "Other"), stored))
-        assertFalse(
-            AndroidTvChannelManager.storedProgramMatches(mapOf("last_playback_position_millis" to 90_000), stored)
-        )
-        assertFalse(AndroidTvChannelManager.storedProgramMatches(mapOf("poster_art_uri" to "https://x/y.jpg"), stored))
-        assertFalse(AndroidTvChannelManager.storedProgramMatches(mapOf("short_description" to "New"), stored))
-        assertFalse(AndroidTvChannelManager.storedProgramMatches(mapOf("title" to "Test Title"), emptyMap()))
-    }
-
-    @Test
-    fun `the synopsis is compared in the column preview programs keep it in`() {
-        val columns = AndroidTvChannelManager.COMPARED_COLUMNS
-        assertTrue(TvContractCompat.PreviewPrograms.COLUMN_SHORT_DESCRIPTION in columns)
-        assertFalse("description" in columns)
-        assertTrue(AndroidTvChannelManager.storedProgramMatches(
-            mapOf("short_description" to "Same"), mapOf("short_description" to "Same")
-        ))
-        assertFalse(AndroidTvChannelManager.storedProgramMatches(
-            mapOf("short_description" to "New episode"), mapOf("short_description" to "Old episode")
-        ))
-    }
-
-    @Test
-    fun `the engagement time is not compared`() {
-        assertFalse("last_engagement_time_utc_millis" in AndroidTvChannelManager.COMPARED_COLUMNS)
-    }
-
-    @Test
-    fun `a leftover channel of this app is removed once, the live one kept`() = runTest {
-        setupLeanback()
-        coEvery { prefs.getChannelId() } returns channelId
-        val ids = listOf(channelId, 555L)
-        val cursor = mockk<Cursor>(relaxed = true) {
-            var idx = -1
-            every { moveToFirst() } returns true
-            every { moveToNext() } answers { idx++; idx < ids.size }
-            every { getColumnIndex(TvContractCompat.Channels._ID) } returns 0
-            every { getLong(0) } answers { ids[idx.coerceIn(0, ids.lastIndex)] }
-        }
-        every { contentResolver.query(any(), match { it.size == 1 }, null, null, null) } returns cursor
-        every { contentResolver.delete(any(), null, null) } returns 1
-
-        manager.ensureChannel()
-        manager.ensureChannel()
-
-        verify(exactly = 1) { TvContract.buildChannelUri(555L) }
-        verify(exactly = 1) { contentResolver.delete(any(), null, null) }
-    }
-
-    @Test
-    fun `every channel but the live one counts as a leftover`() {
-        assertEquals(listOf(5L, 7L), AndroidTvChannelManager.leftoverChannels(listOf(5L, 9L, 7L, 5L), keep = 9L))
-        assertEquals(emptyList<Long>(), AndroidTvChannelManager.leftoverChannels(listOf(9L), keep = 9L))
-    }
-
-    @Test
-    fun `the held order follows the weight, highest first`() {
-        val weights = mapOf("a" to "2147483645", "b" to "2147483647", "c" to null, "d" to "2147483646")
-        assertEquals(listOf("b", "d", "a", "c"), AndroidTvChannelManager.heldOrder(weights))
-    }
-
-    @Test
-    fun `a weight the provider kept from an older order is updated, then inserted fresh, then left`() {
-        val first = Int.MAX_VALUE
-        assertEquals(WeightFix.UPDATE, AndroidTvChannelManager.weightFix("2147483640", first, tries = 0))
-        assertEquals(WeightFix.REINSERT, AndroidTvChannelManager.weightFix("2147483640", first, tries = 1))
-        assertEquals(WeightFix.NONE, AndroidTvChannelManager.weightFix("2147483640", first, tries = 2))
-        assertEquals(WeightFix.NONE, AndroidTvChannelManager.weightFix("2147483647", first, tries = 0))
-        assertEquals(WeightFix.NONE, AndroidTvChannelManager.weightFix(null, first, tries = 0))
-        assertEquals(WeightFix.NONE, AndroidTvChannelManager.weightFix("", first, tries = 0))
-    }
-
-    @Test
-    fun `a second change of order starts again with an update`() {
-        val done = WeightAttempt(weight = Int.MAX_VALUE, tries = 2)
-        assertEquals(2, AndroidTvChannelManager.attemptsFor(done, Int.MAX_VALUE))
-        assertEquals(0, AndroidTvChannelManager.attemptsFor(done, Int.MAX_VALUE - 3))
-        assertEquals(0, AndroidTvChannelManager.attemptsFor(null, Int.MAX_VALUE))
-    }
-
-    private fun stubHeldWithOldWeight(rowIds: List<Long>) {
-        fun cursor(): Cursor = mockk(relaxed = true) {
-            var idx = -1
-            every { moveToNext() } answers { idx++; idx < rowIds.size }
-            every { getColumnIndexOrThrow(TvContractCompat.PreviewPrograms._ID) } returns 0
-            every { getColumnIndexOrThrow(TvContractCompat.PreviewPrograms.COLUMN_CHANNEL_ID) } returns 2
-            every { getColumnIndexOrThrow(TvContractCompat.PreviewPrograms.COLUMN_INTERNAL_PROVIDER_ID) } returns 1
-            every { getColumnIndex(TvContractCompat.PreviewPrograms.COLUMN_WEIGHT) } returns 5
-            every { getLong(0) } answers { rowIds[idx] }
-            every { getLong(2) } returns channelId
-            every { getString(1) } returns "tt001"
-            every { getString(5) } returns "2147483640"
-        }
-        every { contentResolver.query(any(), match { it.size > 1 }, null, null, null) } answers { cursor() }
-    }
-
-    @Test
-    fun `a program held with an old weight is updated, then inserted before the old row goes, then left`() = runTest {
-        setupLeanback()
-        setupChannelExists()
-        stubHeldWithOldWeight(listOf(99L))
-        every { contentResolver.insert(any(), any()) } returns mockk(relaxed = true)
-        val item = fakeProgress("tt001", "movie")
-
-        manager.reconcile(listOf(item))
-        verify(exactly = 1) { contentResolver.update(any(), any(), null, null) }
-        verify(exactly = 0) { contentResolver.insert(any(), any()) }
-        verify(exactly = 0) { contentResolver.delete(any(), null, null) }
-
-        manager.reconcile(listOf(item))
-        verify(exactly = 1) { contentResolver.update(any(), any(), null, null) }
-        verify(exactly = 1) { contentResolver.insert(any(), any()) }
-        verify(exactly = 1) { contentResolver.delete(any(), null, null) }
-        io.mockk.verifyOrder {
-            contentResolver.insert(any(), any())
-            contentResolver.delete(any(), null, null)
-        }
-
-        manager.reconcile(listOf(item))
-        verify(exactly = 1) { contentResolver.update(any(), any(), null, null) }
-        verify(exactly = 1) { contentResolver.insert(any(), any()) }
-        verify(exactly = 1) { contentResolver.delete(any(), null, null) }
-    }
-
-    @Test
-    fun `a failed insert keeps the old row and tries again next time`() = runTest {
-        setupLeanback()
-        setupChannelExists()
-        stubHeldWithOldWeight(listOf(99L))
-        every { contentResolver.insert(any(), any()) } returns null
-        val item = fakeProgress("tt001", "movie")
-
-        manager.reconcile(listOf(item))
-        manager.reconcile(listOf(item))
-        verify(exactly = 1) { contentResolver.insert(any(), any()) }
-        verify(exactly = 0) { contentResolver.delete(any(), null, null) }
-
-        manager.reconcile(listOf(item))
-        verify(exactly = 2) { contentResolver.insert(any(), any()) }
-        verify(exactly = 0) { contentResolver.delete(any(), null, null) }
-    }
-
-    @Test
-    fun `duplicate rows held with an old weight all go once the fresh row is in`() = runTest {
-        setupLeanback()
-        setupChannelExists()
-        stubHeldWithOldWeight(listOf(99L, 100L))
-        every { contentResolver.insert(any(), any()) } returns mockk(relaxed = true)
-        val item = fakeProgress("tt001", "movie")
-
-        manager.reconcile(listOf(item))
-        verify(exactly = 1) { contentResolver.update(any(), any(), null, null) }
-        verify(exactly = 1) { contentResolver.delete(any(), null, null) }
-
-        manager.reconcile(listOf(item))
-        verify(exactly = 1) { contentResolver.insert(any(), any()) }
-        verify(exactly = 3) { contentResolver.delete(any(), null, null) }
-    }
-
     // --- helpers ---
 
     private fun setupLeanback() {
@@ -427,21 +223,4 @@ class AndroidTvChannelManagerTest {
         duration = 5_400_000L,
         lastWatched = System.currentTimeMillis()
     )
-
-    @Test
-    fun `a new synopsis rewrites the channel program, an unchanged one does not`() = runTest {
-        setupLeanback()
-        setupChannelExists()
-        val item = fakeProgress("tt001", "movie")
-
-        stubProgramQuery(existingRows = mapOf("tt001" to 99L))
-        manager.reconcile(listOf(item), mapOf("tt001" to "First synopsis"))
-        stubProgramQuery(existingRows = mapOf("tt001" to 99L))
-        manager.reconcile(listOf(item), mapOf("tt001" to "First synopsis"))
-        verify(exactly = 1) { contentResolver.update(any(), any(), null, null) }
-
-        stubProgramQuery(existingRows = mapOf("tt001" to 99L))
-        manager.reconcile(listOf(item), mapOf("tt001" to "Second synopsis"))
-        verify(exactly = 2) { contentResolver.update(any(), any(), null, null) }
-    }
 }

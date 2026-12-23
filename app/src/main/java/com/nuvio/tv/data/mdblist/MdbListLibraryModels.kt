@@ -110,9 +110,9 @@ data class MdbListLikedList(
 @Serializable
 data class MdbListLibraryItem(
     val type: MdbListItemType,
-    @Serializable(with = MdbListSharedMediaSerializer::class) val media: MdbListMedia,
+    val media: MdbListMedia,
     val description: String? = null,
-    val genres: List<@Serializable(with = MdbListSharedTextSerializer::class) String> = emptyList(),
+    val genres: List<String> = emptyList(),
     val listedAt: Long = 0,
     val rank: Int? = null,
     val releaseDate: String? = null
@@ -124,7 +124,7 @@ data class MdbListLibraryItem(
 @Serializable
 data class MdbListLibraryOrderItem(
     val type: MdbListItemType,
-    @Serializable(with = MdbListSharedIdsSerializer::class) val ids: MdbListIds
+    val ids: MdbListIds
 )
 
 @Serializable

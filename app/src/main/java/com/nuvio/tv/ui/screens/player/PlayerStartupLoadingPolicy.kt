@@ -5,15 +5,16 @@ package com.nuvio.tv.ui.screens.player
  */
 internal object PlayerStartupLoadingPolicy {
 
-    fun reportReason(
+    fun loadingStallReportReason(
+        showLoadingOverlay: Boolean,
         hasRenderedFirstFrame: Boolean,
         error: String?,
-        wasPlaying: Boolean,
-    ): String = when {
-        error != null -> "playback_error"
-        !hasRenderedFirstFrame -> "loading_stall"
-        wasPlaying -> "while_playing"
-        else -> "while_paused"
+    ): String {
+        return if (isLoadingStallReportable(showLoadingOverlay, hasRenderedFirstFrame, error)) {
+            "loading_stall"
+        } else {
+            "playback_error"
+        }
     }
 
     fun isLoadingStallReportable(

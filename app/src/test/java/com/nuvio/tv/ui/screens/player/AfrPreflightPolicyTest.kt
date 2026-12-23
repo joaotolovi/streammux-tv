@@ -138,14 +138,13 @@ class AfrPreflightPolicyTest {
     }
 
     @Test
-    fun `the 23976 preference stops where the snap to 24 begins`() {
-        fun prefer23976(raw: Float): Boolean = FrameRateUtils.prefers23976(raw)
+    fun `prefer23976ProbeBias window matches preflight bias gate`() {
+        // Mirrors: prefer23976ProbeBias = detection.raw in 23.95f..23.999f
+        fun prefer23976(raw: Float): Boolean = raw in 23.95f..23.999f
 
         assertTrue(prefer23976(23.976f))
         assertTrue(prefer23976(23.95f))
-        assertTrue(prefer23976(23.987f))
-        assertFalse(prefer23976(23.99f))
-        assertFalse(prefer23976(23.999f))
+        assertTrue(prefer23976(23.999f))
         assertFalse(prefer23976(24.0f))
         assertFalse(prefer23976(23.94f))
         assertFalse(prefer23976(25f))
@@ -162,16 +161,5 @@ class AfrPreflightPolicyTest {
         assertTrue(shouldSkipDuplicate(false, FrameRateSource.PROBE))
         assertTrue(shouldSkipDuplicate(false, FrameRateSource.TRACK))
         assertTrue(shouldSkipDuplicate(true, FrameRateSource.PROBE))
-    }
-
-    @Test
-    fun `only an MKV or WebM with no rate needs the probe`() {
-        assertTrue(needsProbeForUndeclaredRate(-1f, "video/x-matroska"))
-        assertTrue(needsProbeForUndeclaredRate(-1f, "video/webm"))
-        assertTrue(needsProbeForUndeclaredRate(-1f, "video/mp2t"))
-        assertFalse(needsProbeForUndeclaredRate(25f, "video/mp2t"))
-        assertFalse(needsProbeForUndeclaredRate(23.976f, "video/x-matroska"))
-        assertFalse(needsProbeForUndeclaredRate(-1f, "video/mp4"))
-        assertFalse(needsProbeForUndeclaredRate(-1f, null))
     }
 }

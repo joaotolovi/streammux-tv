@@ -1,61 +1,29 @@
-@file:OptIn(ExperimentalFoundationApi::class, kotlinx.coroutines.FlowPreview::class, coil3.annotation.ExperimentalCoilApi::class)
+@file:OptIn(ExperimentalFoundationApi::class, kotlinx.coroutines.FlowPreview::class)
 
 package com.nuvio.tv.ui.screens.home
 
-import androidx.compose.ui.unit.Constraints
-import com.nuvio.tv.ui.v2.components.v2FocusDrawsOwnEdge
-import kotlin.math.roundToInt
-import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.foundation.layout.offset
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.graphics.Shape
-import androidx.compose.runtime.SideEffect
-import androidx.compose.animation.core.LinearEasing
-import android.os.SystemClock
-import android.util.Log
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.CoroutineScope
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.runtime.Stable
-import androidx.compose.animation.core.LinearOutSlowInEasing
-import androidx.compose.animation.core.Animatable
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
-import com.nuvio.tv.ui.v2.appearance.LocalV2Appearance
-import com.nuvio.tv.ui.v2.atmosphere.atmosphereFocusDetail
-import com.nuvio.tv.ui.components.OwnFocusEdge
-import com.nuvio.tv.ui.components.focusZIndex
-import com.nuvio.tv.ui.v2.components.nuvioV2Focus
 import com.nuvio.tv.ui.theme.NuvioTheme
 
 import android.view.KeyEvent as AndroidKeyEvent
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.VisibilityThreshold
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.Row
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
@@ -63,17 +31,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyListItemInfo
-import androidx.compose.foundation.lazy.LazyListLayoutInfo
-import androidx.compose.foundation.lazy.LazyListPrefetchScope
 import androidx.compose.foundation.lazy.LazyListPrefetchStrategy
-import androidx.compose.foundation.lazy.layout.LazyLayoutPrefetchState
-import androidx.compose.foundation.lazy.layout.NestedPrefetchScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -82,22 +43,18 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.IntState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.withFrameNanos
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.Modifier
@@ -109,7 +66,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -117,9 +73,18 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.IntrinsicMeasurable
+import androidx.compose.ui.layout.IntrinsicMeasureScope
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.MeasureScope
+import androidx.compose.ui.node.LayoutModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.constrain
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onPlaced
-import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalDensity
@@ -138,17 +103,14 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import coil3.Image
 import coil3.compose.AsyncImage
+import coil3.compose.AsyncImagePainter
 import coil3.imageLoader
 import coil3.memory.MemoryCache
-import com.nuvio.tv.core.image.homePosterPriority
-import com.nuvio.tv.core.image.homePosterAttempt
-import com.nuvio.tv.core.image.homePosterCacheKey
-import com.nuvio.tv.core.poster.failedWithoutFallback
-import com.nuvio.tv.core.poster.posterFallbackUrl
 import coil3.request.ImageRequest
 import coil3.request.CachePolicy
 import coil3.request.crossfade
 import coil3.request.transformations
+import com.nuvio.tv.core.image.collectionCover
 import com.nuvio.tv.R
 import com.nuvio.tv.domain.model.FocusedPosterTrailerPlaybackTarget
 import com.nuvio.tv.domain.model.CardDepthSurface
@@ -164,157 +126,34 @@ import com.nuvio.tv.ui.components.continueWatchingImageModel
 import com.nuvio.tv.ui.components.continueWatchingShouldBlur
 import com.nuvio.tv.ui.components.continueWatchingUsesEpisodeThumbnails
 import com.nuvio.tv.ui.components.LocalCardDepthStyle
-import com.nuvio.tv.ui.components.FittedPortraitArtwork
-import com.nuvio.tv.ui.components.LocalLogoOverCardTrailer
-import com.nuvio.tv.ui.components.cardTitleOverlayVisible
 import com.nuvio.tv.ui.components.MonochromePosterPlaceholder
-import com.nuvio.tv.ui.components.NuvioCard
-import com.nuvio.tv.ui.components.portraitArtworkBackdrop
-import com.nuvio.tv.ui.components.portraitArtworkBackdropFilter
-import com.nuvio.tv.ui.components.rememberPortraitArtworkState
 import com.nuvio.tv.ui.components.TrailerPlayer
-import com.nuvio.tv.ui.components.LocalDimWatchedPosters
-import com.nuvio.tv.ui.components.PosterCornerMarker
-import com.nuvio.tv.ui.components.WatchedPosterVeil
-import com.nuvio.tv.ui.components.watchedPosterDim
-import com.nuvio.tv.ui.components.watchedPosterFade
-import com.nuvio.tv.ui.components.watchedPosterFilter
+import com.nuvio.tv.ui.components.LibraryMarker
+import com.nuvio.tv.ui.components.LocalLibraryMembershipLookup
+import com.nuvio.tv.ui.components.WatchedMarker
 import com.nuvio.tv.ui.components.placeholderCardShimmer
 import com.nuvio.tv.ui.components.nuvioCardDepth
-import com.nuvio.tv.ui.components.rememberDeferredArtworkFocusGlow
+import com.nuvio.tv.ui.components.LightweightBoxCard
+import com.nuvio.tv.ui.components.rememberArtworkBackedFocusGlow
 import com.nuvio.tv.ui.components.rememberPlaceholderShimmerOffsetState
-import com.nuvio.tv.ui.components.wideFolderCoverNeedsCrop
 import com.nuvio.tv.LocalSidebarExpanded
 import kotlin.math.abs
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.flow.collectLatest
 import com.nuvio.tv.ui.util.recompositionHighlighter
-import com.nuvio.tv.ui.util.StableMap
 import com.nuvio.tv.ui.util.StableRef
 import com.nuvio.tv.ui.util.asStable
 import com.nuvio.tv.ui.util.contentTextDirection
 import com.nuvio.tv.ui.util.rememberLongPressKeyTracker
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.debounce
 
-private const val MODERN_HORIZONTAL_FOCUS_DEBOUNCE_MS = 250L
-private const val POSTER_PREFETCH_DISTANCE = 5
+private const val MODERN_HORIZONTAL_FOCUS_DEBOUNCE_MS = 140L
+private const val POSTER_PREFETCH_DISTANCE = 1
 private const val NESTED_PREFETCH_COUNT = 2
-private const val NESTED_PREFETCH_MAX = 12
-private const val POSTER_TRAVEL_PREFETCH = 3
-private const val ROW_FOCUS_TAG = "HomeRowFocus"
-
-/** How many cards of a row are on screen at once, whole or cut off, kept between [minimum] and [maximum]. */
-internal fun nestedPrefetchCountFor(
-    viewportWidthPx: Int,
-    cardWidthPx: Int,
-    spacingPx: Int,
-    minimum: Int,
-    maximum: Int
-): Int {
-    val step = cardWidthPx + spacingPx.coerceAtLeast(0)
-    if (viewportWidthPx <= 0 || cardWidthPx <= 0 || maximum <= minimum) return minimum
-    val onScreen = (viewportWidthPx + step - 1) / step
-    return onScreen.coerceIn(minimum, maximum)
-}
-
-/** A focused poster only grows when its trailer plays inside it, or when no trailer plays at all. */
-internal fun focusedPosterGrows(
-    expandEnabled: Boolean,
-    autoplayEnabled: Boolean,
-    trailerPlaybackTarget: FocusedPosterTrailerPlaybackTarget
-): Boolean = expandEnabled &&
-    (!autoplayEnabled || trailerPlaybackTarget == FocusedPosterTrailerPlaybackTarget.EXPANDED_CARD)
-
-/**
- * Keeps a few posters ready past the edge a row last moved towards, so a step along the row finds
- * the next poster already built instead of building it on the press. Rows nobody has moved along
- * prepare nothing beyond the nested prefetch.
- */
-private class RowTravelPrefetchStrategy(
-    // Cards to prepare for a row that has not been on screen yet, so they are not all built when it arrives.
-    var unseenRowCards: Int = NESTED_PREFETCH_COUNT
-) : LazyListPrefetchStrategy {
-    private val handles = HashMap<Int, LazyLayoutPrefetchState.PrefetchHandle>()
-    private var forward = true
-    private var moved = false
-    private var itemCount = -1
-
-    override fun LazyListPrefetchScope.onScroll(delta: Float, layoutInfo: LazyListLayoutInfo) {
-        if (delta == 0f) return
-        val nowForward = delta < 0f
-        if (moved && nowForward != forward) cancelAll()
-        forward = nowForward
-        moved = true
-        schedule(this, layoutInfo)
-        val visible = layoutInfo.visibleItemsInfo
-        if (visible.isEmpty()) return
-        val distance = if (forward) {
-            visible.last().let { it.offset + it.size } + layoutInfo.mainAxisItemSpacing - layoutInfo.viewportEndOffset
-        } else {
-            layoutInfo.viewportStartOffset - visible.first().offset + layoutInfo.mainAxisItemSpacing
-        }
-        if (distance < kotlin.math.abs(delta)) {
-            val next = if (forward) visible.last().index + 1 else visible.first().index - 1
-            handles[next]?.markAsUrgent()
-        }
-    }
-
-    override fun LazyListPrefetchScope.onVisibleItemsUpdated(layoutInfo: LazyListLayoutInfo) {
-        if (moved) schedule(this, layoutInfo)
-    }
-
-    override fun NestedPrefetchScope.onNestedPrefetch(firstVisibleItemIndex: Int) {
-        val count = nestedPrefetchItemCount.takeIf { it != -1 } ?: unseenRowCards
-        repeat(count) { schedulePrecomposition(firstVisibleItemIndex + it) }
-    }
-
-    private fun schedule(scope: LazyListPrefetchScope, layoutInfo: LazyListLayoutInfo) {
-        val visible = layoutInfo.visibleItemsInfo
-        if (visible.isEmpty()) return
-        // Fewer items: the prepared posters may belong to what was there before. More items
-        // (the next page) leave the prepared ones where they are.
-        if (layoutInfo.totalItemsCount < itemCount) cancelAll()
-        itemCount = layoutInfo.totalItemsCount
-        val first: Int
-        val last: Int
-        if (forward) {
-            first = visible.last().index + 1
-            last = minOf(visible.last().index + POSTER_TRAVEL_PREFETCH, layoutInfo.totalItemsCount - 1)
-        } else {
-            first = maxOf(visible.first().index - POSTER_TRAVEL_PREFETCH, 0)
-            last = visible.first().index - 1
-        }
-        // Handles of posters now on screen or behind are spent; cancelling a used one does nothing.
-        val stale = handles.keys.filter { it < first || it > last }
-        stale.forEach { handles.remove(it)?.cancel() }
-        for (index in first..last) {
-            if (index !in handles) handles[index] = scope.schedulePrefetch(index)
-        }
-    }
-
-    private fun cancelAll() {
-        handles.values.forEach { it.cancel() }
-        handles.clear()
-    }
-
-    /** The row left the screen and its posters went with it: start over when it comes back. */
-    fun reset() {
-        cancelAll()
-        moved = false
-        itemCount = -1
-    }
-}
-
-// Main thread only. The list states outlive their rows, so the strategies are found through them.
-private val rowTravelPrefetch = java.util.WeakHashMap<LazyListState, RowTravelPrefetchStrategy>()
 
 internal val LocalVerticalRowsScrolling = compositionLocalOf<State<Boolean>> { mutableStateOf(false) }
 
@@ -329,229 +168,14 @@ internal val LocalVerticalRowsScrolling = compositionLocalOf<State<Boolean>> { m
  */
 internal val LocalFastScrollActive = compositionLocalOf<State<Boolean>> { mutableStateOf(false) }
 
-/**
- * One focus ring per row, drawn by the row over all of its cards. When focus moves, the ring glides from
- * where it is to where the newly focused card will rest once the row has scrolled, and waits there until
- * the card arrives, so a card that is still sliding in, or not on screen yet, never takes the ring with it.
- */
-@Stable
-internal class RowFocusGlide {
-    // Ring position in the row's item coordinates (the same as LazyListItemInfo.offset).
-    private val ringX = Animatable(0f)
-    private var gliding by mutableStateOf(false)
-    var showing by mutableStateOf(false)
-        private set
-    var ringSize by mutableStateOf(IntSize.Zero)
-    // Null until the focused card reports its shape, so the ring never shows square corners first.
-    var ringShape by mutableStateOf<Shape?>(null)
-    private var listState: LazyListState? = null
-    private var focusedIndex = -1
-    // The focused card by key too: its index changes when items are added or moved in front of it.
-    private var focusedKey: Any? = null
-    private var lastMoveAt = 0L
-    private var moves = 0
-    /** Goes up each time the ring lands on another card, for the focus ring's arrival sweep; read while drawing. */
-    private val landingCount = androidx.compose.runtime.mutableIntStateOf(0)
-    val landings: Int get() = landingCount.intValue
-
-    /** Call from the card's focus callback, before the row starts scrolling to it. */
-    fun moveTo(index: Int, listState: LazyListState, scope: CoroutineScope) {
-        this.listState = listState
-        val previous = focusedIndex
-        val from = if (previous >= 0 && showing) ringPosition() else null
-        focusedIndex = index
-        val info = listState.layoutInfo
-        focusedKey = info.visibleItemsInfo.firstOrNull { it.index == index }?.key
-        val card = cardOffset(index, info) ?: return
-        if (previous != index) landingCount.intValue++
-        showing = true
-        val move = ++moves
-        // A held key moves focus faster than the glide: take exactly the time between steps, at an even
-        // speed, so the ring lands on each spot before the next step instead of trailing behind.
-        val now = SystemClock.uptimeMillis()
-        val gap = now - lastMoveAt
-        lastMoveAt = now
-        if (from == null || previous == index) {
-            gliding = false
-            scope.launch(start = CoroutineStart.UNDISPATCHED) { ringX.snapTo(card.first.toFloat()) }
-            return
-        }
-        val to = restingOffset(card.first, card.second, info)
-        val glide = if (gap < ROW_GLIDE_MS) {
-            tween<Float>(gap.toInt().coerceAtLeast(MIN_HELD_GLIDE_MS), easing = LinearEasing)
-        } else {
-            tween(ROW_GLIDE_MS, easing = LinearOutSlowInEasing)
-        }
-        scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            ringX.snapTo(from)
-            gliding = true
-            ringX.animateTo(to, glide)
-            // Stay where the card will rest until the row has finished sliding it there.
-            snapshotFlow { listState.isScrollInProgress }.first { !it }
-            if (move != moves) return@launch
-            // Rows with cards of different widths can rest a little elsewhere: glide the rest of the way.
-            val rest = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }?.offset?.toFloat()
-            if (rest != null && abs(rest - ringX.value) > 1f) {
-                ringX.animateTo(rest, tween(SETTLE_GLIDE_MS, easing = LinearOutSlowInEasing))
-            }
-            if (move == moves) gliding = false
-        }
-    }
-
-    fun clear() {
-        focusedIndex = -1
-        focusedKey = null
-        moves++
-        gliding = false
-        showing = false
-    }
-
-    /** Where the ring is drawn, in item coordinates; read while placing the ring only. */
-    fun ringPosition(): Float {
-        val info = listState?.layoutInfo
-        if (gliding || info == null) return ringX.value
-        val key = focusedKey
-        val card = info.visibleItemsInfo.firstOrNull { if (key != null) it.key == key else it.index == focusedIndex }
-        if (card != null) {
-            focusedIndex = card.index
-            focusedKey = card.key
-            return card.offset.toFloat()
-        }
-        // Scrolled off screen without a focus move: keep to where it would be, not over another card.
-        return cardOffset(focusedIndex, info)?.first?.toFloat() ?: ringX.value
-    }
-
-    // Offset and size of the card at [index], worked out from its neighbours when it is not on screen yet.
-    private fun cardOffset(index: Int, info: LazyListLayoutInfo): Pair<Int, Int>? {
-        val items = info.visibleItemsInfo
-        items.firstOrNull { it.index == index }?.let { return it.offset to it.size }
-        val ref = items.minByOrNull { abs(it.index - index) } ?: return null
-        return ref.offset + (index - ref.index) * (ref.size + info.mainAxisItemSpacing) to ref.size
-    }
-
-    // The row scrolls only to keep the focused card on screen, as far as it can still scroll.
-    private fun restingOffset(offset: Int, size: Int, info: LazyListLayoutInfo): Float {
-        val items = info.visibleItemsInfo
-        val span = size + info.mainAxisItemSpacing
-        val end = info.viewportEndOffset - info.afterContentPadding
-        val wanted = when {
-            offset < 0 -> offset
-            offset + size > end -> offset + size - end
-            else -> 0
-        }
-        val scroll = if (wanted >= 0) {
-            val last = items.last()
-            val contentEnd = last.offset + last.size + (info.totalItemsCount - 1 - last.index) * span
-            minOf(wanted, maxOf(0, contentEnd - end))
-        } else {
-            val first = items.first()
-            maxOf(wanted, minOf(0, first.offset - first.index * span))
-        }
-        return (offset - scroll).toFloat()
-    }
-}
-
-internal const val ROW_GLIDE_MS = 180
-private const val SETTLE_GLIDE_MS = 120
-private val ROW_END_PADDING = 52.dp
-private const val MIN_HELD_GLIDE_MS = 32
-
-internal val LocalRowFocusGlide = staticCompositionLocalOf<RowFocusGlide?> { null }
-
-/** A card's V2 focus ring: drawn by its row when it sits in one, otherwise by the card itself. */
-@Composable
-internal fun Modifier.rowFocusRing(focused: Boolean, shape: Shape): Modifier {
-    val glide = LocalRowFocusGlide.current
-    if (glide == null || v2FocusDrawsOwnEdge()) return nuvioV2Focus(focused, shape, stationary = true)
-    if (!focused) return this
-    SideEffect { glide.ringShape = shape }
-    val reportSize = remember(glide) { { size: IntSize -> glide.ringSize = size } }
-    return onSizeChanged(reportSize)
-}
-
-/**
- * As [rowFocusRing], with focus never read in composition: the card reports its shape and size to the
- * row when it gains focus. Where the card draws its own V2 edge, [rowOwnFocusEdge] gives it to the card.
- */
-@Composable
-internal fun Modifier.rowFocusRing(focused: State<Boolean>, shape: Shape): Modifier {
-    val glide = LocalRowFocusGlide.current
-    if (glide == null || v2FocusDrawsOwnEdge()) return this
-    val report = remember(glide) { RowRingReport(glide) }
-    report.shape = shape
-    SideEffect { if (report.focused) glide.ringShape = shape }
-    return then(report.modifier)
-}
-
-/** The V2 edge a card draws on itself: outside a row, or when the look is the clear glass edge. */
-@Composable
-internal fun rowOwnFocusEdge(focused: State<Boolean>, shape: Shape): OwnFocusEdge? {
-    if (LocalV2Appearance.current == null) return null
-    if (LocalRowFocusGlide.current != null && !v2FocusDrawsOwnEdge()) return null
-    return remember(shape, focused) { OwnFocusEdge(shape, focused) }
-}
-
-private class RowRingReport(private val glide: RowFocusGlide) {
-    var shape: Shape? = null
-    var focused = false
-        private set
-    // The card's own coordinates: their size is the size it was last measured at, also in a reused slot.
-    private var coordinates: LayoutCoordinates? = null
-
-    val modifier: Modifier = Modifier
-        .onPlaced { coordinates = it }
-        .onSizeChanged { if (focused) glide.ringSize = it }
-        .onFocusChanged {
-            focused = it.isFocused
-            if (focused) {
-                shape?.let { ringShape -> glide.ringShape = ringShape }
-                coordinates?.takeIf { coords -> coords.isAttached }?.size
-                    ?.takeIf { size -> size != IntSize.Zero }
-                    ?.let { size -> glide.ringSize = size }
-            }
-        }
-}
-
-/**
- * Runs [work] once each time the card gains focus ([eventId] goes up) while it stays focused, as a
- * LaunchedEffect keyed on the event and [key]. Focus is read in this scope, not in the caller's.
- */
-@Composable
-internal fun FocusedCardWork(
-    focused: State<Boolean>,
-    eventId: IntState,
-    key: Any?,
-    work: suspend CoroutineScope.() -> Unit
-) {
-    val id = eventId.intValue
-    if (focused.value && id != 0) LaunchedEffect(id, key) { work() }
-}
-
-/** The row's focus ring, over all of its cards. */
-@Composable
-private fun RowFocusRing(glide: RowFocusGlide, startPaddingPx: Int) {
-    if (!glide.showing || v2FocusDrawsOwnEdge()) return
-    val shape = glide.ringShape ?: return
-    Box(
-        Modifier
-            .offset { IntOffset(startPaddingPx + glide.ringPosition().roundToInt(), 0) }
-            // Sized while laying out, in the same pass that measures the focused card.
-            .layout { measurable, _ ->
-                val size = glide.ringSize
-                val placeable = measurable.measure(Constraints.fixed(size.width, size.height))
-                layout(size.width, size.height) { if (size != IntSize.Zero) placeable.place(0, 0) }
-            }
-            .nuvioV2Focus(focused = true, shape = shape, stationary = true, landing = { glide.landings })
-    )
-}
-
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun ModernContinueWatchingRowItem(
     payload: ModernPayload.ContinueWatching,
+    rowKey: String,
+    itemIndex: Int,
     requester: FocusRequester,
-    isTargetItem: Boolean = false,
-    mayClaimFocus: () -> Boolean = { true },
+    targetFocusStore: TargetFocusStore,
     cardWidth: Dp,
     imageHeight: Dp,
     blurUnwatchedEpisodes: Boolean,
@@ -559,7 +183,6 @@ private fun ModernContinueWatchingRowItem(
     continueWatchingCardStyle: ContinueWatchingCardStyle,
     continueWatchingCornerRadius: Dp,
     onFocused: () -> Unit,
-    onFocusGained: () -> Unit,
     onContinueWatchingClick: (ContinueWatchingItem) -> Unit,
     onShowOptions: (ContinueWatchingItem) -> Unit,
     modifier: Modifier = Modifier
@@ -567,32 +190,17 @@ private fun ModernContinueWatchingRowItem(
     val item = payload.item
     val onClick = remember(item) { { onContinueWatchingClick(item) } }
     val onLongPress = remember(item) { { onShowOptions(item) } }
-    val focusEventIdState = remember { mutableIntStateOf(0) }
-    var focusEventId by focusEventIdState
-    val isCardFocusedState = remember { mutableStateOf(false) }
-    var isCardFocused by isCardFocusedState
-    // The poster style carries its title under the artwork, where an edge or splashes would outline the text.
-    val atmosphereStage = com.nuvio.tv.ui.v2.atmosphere.LocalAtmosphereFocusStage.current
-        .takeIf { continueWatchingCardStyle != ContinueWatchingCardStyle.POSTER }
-    val latestOnFocused by rememberUpdatedState(onFocused)
-    val verticalRowsScrolling = LocalVerticalRowsScrolling.current
-    val bringIntoView = remember { BringIntoViewRequester() }
+    var isCardFocused by remember { mutableStateOf(false) }
+    val isCardFocusedRef = remember { booleanArrayOf(false) }
+    val latestOnFocused = rememberUpdatedState(onFocused)
 
-    // Only the focused card runs this, so cards scrolled past start no job of their own.
-    FocusedCardWork(isCardFocusedState, focusEventIdState, Unit) {
-        if (!focusReportApplies(cardStillFocused = isCardFocused)) return@FocusedCardWork
-        latestOnFocused()
-        delay(MODERN_HORIZONTAL_FOCUS_DEBOUNCE_MS)
-        if (stillFocusedOnceRowsStill(snapshotFlow { verticalRowsScrolling.value }) { isCardFocused }) {
-            bringIntoView.bringIntoView()
-        }
-    }
-
-    if (isTargetItem) {
-        LaunchedEffect(Unit) {
-            if (!isCardFocused && mayClaimFocus()) runCatching { requester.requestFocus() }
-        }
-    }
+    FocusTargetClaimEffect(
+        store = targetFocusStore,
+        rowKey = rowKey,
+        index = itemIndex,
+        requester = requester,
+        isCardFocusedRef = isCardFocusedRef
+    )
 
     ContinueWatchingCard(
         item = item,
@@ -604,18 +212,14 @@ private fun ModernContinueWatchingRowItem(
         useEpisodeThumbnails = useEpisodeThumbnails,
         cardStyle = continueWatchingCardStyle,
         cornerRadius = continueWatchingCornerRadius,
-        isFocused = isCardFocusedState,
+        isFocused = isCardFocused,
         modifier = modifier
-            // The focused card draws last, so its gliding ring passes over its neighbours.
-            .focusZIndex(isCardFocusedState, 1f)
-            .atmosphereFocusDetail(atmosphereStage, isCardFocusedState)
-            .bringIntoViewRequester(bringIntoView)
             .focusRequester(requester)
             .onFocusChanged {
+                isCardFocusedRef[0] = it.isFocused
                 isCardFocused = it.isFocused
                 if (it.isFocused) {
-                    focusEventId += 1
-                    onFocusGained()
+                    latestOnFocused.value()
                 }
             }
     )
@@ -626,12 +230,12 @@ private fun ModernContinueWatchingRowItem(
 private fun ModernCatalogRowItem(
     item: ModernCarouselItem,
     payload: ModernPayload,
+    rowKey: String,
+    itemIndex: Int,
     requester: FocusRequester,
-    isTargetItem: Boolean = false,
-    mayClaimFocus: () -> Boolean = { true },
+    targetFocusStore: TargetFocusStore,
     useLandscapePosters: Boolean,
     alwaysShowLandscapeClearlogo: Boolean = false,
-    addonLandscapeBackdropLogo: Boolean = false,
     showLabels: Boolean,
     placeholderShimmerOffsetState: State<Float>?,
     posterCardCornerRadius: Dp,
@@ -647,9 +251,7 @@ private fun ModernCatalogRowItem(
     expandedTrailerPreviewUrl: () -> String?,
     expandedTrailerPreviewAudioUrl: () -> String?,
     isCatalogItemWatched: (MetaPreview) -> Boolean,
-    isFocusTarget: Boolean = false,
     onFocused: () -> Unit,
-    onFocusGained: () -> Unit,
     onItemFocus: (MetaPreview) -> Unit,
     onPreloadAdjacentItem: () -> Unit,
     onCatalogSelectionFocused: (FocusedCatalogSelection) -> Unit,
@@ -658,7 +260,7 @@ private fun ModernCatalogRowItem(
     onLongPress: () -> Unit,
     onBackdropInteraction: () -> Unit,
     onExpandedCatalogFocusKeyChange: (String?) -> Unit,
-    enrichedPreviews: State<StableMap<String, MetaPreview>>,
+    enrichedCardArtStore: EnrichedCardArtStore,
     modifier: Modifier = Modifier
 ) {
     val focusKey = when (payload) {
@@ -668,101 +270,121 @@ private fun ModernCatalogRowItem(
     }
 
     val metaPreview = item.metaPreview
-    val isWatched = com.nuvio.tv.ui.components.rememberPosterWatched(metaPreview, isCatalogItemWatched)
-    val enrichedMeta by remember((payload as? ModernPayload.Catalog)?.itemId) {
-        derivedStateOf { (payload as? ModernPayload.Catalog)?.itemId?.let { enrichedPreviews.value.map[it] } }
-    }
-    val enrichedLogoUrl = enrichedMeta?.logo
-    val enrichedBackdropUrl = enrichedMeta?.backdropUrl
-
-    val focusEventIdState = remember { mutableIntStateOf(0) }
-    var focusEventId by focusEventIdState
-    val isCardFocusedState = remember { mutableStateOf(false) }
-    var isCardFocused by isCardFocusedState
-    val latestOnFocused by rememberUpdatedState(onFocused)
-    val latestOnItemFocus by rememberUpdatedState(onItemFocus)
-    val latestOnPreloadAdjacentItem by rememberUpdatedState(onPreloadAdjacentItem)
-    val latestOnCatalogSelectionFocused by rememberUpdatedState(onCatalogSelectionFocused)
-    val verticalRowsScrolling = LocalVerticalRowsScrolling.current
-    val bringIntoView = remember { BringIntoViewRequester() }
-
-    // Bump focusEventId to re-trigger selection reporting.
-    //LaunchedEffect(focusKey, isTargetItem) {
-    //    if (isTargetItem && isCardFocused) {
-    //        focusEventId++
-    //    }
-    //}
-
-    // Only the focused poster runs this, so posters scrolled past start no job of their own.
-    // Focus is read in that small scope, so a focus change does not recompose this item.
-    FocusedCardWork(isCardFocusedState, focusEventIdState, focusKey) {
-        if (!focusReportApplies(cardStillFocused = isCardFocused)) return@FocusedCardWork
-        latestOnFocused()
-
-        delay(MODERN_HORIZONTAL_FOCUS_DEBOUNCE_MS)
-        // Started mid-slide this work costs the rows a few frames; the top area waits for them to stop anyway.
-        if (!stillFocusedOnceRowsStill(snapshotFlow { verticalRowsScrolling.value }) { isCardFocused }) {
-            return@FocusedCardWork
+    val isWatched = metaPreview?.let { isCatalogItemWatched(it) } ?: false
+    val libraryMembershipLookup = LocalLibraryMembershipLookup.current.value
+    val isInLibrary = metaPreview?.let { libraryMembershipLookup.contains(it.id, it.apiType) } ?: false
+    val catalogItemId = (payload as? ModernPayload.Catalog)?.itemId
+    val enrichedArtState = if (catalogItemId != null) {
+        val state = remember(enrichedCardArtStore, catalogItemId) {
+            mutableStateOf(enrichedCardArtStore.currentArt(catalogItemId))
         }
-        // A fast burst or a restored scroll position can leave the focused row off screen. In place, this does nothing.
-        launch(start = CoroutineStart.UNDISPATCHED) { bringIntoView.bringIntoView() }
+        DisposableEffect(enrichedCardArtStore, catalogItemId) {
+            enrichedCardArtStore.register(catalogItemId, state)
+            onDispose { enrichedCardArtStore.unregister(catalogItemId, state) }
+        }
+        state
+    } else {
+        null
+    }
+    val enrichedArt = enrichedArtState?.value
+    val enrichedLogoUrl = enrichedArt?.logo
+    val enrichedBackdropUrl = enrichedArt?.backdropUrl
 
-        // Heavy "settled" work (trailers, enrichment) remains debounced, one part per frame so no single frame takes it all.
-        // A frame wait resumes before recomposition cancels this job, so focus is checked again after each.
-        item.metaPreview?.let { latestOnItemFocus(it) }
-        withFrameNanos { }
-        if (!isCardFocused) return@FocusedCardWork
-        latestOnPreloadAdjacentItem()
-        withFrameNanos { }
-        if (!isCardFocused) return@FocusedCardWork
-        when (payload) {
-            is ModernPayload.Catalog -> {
-                if (!payload.itemId.startsWith("__placeholder_")) {
-                    latestOnCatalogSelectionFocused(
-                        FocusedCatalogSelection(
-                            focusKey = focusKey,
-                            payload = payload
+    val isCardFocusedRef = remember { booleanArrayOf(false) }
+    val isCardFocusedState = remember { mutableStateOf(false) }
+    val focusJobRef = remember { arrayOfNulls<Job>(1) }
+    val cardCoroutineScope = rememberCoroutineScope()
+    val latestItem = rememberUpdatedState(item)
+    val latestPayload = rememberUpdatedState(payload)
+    val latestFocusKey = rememberUpdatedState(focusKey)
+    val latestOnFocused = rememberUpdatedState(onFocused)
+    val latestOnItemFocus = rememberUpdatedState(onItemFocus)
+    val latestOnPreloadAdjacentItem = rememberUpdatedState(onPreloadAdjacentItem)
+    val latestOnCatalogSelectionFocused = rememberUpdatedState(onCatalogSelectionFocused)
+
+    val scheduleSettledFocus = remember(cardCoroutineScope) {
+        {
+            focusJobRef[0]?.cancel()
+            focusJobRef[0] = cardCoroutineScope.launch {
+                delay(MODERN_HORIZONTAL_FOCUS_DEBOUNCE_MS)
+                if (!isCardFocusedRef[0]) return@launch
+                latestItem.value.metaPreview?.let { latestOnItemFocus.value(it) }
+                latestOnPreloadAdjacentItem.value()
+                when (val currentPayload = latestPayload.value) {
+                    is ModernPayload.Catalog -> {
+                        if (!currentPayload.itemId.startsWith("__placeholder_")) {
+                            latestOnCatalogSelectionFocused.value(
+                                FocusedCatalogSelection(
+                                    focusKey = latestFocusKey.value,
+                                    payload = currentPayload
+                                )
+                            )
+                        }
+                    }
+                    is ModernPayload.CollectionFolder -> {
+                        latestOnCatalogSelectionFocused.value(
+                            FocusedCatalogSelection(
+                                focusKey = latestFocusKey.value,
+                                payload = currentPayload
+                            )
                         )
-                    )
+                    }
+                    is ModernPayload.ContinueWatching -> Unit
                 }
             }
-            is ModernPayload.CollectionFolder -> {
-                latestOnCatalogSelectionFocused(
-                    FocusedCatalogSelection(
-                        focusKey = focusKey,
-                        payload = payload
-                    )
-                )
-            }
-            is ModernPayload.ContinueWatching -> Unit
         }
     }
 
-    if (isTargetItem) {
-        LaunchedEffect(Unit) {
-            if (!isCardFocused && mayClaimFocus()) runCatching { requester.requestFocus() }
+    // Re-fire settled-focus callbacks when the focused slot swaps in place
+    // (e.g. a pinned loading placeholder replaced by real catalog data).
+    LaunchedEffect(focusKey) {
+        if (isCardFocusedRef[0]) {
+            latestOnFocused.value()
+            scheduleSettledFocus()
         }
     }
 
-    val posterGrows = focusedPosterGrows(effectiveExpandEnabled, effectiveAutoplayEnabled, trailerPlaybackTarget)
+    DisposableEffect(Unit) {
+        onDispose {
+            focusJobRef[0]?.cancel()
+            focusJobRef[0] = null
+        }
+    }
+
+    FocusTargetClaimEffect(
+        store = targetFocusStore,
+        rowKey = rowKey,
+        index = itemIndex,
+        requester = requester,
+        isCardFocusedRef = isCardFocusedRef
+    )
+
+    val suppressCardExpansionForHeroTrailer =
+        effectiveAutoplayEnabled &&
+                trailerPlaybackTarget == FocusedPosterTrailerPlaybackTarget.HERO_MEDIA_NO_EXPAND
     // Expansion is armed from a parent-level focusKey timer that can outlive real
-    // card focus (e.g. user moves left into the sidebar). Never show the expanded
-    // backdrop on a card that is not actually focused (#2815).
-    val effectiveBackdropExpanded by remember(isBackdropExpanded, posterGrows) {
-        derivedStateOf {
-            isCardFocused && isBackdropExpanded() && posterGrows
+    // card focus (e.g. user moves left into the sidebar or onto a placeholder row).
+    // Checking isBackdropExpanded() first short-circuits non-candidate cards so
+    // ordinary focus moves still do not subscribe to or recompose on isCardFocusedState (#2815).
+    val effectiveBackdropExpanded = if (effectiveExpandEnabled && !suppressCardExpansionForHeroTrailer) {
+        val state = remember(isBackdropExpanded) {
+            derivedStateOf { isBackdropExpanded() && isCardFocusedState.value }
         }
+        state.value
+    } else {
+        false
     }
 
-    // Read by the one card that could play, so opening the menu does not rebuild every poster.
-    // The expanded state already holds only while the card is focused.
-    val mayPlayTrailerInExpandedCard =
+    val playTrailerInExpandedCard =
         effectiveAutoplayEnabled &&
             trailerPlaybackTarget == FocusedPosterTrailerPlaybackTarget.EXPANDED_CARD &&
-            effectiveBackdropExpanded
-    val playTrailerInExpandedCard = mayPlayTrailerInExpandedCard && !LocalSidebarExpanded.current
-    // Only the card playing the trailer reads its address, so a new trailer does not rebuild every poster.
-    val trailerPreviewUrl = if (playTrailerInExpandedCard) expandedTrailerPreviewUrl() else null
+            effectiveBackdropExpanded &&
+            !LocalSidebarExpanded.current
+    val trailerPreviewUrl = if (playTrailerInExpandedCard) {
+        expandedTrailerPreviewUrl()
+    } else {
+        null
+    }
     val trailerPreviewAudioUrl = if (playTrailerInExpandedCard) {
         expandedTrailerPreviewAudioUrl()
     } else {
@@ -787,14 +409,14 @@ private fun ModernCatalogRowItem(
 
     ModernCarouselCard(
         item = item,
-        useLandscapeOverlayTreatment = item.usesLandscapeCardTreatment(useLandscapePosters, addonLandscapeBackdropLogo),
+        useLandscapeOverlayTreatment = useLandscapePosters,
         alwaysShowLandscapeClearlogo = alwaysShowLandscapeClearlogo,
         showLabels = showLabels,
         placeholderShimmerOffsetState = placeholderShimmerOffsetState,
         cardCornerRadius = posterCardCornerRadius,
         cardWidth = cardMetrics.width,
         cardHeight = cardMetrics.height,
-        modifier = modifier.bringIntoViewRequester(bringIntoView),
+        modifier = modifier,
         focusedPosterBackdropExpandEnabled = effectiveExpandEnabled,
         isBackdropExpanded = effectiveBackdropExpanded,
         playTrailerInExpandedCard = playTrailerInExpandedCard,
@@ -802,28 +424,32 @@ private fun ModernCatalogRowItem(
         trailerPreviewUrl = trailerPreviewUrl,
         trailerPreviewAudioUrl = trailerPreviewAudioUrl,
         isWatched = isWatched,
+        isInLibrary = isInLibrary,
         enrichedLogoUrl = enrichedLogoUrl,
         enrichedBackdropUrl = enrichedBackdropUrl,
         focusRequester = requester,
-        onFocused = {
-            focusEventId += 1
-            onFocusGained()
+        onFocused = remember(scheduleSettledFocus) {
+            {
+                latestOnFocused.value()
+                scheduleSettledFocus()
+            }
         },
-        onFocusStateChanged = { focused ->
-            isCardFocused = focused
+        onFocusStateChanged = remember {
+            { focused: Boolean ->
+                isCardFocusedRef[0] = focused
+                isCardFocusedState.value = focused
+                if (!focused) {
+                    focusJobRef[0]?.cancel()
+                    focusJobRef[0] = null
+                }
+            }
         },
         onClick = {
-            latestOnFocused()
-            item.metaPreview?.let { latestOnItemFocus(it) }
+            onFocused()
+            item.metaPreview?.let { onItemFocus(it) }
             when (payload) {
                 is ModernPayload.Catalog -> {
                     if (!payload.itemId.startsWith("__placeholder_")) {
-                        // Capture the clicked title, not the deliberately delayed hero image.
-                        HeroBackdropState.updateForTitle(
-                            payload.itemId, payload.itemType,
-                            enrichedBackdropUrl ?: item.metaPreview?.backdropUrl,
-                            enrichedLogoUrl ?: item.metaPreview?.logo
-                        )
                         onNavigateToDetail(
                             payload.itemId,
                             payload.itemType,
@@ -857,7 +483,6 @@ internal fun ModernRowSection(
     defaultBringIntoViewSpec: BringIntoViewSpec,
     focusStateCatalogRowScrollIndex: Int,
     focusStateCatalogRowScrollAnchor: String?,
-    focusStateCatalogRowScrollOffset: Int = 0,
     focusedItemByRow: StableRef<MutableMap<String, Int>>,
     rowListStates: StableRef<MutableMap<String, LazyListState>>,
     loadMoreRequestedTotals: StableRef<MutableMap<String, Int>>,
@@ -868,7 +493,6 @@ internal fun ModernRowSection(
     onRowItemFocused: (String, Int, Boolean) -> Unit,
     useLandscapePosters: Boolean,
     alwaysShowLandscapeClearlogo: Boolean = false,
-    addonLandscapeBackdropLogo: Boolean = false,
     showLabels: Boolean,
     posterCardCornerRadius: Dp,
     focusedPosterBackdropTrailerMuted: Boolean,
@@ -885,7 +509,6 @@ internal fun ModernRowSection(
     continueWatchingCardWidth: Dp,
     continueWatchingCardHeight: Dp,
     blurUnwatchedEpisodes: Boolean,
-    blurComingUpEpisodes: Boolean = false,
     useEpisodeThumbnails: Boolean,
     continueWatchingCardStyle: ContinueWatchingCardStyle,
     continueWatchingCornerRadius: Dp,
@@ -893,14 +516,13 @@ internal fun ModernRowSection(
     onContinueWatchingOptions: (ContinueWatchingItem) -> Unit,
     isCatalogItemWatched: (MetaPreview) -> Boolean,
     onCatalogItemLongPress: (MetaPreview, String) -> Unit,
-    onFolderLongPress: (collectionId: String, folderId: String) -> Unit = { _, _ -> },
     onItemFocus: (MetaPreview) -> Unit,
     onPreloadAdjacentItem: (MetaPreview) -> Unit,
-    enrichedPreviews: State<StableMap<String, MetaPreview>> = androidx.compose.runtime.mutableStateOf(StableMap()),
+    enrichedCardArtStore: EnrichedCardArtStore,
+    targetFocusStore: TargetFocusStore,
     onCatalogSelectionFocused: (FocusedCatalogSelection) -> Unit,
     onNavigateToDetail: (String, String, String) -> Unit,
     onNavigateToFolderDetail: (String, String) -> Unit,
-    onNavigateToCatalogSeeAll: (String, String, String) -> Unit = { _, _, _ -> },
     onLoadMoreCatalog: (String, String, String) -> Unit,
     onBackdropInteraction: () -> Unit,
     onExpandedCatalogFocusKeyChange: (String?) -> Unit,
@@ -913,13 +535,6 @@ internal fun ModernRowSection(
     @Suppress("NAME_SHADOWING") val loadMoreRequestedTotals = loadMoreRequestedTotals.value
     @Suppress("NAME_SHADOWING") val itemFocusRequesters = itemFocusRequesters.value
     val rowKey = row.key
-    val rowBlurUnwatched = if (rowKey == MODERN_COMING_UP_ROW_KEY) blurComingUpEpisodes else blurUnwatchedEpisodes
-
-    // Per-row derived state: only invalidates when THIS row's focused index
-    // changes, not when any other row's index changes in the shared map.
-    val rowFocusedIndex = remember(rowKey) {
-        derivedStateOf { focusedItemByRow[rowKey] ?: 0 }
-    }
 
     // Blocks vertical focus exit during placeholder→data transition.
     val blockingFocusExit = remember { mutableStateOf(false) }
@@ -938,27 +553,27 @@ internal fun ModernRowSection(
     // Lent to the card, not the slot: slot 0 would hand the key to whatever lands there.
     val pinnedItemKey = remember(rowKey) { mutableStateOf<String?>(null) }
     if (firstIsPlaceholder && !pinSpent.value) pinFirstCard.value = true
-    if (pinFirstCard.value && !firstIsPlaceholder && pinnedItemKey.value == null) {
-        pinnedItemKey.value = row.items.list.firstOrNull()?.key
-    }
     // Released once the ring has left the row: swapping the node earlier is visible for nothing.
-    if (pinFirstCard.value && !firstIsPlaceholder && !isActiveRow()) {
+    // Release inactive rows synchronously without subscribing to activeRowKey so card 0 composes
+    // directly under item.key; observe via snapshotFlow only while this row is active.
+    if (pinFirstCard.value && !firstIsPlaceholder && Snapshot.withoutReadObservation { !isActiveRow() }) {
         pinFirstCard.value = false
         pinnedItemKey.value = null
         pinSpent.value = true
     }
-    val cardKeys = remember(rowKey, row.items) {
-        derivedStateOf {
-            val pin = pinFirstCard.value
-            val pinned = pinnedItemKey.value
-            HomeLazyKeys.unique("cards ${rowKeyTag(rowKey)}", row.items.list.mapIndexed { index, item ->
-                when {
-                    !pin -> item.key
-                    pinned != null -> if (item.key == pinned) firstCardKey else item.key
-                    index == 0 -> firstCardKey
-                    else -> item.key
+    if (pinFirstCard.value && !firstIsPlaceholder && pinnedItemKey.value == null) {
+        pinnedItemKey.value = row.items.list.firstOrNull()?.key
+    }
+    if (pinFirstCard.value && !firstIsPlaceholder) {
+        LaunchedEffect(rowKey, isActiveRow) {
+            snapshotFlow { isActiveRow() }
+                .collect { active ->
+                    if (!active) {
+                        pinFirstCard.value = false
+                        pinnedItemKey.value = null
+                        pinSpent.value = true
+                    }
                 }
-            })
         }
     }
     Column(
@@ -971,43 +586,24 @@ internal fun ModernRowSection(
             } else Modifier
         )
     ) {
+        val titleMediumStyle = MaterialTheme.typography.titleMedium
+        val rowTitleStyle = remember(titleMediumStyle) {
+            titleMediumStyle.copy(fontWeight = FontWeight.SemiBold)
+        }
         val rowTitle = row.title
-        val rowLeadingInset = if (LocalV2Appearance.current != null) 24.dp else 52.dp
-        val railHeaderModifier = remember(rowTitleBottom, rowLeadingInset) {
-            Modifier
-                .padding(start = rowLeadingInset, end = 52.dp, bottom = rowTitleBottom)
-                .fillMaxWidth()
+        val textColor = NuvioTheme.colors.TextPrimary
+        val textModifier = remember(rowTitleBottom) {
+            Modifier.padding(start = 52.dp, bottom = rowTitleBottom)
         }
-        Text(
+        val rowTitleStyleWithDir = remember(rowTitle, rowTitleStyle) {
+            rowTitleStyle.copy(textDirection = rowTitle.contentTextDirection())
+        }
+        NuvioFastText(
             text = rowTitle,
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold, textDirection = rowTitle.contentTextDirection()),
-            color = NuvioTheme.colors.TextPrimary,
-            modifier = railHeaderModifier
+            style = rowTitleStyleWithDir,
+            color = textColor,
+            modifier = textModifier
         )
-
-        val firstRowItem = row.items.list.firstOrNull()
-        val firstCardWidth = when {
-            firstRowItem == null -> portraitCatalogCardWidth
-            firstRowItem.payload is ModernPayload.ContinueWatching -> continueWatchingCardWidth
-            else -> firstRowItem.catalogCardMetrics(
-                useLandscapePosters = useLandscapePosters,
-                portraitCardWidth = portraitCatalogCardWidth,
-                portraitCardHeight = portraitCatalogCardHeight,
-                landscapeCardWidth = landscapeCatalogCardWidth,
-                landscapeCardHeight = landscapeCatalogCardHeight
-            ).width
-        }
-        val screenWidthPx = LocalContext.current.resources.displayMetrics.widthPixels
-        val cardSpacing = NuvioTheme.spacing.md
-        val unseenRowCards = with(LocalDensity.current) {
-            nestedPrefetchCountFor(
-                viewportWidthPx = screenWidthPx - rowLeadingInset.roundToPx(),
-                cardWidthPx = firstCardWidth.roundToPx(),
-                spacingPx = cardSpacing.roundToPx(),
-                minimum = NESTED_PREFETCH_COUNT,
-                maximum = NESTED_PREFETCH_MAX
-            )
-        }.coerceAtMost(maxOf(row.items.list.size, NESTED_PREFETCH_COUNT))
 
         val rowListState = rowListStates.getOrPut(row.key) {
             // Resolved when the row is built, so a refresh that already moved the card is seen.
@@ -1015,16 +611,10 @@ internal fun ModernRowSection(
                 ?.let { anchor -> row.items.list.indexOfFirst { it.key == anchor } }
                 ?.takeIf { it >= 0 }
                 ?: focusStateCatalogRowScrollIndex
-            val prefetch = RowTravelPrefetchStrategy(unseenRowCards)
             LazyListState(
                 firstVisibleItemIndex = restoredIndex,
-                firstVisibleItemScrollOffset = focusStateCatalogRowScrollOffset,
-                prefetchStrategy = prefetch
-            ).also { rowTravelPrefetch[it] = prefetch }
-        }
-        SideEffect { rowTravelPrefetch[rowListState]?.unseenRowCards = unseenRowCards }
-        DisposableEffect(rowListState) {
-            onDispose { rowTravelPrefetch[rowListState]?.reset() }
+                prefetchStrategy = LazyListPrefetchStrategy(nestedPrefetchItemCount = NESTED_PREFETCH_COUNT)
+            )
         }
 
         val firstItemKey = row.items.list.firstOrNull()?.key
@@ -1065,22 +655,13 @@ internal fun ModernRowSection(
             !loadMoreAddonId.isNullOrBlank() &&
             !loadMoreApiType.isNullOrBlank()
 
-        val keepFocusedCardInView = LocalV2Appearance.current != null
         LaunchedEffect(row.key, pendingRowFocusNonce.value) {
             if (pendingRowFocusKey.value != row.key) return@LaunchedEffect
             val targetIndex = (pendingRowFocusIndex.value ?: 0)
                 .coerceIn(0, (row.items.list.size - 1).coerceAtLeast(0))
-            if (rowListState.isScrollInProgress) return@LaunchedEffect
-            if (keepFocusedCardInView) {
-                // These rows only scroll to keep focus on screen: a restored row already showing the card stays as it was.
-                val visible = snapshotFlow { rowListState.layoutInfo.visibleItemsInfo }.first { it.isNotEmpty() }
-                val info = rowListState.layoutInfo
-                val end = info.viewportEndOffset - info.afterContentPadding
-                if (visible.any { it.index == targetIndex && it.offset >= 0 && it.offset + it.size <= end }) {
-                    return@LaunchedEffect
-                }
+            if (!rowListState.isScrollInProgress) {
+                runCatching { rowListState.scrollToItem(targetIndex) }
             }
-            runCatching { rowListState.scrollToItem(targetIndex) }
         }
 
         if (canObserveLoadMore) {
@@ -1121,21 +702,16 @@ internal fun ModernRowSection(
         }
 
         val density = LocalDensity.current
-        val rowStartPadding = if (LocalV2Appearance.current != null) 24.dp else 52.dp
+        val rowStartPadding = 52.dp
         val context = LocalContext.current
         val imageLoader = context.imageLoader
-        val homeImagePriority = com.nuvio.tv.core.image.LocalHomePosterPriority.current
 
         val rowItemCount = row.items.list.size
         LaunchedEffect(
             row.key,
-            rowListState,
-            homeImagePriority,
-            useLandscapePosters,
-            alwaysShowLandscapeClearlogo,
-            addonLandscapeBackdropLogo,
+            isActiveRow,
+            isVerticalRowsScrollingState,
             rowItemCount,
-            effectiveExpandEnabled,
             portraitCatalogCardWidth,
             portraitCatalogCardHeight,
             landscapeCatalogCardWidth,
@@ -1143,134 +719,134 @@ internal fun ModernRowSection(
             continueWatchingCardWidth,
             continueWatchingCardHeight,
             useEpisodeThumbnails,
-            rowBlurUnwatched
+            blurUnwatchedEpisodes
         ) {
-            // Read here, not as effect keys: the row does not rebuild when it becomes active or scrolling starts and stops.
-            snapshotFlow { isActiveRow() && !isVerticalRowsScrollingState.value }
-                .distinctUntilChanged()
-                .collectLatest { ready ->
-                    if (!ready) return@collectLatest
-                    delay(150) // Wait before spamming image requests to survive rapid vertical D-pad scrolls!
-                    homeImagePriority?.viewport?.let { viewport ->
-                        com.nuvio.tv.core.image.HomeStartCalm.awaitEnd { viewport.visibleRequests.get() > 0 }
-                    }
-                    val cwWidthPx = with(density) {
-                        continueWatchingArtworkWidth(
-                            continueWatchingCardStyle, continueWatchingCardWidth, continueWatchingCardHeight
-                        ).roundToPx()
-                    }
-                    val cwHeightPx = with(density) { continueWatchingCardHeight.roundToPx() }
-                    fun requestSizePx(item: ModernCarouselItem): Pair<Int, Int> {
-                        val metrics = item.catalogCardRequestMetrics(
+            if (!isActiveRow() || isVerticalRowsScrollingState.value) return@LaunchedEffect
+            delay(150) // Wait before spamming image requests to survive rapid vertical D-pad scrolls!
+            val cwWidthPx = with(density) {
+                continueWatchingArtworkWidth(
+                    continueWatchingCardStyle, continueWatchingCardWidth, continueWatchingCardHeight
+                ).roundToPx()
+            }
+            val cwHeightPx = with(density) { continueWatchingCardHeight.roundToPx() }
+            fun imageUrlAndKey(item: ModernCarouselItem): Pair<String, MemoryCache.Key>? {
+                return when (val payload = item.payload) {
+                    is ModernPayload.Catalog -> {
+                        val url = item.imageUrl ?: return null
+                        val metrics = item.catalogCardMetrics(
                             useLandscapePosters = useLandscapePosters,
                             portraitCardWidth = portraitCatalogCardWidth,
                             portraitCardHeight = portraitCatalogCardHeight,
                             landscapeCardWidth = landscapeCatalogCardWidth,
-                            landscapeCardHeight = landscapeCatalogCardHeight,
-                            expandEnabled = false
+                            landscapeCardHeight = landscapeCatalogCardHeight
                         )
-                        return with(density) { metrics.width.roundToPx() } to with(density) { metrics.height.roundToPx() }
+                        val widthPx = with(density) { metrics.width.roundToPx() }
+                        val heightPx = with(density) { metrics.height.roundToPx() }
+                        val landscapeCustomPoster = useLandscapePosters && !alwaysShowLandscapeClearlogo &&
+                            !item.metaPreview?.landscapePoster.isNullOrBlank()
+                        url to cardImageMemoryCacheKey(url, widthPx, heightPx, item.cardImageFallbackUrl(landscapeCustomPoster))
                     }
-                    suspend fun enqueueIfNeeded(item: ModernCarouselItem) {
-                        val payload = item.payload
-                        val model: String
-                        val cacheKey: String
-                        val widthPx: Int
-                        val heightPx: Int
-                        var blur = false
-                        var extras = emptyMap<String, String>()
-                        if (payload is ModernPayload.ContinueWatching) {
-                            // Compute the same model and cache key ContinueWatchingCard reads
-                            // (style-aware artwork source, artwork dimensions and the blur suffix)
-                            // so this prefetch warms the entry the card will actually request.
-                            val usesThumbs = continueWatchingUsesEpisodeThumbnails(continueWatchingCardStyle, useEpisodeThumbnails)
-                            val nonCardStyle = continueWatchingCardStyle != ContinueWatchingCardStyle.CARD
-                            model = continueWatchingImageModel(payload.item, usesThumbs, nonCardStyle) ?: return
-                            blur = continueWatchingShouldBlur(payload.item, rowBlurUnwatched, usesThumbs, nonCardStyle)
-                            widthPx = cwWidthPx
-                            heightPx = cwHeightPx
-                            if (widthPx <= 0 || heightPx <= 0) return
-                            cacheKey = continueWatchingImageCacheKey(model, widthPx, heightPx, blur)
-                            extras = com.nuvio.tv.ui.components.continueWatchingFallbackExtras(payload.item, model)
-                        } else {
-                            val landscape = item.usesLandscapeCardTreatment(useLandscapePosters, addonLandscapeBackdropLogo)
-                            val url = item.collapsedArtworkUrl(
-                                landscape,
-                                alwaysShowLandscapeClearlogo = alwaysShowLandscapeClearlogo
-                            ) ?: return
-                            val (w, h) = requestSizePx(item)
-                            widthPx = w
-                            heightPx = h
-                            if (widthPx <= 0 || heightPx <= 0) return
-                            // Warm the collapsed poster. Expanded backdrops have their own
-                            // URL and target when focus settles; they must not size every poster.
-                            model = url
-                            cacheKey = homePosterCacheKey(url, widthPx, heightPx)
-                            extras = item.customPosterCacheExtras(url, landscape)
+                    is ModernPayload.CollectionFolder -> {
+                        val url = item.imageUrl ?: return null
+                        val metrics = item.catalogCardMetrics(
+                            useLandscapePosters = useLandscapePosters,
+                            portraitCardWidth = portraitCatalogCardWidth,
+                            portraitCardHeight = portraitCatalogCardHeight,
+                            landscapeCardWidth = landscapeCatalogCardWidth,
+                            landscapeCardHeight = landscapeCatalogCardHeight
+                        )
+                        val widthPx = with(density) { metrics.width.roundToPx() }
+                        val heightPx = with(density) { metrics.height.roundToPx() }
+                        val landscapeCustomPoster = useLandscapePosters && !alwaysShowLandscapeClearlogo &&
+                            !item.metaPreview?.landscapePoster.isNullOrBlank()
+                        url to cardImageMemoryCacheKey(url, widthPx, heightPx, item.cardImageFallbackUrl(landscapeCustomPoster))
+                    }
+                    is ModernPayload.ContinueWatching -> {
+                        // Use the same model and cache key the card computes so the prefetch warms the entry the card actually reads.
+                        val model = continueWatchingImageModel(
+                            payload.item, continueWatchingUsesEpisodeThumbnails(continueWatchingCardStyle, useEpisodeThumbnails),
+                            continueWatchingCardStyle != ContinueWatchingCardStyle.CARD
+                        ) ?: return null
+                        val blur = continueWatchingShouldBlur(
+                            payload.item, blurUnwatchedEpisodes, continueWatchingUsesEpisodeThumbnails(continueWatchingCardStyle, useEpisodeThumbnails),
+                            continueWatchingCardStyle != ContinueWatchingCardStyle.CARD
+                        )
+                        model to MemoryCache.Key(continueWatchingImageCacheKey(model, cwWidthPx, cwHeightPx, blur))
+                    }
+                }
+            }
+            fun enqueueIfNeeded(item: ModernCarouselItem, widthPx: Int, heightPx: Int) {
+                if (widthPx <= 0 || heightPx <= 0) return
+                val (url, cacheKey) = imageUrlAndKey(item) ?: return
+                if (imageLoader.memoryCache?.get(cacheKey) != null) return
+                val payload = item.payload
+                val blur = payload is ModernPayload.ContinueWatching &&
+                    continueWatchingShouldBlur(
+                        payload.item, blurUnwatchedEpisodes, continueWatchingUsesEpisodeThumbnails(continueWatchingCardStyle, useEpisodeThumbnails),
+                            continueWatchingCardStyle != ContinueWatchingCardStyle.CARD
+                    )
+                imageLoader.enqueue(
+                    ImageRequest.Builder(context)
+                        .data(url)
+                        .memoryCacheKey(cacheKey)
+                        .size(width = widthPx, height = heightPx)
+                        .scale(coil3.size.Scale.FILL)
+                        .apply {
+                            if (blur) transformations(com.nuvio.tv.ui.util.BlurTransformation())
+                            if (payload is ModernPayload.CollectionFolder) collectionCover()
                         }
-                        if (imageLoader.memoryCache?.get(MemoryCache.Key(cacheKey, extras)) != null) return
-                        // The loader runs its request steps on the caller's thread: keep them off the main thread.
-                        withContext(Dispatchers.IO) {
-                            imageLoader.execute(
-                                ImageRequest.Builder(context)
-                                    .data(model)
-                                    .homePosterPriority(homeImagePriority?.copy(prefetch = true))
-                                    .memoryCacheKey(cacheKey)
-                                    .memoryCacheKeyExtras(extras)
-                                    .scale(coil3.size.Scale.FILL)
-                                    .size(width = widthPx, height = heightPx)
-                                    .apply {
-                                        if (blur) transformations(com.nuvio.tv.ui.util.BlurTransformation())
-                                    }
-                                    .build()
-                            )
-                        }
-                    }
-                    var previousFirst = -1
-                    snapshotFlow {
-                        val info = rowListState.layoutInfo
-                        val first = info.visibleItemsInfo.firstOrNull()?.index ?: 0
-                        val last = info.visibleItemsInfo.lastOrNull()?.index ?: 0
-                        first to last
-                    }
-                        .distinctUntilChanged()
-                        .conflate()
-                        .collect { (firstVisibleIndex, lastVisibleIndex) ->
-                            val currentItems = currentRowState.value.items.list
-                            val isCw = currentItems.firstOrNull()?.payload is ModernPayload.ContinueWatching
-                            val indices = if (isCw) {
-                                ((lastVisibleIndex + 1)..minOf(currentItems.lastIndex, lastVisibleIndex + POSTER_PREFETCH_DISTANCE)).toList() +
-                                    (maxOf(0, firstVisibleIndex - POSTER_PREFETCH_DISTANCE) until firstVisibleIndex).toList()
-                            } else com.nuvio.tv.core.image.homePosterWarmWindow(
-                                currentItems.size, firstVisibleIndex, lastVisibleIndex, previousFirst,
-                                com.nuvio.tv.core.image.HomeLoadLevel.current,
-                            )
-                            previousFirst = firstVisibleIndex
-                            for (batch in indices.chunked(2)) {
-                                val visible = rowListState.layoutInfo.visibleItemsInfo
-                                if (visible.firstOrNull()?.index != firstVisibleIndex ||
-                                    visible.lastOrNull()?.index != lastVisibleIndex) break
-                                // Finish this small batch before following the latest viewport.
-                                // collectLatest would cancel every download on every horizontal step.
-                                coroutineScope {
-                                    batch.forEach { i -> currentItems.getOrNull(i)?.let { launch { enqueueIfNeeded(it) } } }
+                        .build()
+                )
+            }
+            // Prefetch just beyond the currently visible cards (avoids duplicating decodes
+            // for index 0..lastVisible that are already loading on screen).
+            snapshotFlow {
+                rowListState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+            }
+                .distinctUntilChanged()
+                .collect { lastVisibleIndex ->
+                    if (lastVisibleIndex < 0) return@collect
+                    val currentItems = currentRowState.value.items.list
+                    withContext(Dispatchers.IO) {
+                        for (i in (lastVisibleIndex + 1)..(lastVisibleIndex + POSTER_PREFETCH_DISTANCE)) {
+                            val item = currentItems.getOrNull(i) ?: continue
+                            val (wPx, hPx) = when (item.payload) {
+                                is ModernPayload.Catalog -> {
+                                    val metrics = item.catalogCardMetrics(
+                                        useLandscapePosters = useLandscapePosters,
+                                        portraitCardWidth = portraitCatalogCardWidth,
+                                        portraitCardHeight = portraitCatalogCardHeight,
+                                        landscapeCardWidth = landscapeCatalogCardWidth,
+                                        landscapeCardHeight = landscapeCatalogCardHeight
+                                    )
+                                    with(density) { metrics.width.roundToPx() } to with(density) { metrics.height.roundToPx() }
                                 }
+                                is ModernPayload.CollectionFolder -> {
+                                    val metrics = item.catalogCardMetrics(
+                                        useLandscapePosters = useLandscapePosters,
+                                        portraitCardWidth = portraitCatalogCardWidth,
+                                        portraitCardHeight = portraitCatalogCardHeight,
+                                        landscapeCardWidth = landscapeCatalogCardWidth,
+                                        landscapeCardHeight = landscapeCatalogCardHeight
+                                    )
+                                    with(density) { metrics.width.roundToPx() } to with(density) { metrics.height.roundToPx() }
+                                }
+                                is ModernPayload.ContinueWatching -> cwWidthPx to cwHeightPx
                             }
+                            enqueueIfNeeded(item, wPx, hPx)
                         }
+                    }
                 }
         }
 
         val layoutDirection = LocalLayoutDirection.current
         val isRtl = layoutDirection == LayoutDirection.Rtl
-        val stationaryPosterFocus = LocalV2Appearance.current != null
-        val horizontalBringIntoViewSpec = remember(density, defaultBringIntoViewSpec, rowStartPadding, isRtl, stationaryPosterFocus) {
+        val horizontalBringIntoViewSpec = remember(density, defaultBringIntoViewSpec, rowStartPadding, isRtl) {
             val parentStartOffsetPx = with(density) { rowStartPadding.roundToPx() }
-            val parentEndOffsetPx = with(density) { ROW_END_PADDING.roundToPx() }
             @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
             object : BringIntoViewSpec {
                 override val scrollAnimationSpec: AnimationSpec<Float> =
-                    if (stationaryPosterFocus) tween(durationMillis = ROW_GLIDE_MS, easing = LinearOutSlowInEasing)
-                    else defaultBringIntoViewSpec.scrollAnimationSpec
+                    defaultBringIntoViewSpec.scrollAnimationSpec
 
                 override fun calculateScrollDistance(
                     offset: Float,
@@ -1278,18 +854,6 @@ internal fun ModernRowSection(
                     containerSize: Float
                 ): Float {
                     val childSize = abs(size)
-                    if (stationaryPosterFocus) {
-                        // Move only as far as needed to keep the focused card on screen: the ring travels
-                        // to the edge you are heading for, then stays there while the row slides.
-                        val low = (if (isRtl) parentEndOffsetPx else parentStartOffsetPx).toFloat()
-                        val high = containerSize - (if (isRtl) parentStartOffsetPx else parentEndOffsetPx)
-                        return when {
-                            childSize > high - low -> if (isRtl) offset + size - high else offset - low
-                            offset < low -> offset - low
-                            offset + size > high -> offset + size - high
-                            else -> 0f
-                        }
-                    }
                     if (isRtl) {
                         val childSmallerThanParent = childSize <= containerSize
                         val initialTarget = containerSize - parentStartOffsetPx.toFloat()
@@ -1299,7 +863,8 @@ internal fun ModernRowSection(
                             } else {
                                 initialTarget
                             }
-                        return (offset + size) - targetForTrailingEdge
+                        val distance = (offset + size) - targetForTrailingEdge
+                        return if (abs(distance) < 1f) 0f else distance
                     } else {
                         val childSmallerThanParent = childSize <= containerSize
                         val initialTarget = parentStartOffsetPx.toFloat()
@@ -1312,7 +877,8 @@ internal fun ModernRowSection(
                                 initialTarget
                             }
 
-                        return offset - targetForLeadingEdge
+                        val distance = offset - targetForLeadingEdge
+                        return if (abs(distance) < 1f) 0f else distance
                     }
                 }
             }
@@ -1320,12 +886,15 @@ internal fun ModernRowSection(
 
         // When a poster in this row expands, ensure it scrolls fully into view.
         var isExpansionScrollActive by remember { mutableStateOf(false) }
-        val landscapeExpandedWidthPx = with(density) { landscapeCatalogCardWidth.roundToPx() }
-        val portraitExpandedWidthPx = with(density) { (portraitCatalogCardHeight * (16f / 9f)).roundToPx() }
-        // A poster held small for a trailer in the hero must not push the row along either.
-        val posterGrows = focusedPosterGrows(effectiveExpandEnabled, effectiveAutoplayEnabled, trailerPlaybackTarget)
-        LaunchedEffect(row.key, posterGrows, rowItemCount) {
-            if (!posterGrows) return@LaunchedEffect
+        val expandedCardWidthPx = with(density) {
+            if (useLandscapePosters) {
+                landscapeCatalogCardWidth.roundToPx()
+            } else {
+                (portraitCatalogCardHeight * (16f / 9f)).roundToPx()
+            }
+        }
+        LaunchedEffect(row.key, effectiveExpandEnabled, rowItemCount) {
+            if (!effectiveExpandEnabled) return@LaunchedEffect
             snapshotFlow { expandedCatalogFocusKey.value }
                 .collect { expandedKey ->
                     if (expandedKey == null) return@collect
@@ -1346,32 +915,19 @@ internal fun ModernRowSection(
                     val itemInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.index == expandedIndex }
                         ?: return@collect
                     val viewportEnd = layoutInfo.viewportEndOffset
-                    val expandedItem = row.items.list[expandedIndex]
-                    val expandedCardWidthPx = if (expandedItem.isAddonLandscapeCard() ||
-                        expandedItem.usesLandscapeCardTreatment(useLandscapePosters, addonLandscapeBackdropLogo)
-                    ) landscapeExpandedWidthPx else portraitExpandedWidthPx
                     val itemEndExpanded = itemInfo.offset + expandedCardWidthPx
                     if (itemEndExpanded > viewportEnd) {
                         // Scroll just enough to reveal the trailing edge plus a small margin.
                         // Flag prevents isBackdropExpandedLambda from collapsing during this scroll.
                         val overshoot = itemEndExpanded - viewportEnd + with(density) { 15.dp.roundToPx() }
                         isExpansionScrollActive = true
-                        try {
-                            rowListState.animateScrollBy(overshoot.toFloat())
-                        } finally {
-                            isExpansionScrollActive = false
-                        }
+                        rowListState.animateScrollBy(overshoot.toFloat())
+                        isExpansionScrollActive = false
                     }
                 }
         }
 
-        val rowHasFocus = remember(rowKey) { mutableStateOf(false) }
-        val focusGlide = remember { RowFocusGlide() }
-        val focusGlideScope = rememberCoroutineScope()
-        CompositionLocalProvider(
-            LocalBringIntoViewSpec provides horizontalBringIntoViewSpec,
-            LocalRowFocusGlide provides focusGlide
-        ) {
+        CompositionLocalProvider(LocalBringIntoViewSpec provides horizontalBringIntoViewSpec) {
             val usesPlaceholderShimmer = row.showsPlaceholderShimmer()
             val placeholderShimmerOffsetState = if (usesPlaceholderShimmer) {
                 sharedPlaceholderShimmerOffsetState
@@ -1379,130 +935,66 @@ internal fun ModernRowSection(
                 null
             }
 
-            Box {
             LazyRow(
                 state = rowListState,
                 modifier = Modifier
                     .recompositionHighlighter()
                     .focusRequester(rowFocusRequester)
-                    // Entering the row goes to the card it is pointed at, also when that card asked for
-                    // focus itself; the restorer alone would hand it to the card the row last had.
                     .focusProperties {
-                        val restore = onEnter
                         onEnter = {
-                            val entry = rowEntry(
-                                pendingIndex = if (pendingRowFocusKey.value == rowKey) pendingRowFocusIndex.value ?: 0 else null,
-                                pointedAt = focusedItemByRow[rowKey],
-                                itemCount = currentRowState.value.items.list.size,
-                                cardsAlwaysFocusable = rowKey == MODERN_CONTINUE_WATCHING_ROW_KEY ||
-                                    rowKey == MODERN_UPCOMING_ROW_KEY || rowKey == MODERN_COMING_UP_ROW_KEY
-                            )
-                            val card = entry?.let { itemFocusRequesters[it.index] }
-                            when {
-                                card != null && card.requestFocus() -> Unit
-                                entry?.waitForCard == true -> cancelFocusChange()
-                                else -> restore()
-                            }
+                            itemFocusRequesters[focusedItemByRow[rowKey] ?: 0]?.requestFocus()
                         }
                     }
-                    .focusRestorer {
-                        val savedIdx = rowFocusedIndex.value
-                        itemFocusRequesters[savedIdx]
-                            ?: itemFocusRequesters[0]
-                            ?: FocusRequester.Default
-                    }
-                    .onFocusChanged {
-                        rowHasFocus.value = it.hasFocus
-                        if (!it.hasFocus) focusGlide.clear()
-                    }
                     .focusGroup(),
-                contentPadding = PaddingValues(start = rowStartPadding, end = ROW_END_PADDING),
+                contentPadding = PaddingValues(horizontal = rowStartPadding),
                 horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md)
             ) {
                 itemsIndexed(
                     items = row.items.list,
-                    key = { index, item -> cardKeys.value.getOrNull(index) ?: item.key },
+                    key = { index, item ->
+                        val pinned = pinnedItemKey.value
+                        when {
+                            !pinFirstCard.value -> item.key
+                            pinned != null -> if (item.key == pinned) firstCardKey else item.key
+                            index == 0 -> firstCardKey
+                            else -> item.key
+                        }
+                    },
                     contentType = { _, item ->
                         when (val payload = item.payload) {
                             is ModernPayload.ContinueWatching -> "modern_cw_card"
-                            is ModernPayload.Catalog -> if (payload.itemId.startsWith("__placeholder_")) "placeholder" else payload.itemType
+                            is ModernPayload.Catalog -> if (payload.itemId.startsWith("__placeholder_")) "placeholder" else "modern_catalog_card"
                             is ModernPayload.CollectionFolder -> "modern_collection_folder_card"
                         }
                     }
                 ) { index, item ->
                     val requester = itemFocusRequesters.getOrPut(index) { FocusRequester() }
-                    val isContinueWatchingRow = row.key == MODERN_CONTINUE_WATCHING_ROW_KEY || row.key == MODERN_UPCOMING_ROW_KEY ||
-                        row.key == MODERN_COMING_UP_ROW_KEY
-                    // Straight from the card's focus callback: the ring must start gliding before the row scrolls.
-                    val onFocusGained = remember(row.key, index) {
-                        { focusGlide.moveTo(index, rowListState, focusGlideScope) }
-                    }
+                    val isContinueWatchingRow = row.key == MODERN_CONTINUE_WATCHING_ROW_KEY || row.key == MODERN_UPCOMING_ROW_KEY
                     val onFocused = remember(row.key, index, isContinueWatchingRow) {
                         {
                             onRowItemFocused(row.key, index, isContinueWatchingRow)
-                            if (pendingRowFocusKey.value != null &&
-                                pendingAfterFocus(pendingRowFocusKey.value, pendingRowFocusIndex.value, row.key) == null
-                            ) {
+                            if (pendingRowFocusKey.value == row.key && (pendingRowFocusIndex.value ?: 0) == index) {
                                 onPendingRowFocusCleared()
                             }
-                        }
-                    }
-                    val mayClaimFocus = remember(row.key, index) {
-                        {
-                            val pending = if (pendingRowFocusKey.value == row.key) pendingRowFocusIndex.value ?: 0 else null
-                            val hasFocus = rowHasFocus.value
-                            if (Log.isLoggable(ROW_FOCUS_TAG, Log.DEBUG)) {
-                                Log.d(ROW_FOCUS_TAG, "claim row=${row.key} index=$index pending=$pending rowHasFocus=$hasFocus")
-                            }
-                            if (pending == index) {
-                                com.nuvio.tv.data.repository.ArcBreadcrumbs.note(
-                                    "home saved card claims global=${row.globalRowIndex} key=${rowKeyTag(row.key)} card=$index rowHasFocus=$hasFocus"
-                                )
-                            }
-                            shouldClaimFocus(
-                                isTarget = true,
-                                cardFocused = false,
-                                rowHasFocus = hasFocus,
-                                isPendingTarget = pending == index
-                            )
-                        }
-                    }
-
-                    // Use derivedStateOf so only the ONE item that becomes/loses
-                    // target status recomposes — not all items in all visible rows.
-                    val isTargetItem by remember(row.key, index) {
-                        derivedStateOf {
-                            val isPending = pendingRowFocusKey.value == row.key &&
-                                (pendingRowFocusIndex.value ?: 0) == index
-                            val isCurrent = isActiveRow() &&
-                                rowFocusedIndex.value == index
-                            isPending || isCurrent
                         }
                     }
 
                     when (val payload = item.payload) {
                         is ModernPayload.ContinueWatching -> {
-                            val comingUp = row.key == MODERN_COMING_UP_ROW_KEY
-                            val openComingUp = remember(onNavigateToDetail) {
-                                { cw: ContinueWatchingItem ->
-                                    (cw as? ContinueWatchingItem.NextUp)?.info?.let { onNavigateToDetail(it.contentId, it.contentType, "") }
-                                    Unit
-                                }
-                            }
                             ModernContinueWatchingRowItem(
                                 payload = payload,
+                                rowKey = row.key,
+                                itemIndex = index,
                                 requester = requester,
-                                isTargetItem = isTargetItem,
-                                mayClaimFocus = mayClaimFocus,
+                                targetFocusStore = targetFocusStore,
                                 cardWidth = continueWatchingCardWidth,
                                 imageHeight = continueWatchingCardHeight,
-                                blurUnwatchedEpisodes = rowBlurUnwatched,
+                                blurUnwatchedEpisodes = blurUnwatchedEpisodes,
                                 useEpisodeThumbnails = useEpisodeThumbnails,
                                 continueWatchingCardStyle = continueWatchingCardStyle,
                                 continueWatchingCornerRadius = continueWatchingCornerRadius,
                                 onFocused = onFocused,
-                                onFocusGained = onFocusGained,
-                                onContinueWatchingClick = if (comingUp) openComingUp else onContinueWatchingClick,
+                                onContinueWatchingClick = onContinueWatchingClick,
                                 onShowOptions = onContinueWatchingOptions
                             )
                         }
@@ -1521,40 +1013,34 @@ internal fun ModernRowSection(
                                         Unit
                                     }
                                 }
-                                payload is ModernPayload.CollectionFolder -> remember(payload.collectionId, payload.folderId) {
-                                    { onFolderLongPress(payload.collectionId, payload.folderId) }
-                                }
                                 else -> remember(Unit) { {} }
                             }
                             val expandedFocusKey = when (payload) {
                                 is ModernPayload.Catalog -> payload.focusKey
                                 is ModernPayload.CollectionFolder -> payload.focusKey
                             }
-                            val isBackdropExpandedState = remember(
+                            val isBackdropExpandedLambda = remember(
                                 effectiveExpandEnabled,
                                 isRowScrollingState,
                                 expandedCatalogFocusKey,
                                 expandedFocusKey
                             ) {
-                                derivedStateOf {
+                                {
                                     effectiveExpandEnabled &&
-                                        (!isRowScrollingState.value || isExpansionScrollActive) &&
-                                        expandedCatalogFocusKey.value == expandedFocusKey
+                                        expandedCatalogFocusKey.value == expandedFocusKey &&
+                                        (!isRowScrollingState.value || isExpansionScrollActive)
                                 }
-                            }
-                            val isBackdropExpandedLambda = remember(isBackdropExpandedState) {
-                                { isBackdropExpandedState.value }
                             }
                             val placeholderFocusBlock = isPlaceholder && index > 0
                             ModernCatalogRowItem(
                                 item = item,
                                 payload = payload,
+                                rowKey = row.key,
+                                itemIndex = index,
                                 requester = requester,
-                                isTargetItem = isTargetItem,
-                                mayClaimFocus = mayClaimFocus,
+                                targetFocusStore = targetFocusStore,
                                 useLandscapePosters = useLandscapePosters,
                                 alwaysShowLandscapeClearlogo = alwaysShowLandscapeClearlogo,
-                                addonLandscapeBackdropLogo = addonLandscapeBackdropLogo,
                                 showLabels = showLabels,
                                 placeholderShimmerOffsetState = placeholderShimmerOffsetState,
                                 posterCardCornerRadius = posterCardCornerRadius,
@@ -1571,7 +1057,6 @@ internal fun ModernRowSection(
                                 landscapeCatalogCardHeight = landscapeCatalogCardHeight,
                                 isCatalogItemWatched = isCatalogItemWatched,
                                 onFocused = onFocused,
-                                onFocusGained = onFocusGained,
                                 onItemFocus = onItemFocus,
                                 onPreloadAdjacentItem = remember(nextCatalogItem, prevCatalogItem, onPreloadAdjacentItem) {
                                      {
@@ -1585,58 +1070,21 @@ internal fun ModernRowSection(
                                 onLongPress = onLongPress,
                                 onBackdropInteraction = onBackdropInteraction,
                                 onExpandedCatalogFocusKeyChange = onExpandedCatalogFocusKeyChange,
-                                enrichedPreviews = enrichedPreviews,
-                                // The card is the row item itself, so its zIndex puts the focused one over its neighbours.
+                                enrichedCardArtStore = enrichedCardArtStore,
                                 modifier = if (placeholderFocusBlock) {
                                     Modifier.focusProperties { canFocus = false }
-                                } else Modifier
+                                } else {
+                                    Modifier
+                                }
                             )
                         }
                     }
                 }
-                if (row.seeAll) {
-                    item(key = "${row.key}__see_all", contentType = "modern_see_all_card") {
-                        val index = row.items.list.size
-                        val metrics = remember(row.items.list.lastOrNull(), useLandscapePosters) {
-                            row.items.list.lastOrNull()?.catalogCardMetrics(
-                                useLandscapePosters = useLandscapePosters,
-                                portraitCardWidth = portraitCatalogCardWidth,
-                                portraitCardHeight = portraitCatalogCardHeight,
-                                landscapeCardWidth = landscapeCatalogCardWidth,
-                                landscapeCardHeight = landscapeCatalogCardHeight
-                            ) ?: ModernCatalogCardMetrics(portraitCatalogCardWidth, portraitCatalogCardHeight)
-                        }
-                        ModernSeeAllCard(
-                            width = metrics.width,
-                            height = metrics.height,
-                            cornerRadius = posterCardCornerRadius,
-                            focusRequester = itemFocusRequesters.getOrPut(index) { FocusRequester() },
-                            onFocusGained = { focusGlide.moveTo(index, rowListState, focusGlideScope) },
-                            onFocused = { onRowItemFocused(row.key, index, false) },
-                            onClick = {
-                                val catalogId = row.catalogId
-                                val addonId = row.addonId
-                                val apiType = row.apiType
-                                if (catalogId != null && addonId != null && apiType != null) {
-                                    onNavigateToCatalogSeeAll(catalogId, addonId, apiType)
-                                }
-                            }
-                        )
-                    }
-                }
-            }
-            RowFocusRing(focusGlide, with(density) { rowStartPadding.roundToPx() })
             }
         }
     }
 }
 
-
-/** Reads the watched fade here, so each step of it rebuilds the artwork alone and not the whole card. */
-@Composable
-private fun WatchedPosterTint(dim: State<Float>, content: @Composable (ColorFilter?) -> Unit) {
-    content(watchedPosterFilter(dim.value))
-}
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -1656,6 +1104,7 @@ private fun ModernCarouselCard(
     trailerPreviewUrl: String?,
     trailerPreviewAudioUrl: String?,
     isWatched: Boolean,
+    isInLibrary: Boolean,
     enrichedLogoUrl: String? = null,
     enrichedBackdropUrl: String? = null,
     focusRequester: FocusRequester,
@@ -1667,7 +1116,6 @@ private fun ModernCarouselCard(
     onTrailerEnded: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val isV2 = LocalV2Appearance.current != null
     val cardShape = remember(cardCornerRadius) { RoundedCornerShape(cardCornerRadius) }
     val cardDepthStyle = LocalCardDepthStyle.current
     val context = LocalContext.current
@@ -1682,67 +1130,63 @@ private fun ModernCarouselCard(
     } else {
         cardWidth
     }
-    // Only a card whose width is on the move carries an animation; the others keep a plain width.
-    var restingCardWidth by remember { mutableStateOf(targetCardWidth) }
-    var cardWidthMoving by remember { mutableStateOf(false) }
-    if (!focusedPosterBackdropExpandEnabled) {
-        restingCardWidth = cardWidth
-        cardWidthMoving = false
-    } else if (targetCardWidth != restingCardWidth) {
-        cardWidthMoving = true
-    }
-    val animatedCardWidthState = if (focusedPosterBackdropExpandEnabled && cardWidthMoving) {
-        val movingCardWidth = remember {
-            Animatable(restingCardWidth, Dp.VectorConverter, Dp.VisibilityThreshold, label = "modernCardWidth")
-        }
-        LaunchedEffect(targetCardWidth) {
-            movingCardWidth.animateTo(targetCardWidth, spring(visibilityThreshold = Dp.VisibilityThreshold))
-            restingCardWidth = targetCardWidth
-            cardWidthMoving = false
-        }
-        movingCardWidth.asState()
-    } else {
-        rememberUpdatedState(targetCardWidth)
-    }
-    // Freeze the logo URL for row cards - enrichment updates must not cause flickering.
-    // The first non-blank value wins and is never replaced.
-    // Primary source of truth is the data-layer frozen value (survives navigation);
-    // the remember-state acts as a secondary guard within the same composition.
-    val dataFrozenLogo = item.heroPreview.frozenLogoUrl?.takeIf { !it.isPlaceholder() }
-    val frozenLogoUrl = remember(item.key) { mutableStateOf(dataFrozenLogo ?: item.heroPreview.logo?.takeIf { !it.isPlaceholder() }) }
-    if ((frozenLogoUrl.value.isNullOrBlank() || frozenLogoUrl.value.isPlaceholder()) &&
-        !item.heroPreview.logo.isNullOrBlank() && !item.heroPreview.logo.isPlaceholder()) {
-        frozenLogoUrl.value = item.heroPreview.logo
-    }
-    // A frozen logo that failed to load gives way to the enriched one, so the card shows the logo the hero shows.
-    var landscapeLogoLoadFailed by remember(frozenLogoUrl.value) { mutableStateOf(false) }
-    if (!enrichedLogoUrl.isNullOrBlank() && frozenLogoUrl.value != enrichedLogoUrl) {
-        // Outside landscape we always pick up the enriched URL so manual artwork
-        // updates land instantly. Inside landscape we still adopt the enriched
-        // URL when there was no logo to begin with — otherwise the card would
-        // permanently fall back to the title text whenever the addon manifest
-        // ships items without a logo even
-        // though TMDB has one. Once we have any non-blank value we keep it
-        // frozen to avoid mid-scroll flicker on enrichment refresh.
-        if (!useLandscapeOverlayTreatment || frozenLogoUrl.value.isNullOrBlank() || landscapeLogoLoadFailed) {
-            frozenLogoUrl.value = enrichedLogoUrl
-        }
-    }
-    val effectiveLogoUrl = frozenLogoUrl.value?.takeIf { !it.isPlaceholder() }
-    // Freeze the backdrop URL for landscape cards - prevents image reload when enrichment updates backdrop.
-    val dataFrozenBackdrop = item.heroPreview.frozenBackdropUrl?.takeIf { !it.isPlaceholder() }
-    val frozenBackdropUrl = remember(item.key) { mutableStateOf(dataFrozenBackdrop ?: item.heroPreview.backdrop?.takeIf { !it.isPlaceholder() }) }
-    frozenBackdropUrl.value = item.cardBackdropUrl(
-        current = frozenBackdropUrl.value,
-        enrichedBackdrop = enrichedBackdropUrl,
-        landscape = useLandscapeOverlayTreatment
-    )
-    val effectiveBackdropUrl = frozenBackdropUrl.value?.takeIf { !it.isPlaceholder() }
-    // Read only in placement, drawing, animations and small child scopes: a focus change does not recompose the card.
-    val focusedState = remember { mutableStateOf(false) }
-    val atmosphereStage = com.nuvio.tv.ui.v2.atmosphere.LocalAtmosphereFocusStage.current
     val payload = item.payload as? ModernPayload.CollectionFolder
     val isCollectionFolder = item.payload is ModernPayload.CollectionFolder
+    val collectionFocusedState = if (isCollectionFolder) {
+        remember { mutableStateOf(false) }
+    } else {
+        null
+    }
+    val cardFocusedRef = remember { booleanArrayOf(false) }
+    // Lazily allocate width Animatable starting from cardWidth only once this card actually
+    // expands, matching dev's animateDpAsState (Dp.VisibilityThreshold spring while focused,
+    // snapping back to cardWidth when unfocused and collapsed) with zero non-expanded focus state.
+    val widthAnimatableRef = remember { arrayOfNulls<Animatable<Dp, AnimationVector1D>>(1) }
+    if (!isBackdropExpanded && !cardFocusedRef[0]) {
+        widthAnimatableRef[0] = null
+    }
+    val activeWidthAnim = widthAnimatableRef[0] ?: if (focusedPosterBackdropExpandEnabled && isBackdropExpanded) {
+        Animatable(cardWidth, Dp.VectorConverter, visibilityThreshold = Dp.VisibilityThreshold)
+            .also { widthAnimatableRef[0] = it }
+    } else {
+        null
+    }
+    if (activeWidthAnim != null) {
+        LaunchedEffect(activeWidthAnim, targetCardWidth) {
+            if (activeWidthAnim.targetValue != targetCardWidth) {
+                activeWidthAnim.animateTo(
+                    targetValue = targetCardWidth,
+                    animationSpec = spring(visibilityThreshold = Dp.VisibilityThreshold)
+                )
+            }
+        }
+    }
+    val animatedCardWidthState: State<Dp> = activeWidthAnim?.asState() ?: rememberUpdatedState(cardWidth)
+    // Freeze the logo URL for row cards - enrichment updates must not cause flickering.
+    // Plain non-snapshot ref avoids composition-phase MutableState writes.
+    val dataFrozenLogo = item.heroPreview.frozenLogoUrl?.takeIf { !it.isPlaceholder() }
+    val frozenLogoUrlRef = remember(item.key) { arrayOf(dataFrozenLogo ?: item.heroPreview.logo?.takeIf { !it.isPlaceholder() }) }
+    if ((frozenLogoUrlRef[0].isNullOrBlank() || frozenLogoUrlRef[0].isPlaceholder()) &&
+        !item.heroPreview.logo.isNullOrBlank() && !item.heroPreview.logo.isPlaceholder()) {
+        frozenLogoUrlRef[0] = item.heroPreview.logo
+    }
+    if (!enrichedLogoUrl.isNullOrBlank() && frozenLogoUrlRef[0] != enrichedLogoUrl) {
+        if (!useLandscapeOverlayTreatment || frozenLogoUrlRef[0].isNullOrBlank()) {
+            frozenLogoUrlRef[0] = enrichedLogoUrl
+        }
+    }
+    val effectiveLogoUrl = frozenLogoUrlRef[0]?.takeIf { !it.isPlaceholder() }
+    // Freeze the backdrop URL for landscape cards - prevents image reload when enrichment updates backdrop.
+    val dataFrozenBackdrop = item.heroPreview.frozenBackdropUrl?.takeIf { !it.isPlaceholder() }
+    val frozenBackdropUrlRef = remember(item.key) { arrayOf(dataFrozenBackdrop ?: item.heroPreview.backdrop?.takeIf { !it.isPlaceholder() }) }
+    if ((frozenBackdropUrlRef[0].isNullOrBlank() || frozenBackdropUrlRef[0].isPlaceholder()) &&
+        !item.heroPreview.backdrop.isNullOrBlank() && !item.heroPreview.backdrop.isPlaceholder()) {
+        frozenBackdropUrlRef[0] = item.heroPreview.backdrop
+    }
+    if (!useLandscapeOverlayTreatment && !enrichedBackdropUrl.isNullOrBlank() && frozenBackdropUrlRef[0] != enrichedBackdropUrl) {
+        frozenBackdropUrlRef[0] = enrichedBackdropUrl
+    }
+    val effectiveBackdropUrl = frozenBackdropUrlRef[0]?.takeIf { !it.isPlaceholder() }
     val effectiveIgnoreLandscapePoster = alwaysShowLandscapeClearlogo
     val useLandscapeAsExpanded = focusedPosterBackdropExpandEnabled && isBackdropExpanded &&
         !alwaysShowLandscapeClearlogo &&
@@ -1759,159 +1203,126 @@ private fun ModernCarouselCard(
         } else {
             item.heroPreview.backdrop ?: item.imageUrl ?: item.heroPreview.poster
         }
+    } else if (useLandscapeOverlayTreatment && !isCollectionFolder) {
+        if (effectiveIgnoreLandscapePoster) {
+            effectiveBackdropUrl ?: item.heroPreview.poster
+        } else {
+            item.metaPreview?.landscapePoster ?: effectiveBackdropUrl ?: item.heroPreview.poster
+        }
+    } else if (isCollectionFolder && !payload?.coverEmoji.isNullOrBlank()) {
+        // Emoji cover folders: never fall back to backdrop for the card poster
+        item.imageUrl
     } else {
-        item.collapsedArtworkUrl(useLandscapeOverlayTreatment, effectiveBackdropUrl, alwaysShowLandscapeClearlogo)
+        item.imageUrl ?: item.heroPreview.poster ?: item.heroPreview.backdrop
     }
-    val mixRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val imageUrl = when {
-        payload?.scoutMix != null -> (if (mixRtl) payload.scoutMix.deckMirrored else payload.scoutMix.deck) ?: baseImageUrl
         payload == null -> baseImageUrl
         !payload.focusGifEnabled -> baseImageUrl
         else -> baseImageUrl
     }
     // GIF overlay: shown on top of the base image only when focused and loaded
-    val focusGifUrl = payload?.takeIf { it.focusGifEnabled }?.focusGifUrl?.takeIf { it.isNotBlank() }
-    var cropFolderCover by remember(imageUrl) { mutableStateOf(false) }
+    val focusGifUrl = when {
+        payload == null -> null
+        !payload.focusGifEnabled -> null
+        collectionFocusedState?.value == true -> payload.focusGifUrl
+        else -> null
+    }
     val imageContentScale = when (item.payload) {
-        is ModernPayload.CollectionFolder -> if (cropFolderCover) ContentScale.Crop else ContentScale.FillBounds
+        is ModernPayload.CollectionFolder -> ContentScale.FillBounds
         else -> ContentScale.Crop
     }
-    // Use the selected artwork's target, not the largest possible card. A portrait
-    // decoded to the expanded landscape width uses ~7x the pixels it displays.
-    // The target changes only at expansion boundaries, never on animation frames.
-    val maxRequestCardWidth = if (focusedPosterBackdropExpandEnabled && isBackdropExpanded) {
+    val maxRequestCardWidth = if (focusedPosterBackdropExpandEnabled) {
         maxOf(cardWidth, expandedCardWidth)
     } else {
         cardWidth
     }
-    val requestWidthPx = remember(maxRequestCardWidth, density) {
-        with(density) { maxRequestCardWidth.roundToPx() }.coerceAtLeast(1)
+    val imageRequestCardWidth = if (focusedPosterBackdropExpandEnabled && isBackdropExpanded) {
+        maxRequestCardWidth
+    } else {
+        cardWidth
+    }
+    val requestWidthPx = remember(imageRequestCardWidth, density) {
+        with(density) { imageRequestCardWidth.roundToPx() }.coerceAtLeast(1)
     }
     val requestHeightPx = remember(cardHeight, density) {
         with(density) { cardHeight.roundToPx() }.coerceAtLeast(1)
     }
 
-    val homeImagePriority = com.nuvio.tv.core.image.LocalHomePosterPriority.current
     val revalidationKey = com.nuvio.tv.core.image.rememberImageRevalidationKey(imageUrl)
-    val showsLandscapeArtwork = useLandscapeOverlayTreatment ||
-        (focusedPosterBackdropExpandEnabled && isBackdropExpanded)
-    var failedWithoutFallback by remember(imageUrl) { mutableStateOf(false) }
-    val lateFallbackUrl = if (failedWithoutFallback) {
-        item.metaPreview?.posterFallbackUrl(imageUrl, landscapeCard = showsLandscapeArtwork)
-    } else {
-        null
-    }
-    var posterAttempt by remember(imageUrl, lateFallbackUrl) { mutableIntStateOf(0) }
-    var posterRetryPending by remember(imageUrl, lateFallbackUrl) { mutableStateOf(false) }
-    var posterFailed by remember(imageUrl, lateFallbackUrl) { mutableStateOf(false) }
     var customPosterLoadFailed by remember(imageUrl) { mutableStateOf(false) }
-    val portraitArtwork = rememberPortraitArtworkState(imageUrl)
-    val canFitPortraitArtwork = showsLandscapeArtwork && !isCollectionFolder
-    val fitPortraitArtwork = canFitPortraitArtwork && portraitArtwork.isPortrait
-    if (posterRetryPending) {
-        LaunchedEffect(imageUrl, posterAttempt) {
-            delay(com.nuvio.tv.core.image.HOME_POSTER_RETRY_DELAY_MS)
-            posterAttempt++
-            posterRetryPending = false
-        }
-    }
-    val imageModel = remember(
-        context, imageUrl, requestWidthPx, requestHeightPx, revalidationKey, homeImagePriority, posterAttempt,
-        showsLandscapeArtwork, lateFallbackUrl
-    ) {
+    val imageModel = remember(context, imageUrl, requestWidthPx, requestHeightPx, revalidationKey, isCollectionFolder) {
         imageUrl?.let {
+            val isLandscapeCustomPoster = useLandscapeOverlayTreatment && !effectiveIgnoreLandscapePoster && !item.metaPreview?.landscapePoster.isNullOrBlank()
+            val fallbackUrl = item.cardImageFallbackUrl(isLandscapeCustomPoster)
             val builder = ImageRequest.Builder(context)
                 .data(it)
-                .crossfade(false)
-                .homePosterPriority(homeImagePriority)
-                .homePosterAttempt(posterAttempt)
-                .memoryCacheKey(homePosterCacheKey(it, requestWidthPx, requestHeightPx, revalidationKey))
-                .placeholderMemoryCacheKey(homePosterCacheKey(it, requestWidthPx, requestHeightPx, revalidationKey))
-                .scale(coil3.size.Scale.FILL)
+                .crossfade(true)
+                .memoryCacheKey(cardImageMemoryCacheKey(it, requestWidthPx, requestHeightPx, fallbackUrl, revalidationKey))
                 .size(width = requestWidthPx, height = requestHeightPx)
+            if (isCollectionFolder) builder.collectionCover()
             if (revalidationKey > 0) {
-                builder.placeholderMemoryCacheKey(homePosterCacheKey(it, requestWidthPx, requestHeightPx, revalidationKey - 1))
+                builder.placeholderMemoryCacheKey(
+                    cardImageMemoryCacheKey(it, requestWidthPx, requestHeightPx, fallbackUrl, revalidationKey - 1)
+                )
             }
-            val fallbackExtras = item.customPosterCacheExtras(it, showsLandscapeArtwork)
-            if (fallbackExtras.isNotEmpty()) builder.memoryCacheKeyExtras(fallbackExtras)
             builder.build()
         }
     }
-    if (posterFailed && imageModel != null) {
-        LaunchedEffect(imageModel) {
-            com.nuvio.tv.core.image.recoverHomePoster(context, imageModel, homeImagePriority)
-            posterFailed = false
-        }
-    }
-    val logoHeight = cardHeight * 0.34f
-    val logoHeightPx = remember(logoHeight, density) {
-        with(density) { logoHeight.roundToPx() }.coerceAtLeast(1)
-    }
-    val maxLogoWidthPx = remember(maxRequestCardWidth, density) {
-        with(density) { (maxRequestCardWidth * 0.62f).roundToPx() }.coerceAtLeast(1)
-    }
-
+    var landscapeLogoLoadFailed by remember(effectiveLogoUrl) { mutableStateOf(false) }
     val shouldPlayTrailerInCard = playTrailerInExpandedCard && !trailerPreviewUrl.isNullOrBlank()
     var trailerFirstFrameRendered by remember(trailerPreviewUrl) { mutableStateOf(false) }
 
     // Use the image model directly — Coil's memory cache handles repeated
     // requests efficiently without needing scroll-aware request swapping.
     val hasImage = !imageUrl.isNullOrBlank()
-    val folderNameTile = isCollectionFolder && item.imageUrl.isNullOrBlank() && payload?.coverEmoji.isNullOrBlank() &&
-        item.title.isNotBlank()
-    val logoOverTrailer = LocalLogoOverCardTrailer.current
-    val showsLandscapePoster = !customPosterLoadFailed &&
-        (useLandscapeAsExpanded ||
-            (useLandscapeOverlayTreatment && !effectiveIgnoreLandscapePoster &&
-                !item.metaPreview?.landscapePoster.isNullOrBlank()))
-    val showTitleOverlay =
+    val hasLandscapeLogo =
         (useLandscapeOverlayTreatment || isBackdropExpanded) &&
             !isCollectionFolder &&
-            cardTitleOverlayVisible(
-                artworkCarriesTitle = fitPortraitArtwork || showsLandscapePoster,
-                trailerShowing = shouldPlayTrailerInCard && trailerFirstFrameRendered,
-                logoOverTrailer = logoOverTrailer
-            )
-    val hasLandscapeLogo = showTitleOverlay && !effectiveLogoUrl.isNullOrBlank() && !landscapeLogoLoadFailed
+            !effectiveLogoUrl.isNullOrBlank() &&
+            !landscapeLogoLoadFailed &&
+            !(useLandscapeAsExpanded && !trailerFirstFrameRendered) &&
+            (effectiveIgnoreLandscapePoster || isBackdropExpanded || item.metaPreview?.landscapePoster.isNullOrBlank() || customPosterLoadFailed)
+    val logoModel = if (hasLandscapeLogo) {
+        val logoHeight = cardHeight * 0.34f
+        val logoHeightPx = remember(logoHeight, density) {
+            with(density) { logoHeight.roundToPx() }.coerceAtLeast(1)
+        }
+        val maxLogoWidthPx = remember(maxRequestCardWidth, density) {
+            with(density) { (maxRequestCardWidth * 0.62f).roundToPx() }.coerceAtLeast(1)
+        }
+        remember(context, effectiveLogoUrl, maxLogoWidthPx, logoHeightPx) {
+            ImageRequest.Builder(context)
+                .data(effectiveLogoUrl)
+                .crossfade(true)
+                .memoryCacheKey("${effectiveLogoUrl}_${maxLogoWidthPx}x${logoHeightPx}")
+                .size(width = maxLogoWidthPx, height = logoHeightPx)
+                .build()
+        }
+    } else {
+        null
+    }
     var longPressTriggered by remember { mutableStateOf(false) }
     val longPressKeyTracker = rememberLongPressKeyTracker()
     val backgroundCardColor = NuvioTheme.colors.BackgroundCard
+    val focusRingBorder = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs)
     val titleMedium = MaterialTheme.typography.titleMedium
     val backgroundPainter = remember(backgroundCardColor) { ColorPainter(backgroundCardColor) }
-    // The V2 look has one ring per row, so its cards carry no border of their own; Original with the
-    // Obsidian accent draws the cut ring inside the card instead.
-    val cutRing = !isV2 && com.nuvio.tv.ui.v2.components.ObsidianGlass.originalCutRing()
-    val focusedBorder = if (isV2 || cutRing) {
-        Border.None
-    } else {
-        val focusRingBorder = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs)
-        remember(cardShape, focusRingBorder) {
-            Border(
-                border = focusRingBorder,
-                shape = cardShape
-            )
-        }
+    val focusedBorder = remember(cardShape, focusRingBorder) {
+        Border(
+            border = focusRingBorder,
+            shape = cardShape
+        )
     }
-    // While the user is dragging the list via held DPAD (see LazyColumn-level fast
-    // scroll takeover in ModernHomeContent), hide focus chrome entirely — the list is
-    // sliding like a touch swipe and showing a border / glow jittering across every
-    // card the drag passes over would break that illusion. The chrome reappears the
-    // moment the user releases the key, when requestFocus lands focus on whichever
-    // card is visible at the leading edge.
-    // Only the focused card shows the chrome, and the card reads the flag only while drawing it.
     val isFastScrollingState = LocalFastScrollActive.current
-    val focusChromeHidden = remember(isFastScrollingState) { { isFastScrollingState.value } }
-    val ownFocusEdge = rowOwnFocusEdge(focusedState, cardShape)
-    val loadedCover = if (payload != null && !isV2 && payload.focusGlowEnabled) {
+    val loadedCover = if (isCollectionFolder) {
         remember(imageModel) { mutableStateOf<Image?>(null) }
     } else {
         null
     }
-    val cardFocusGlow = when {
-        isV2 -> Glow.None
-        payload != null -> rememberDeferredArtworkFocusGlow(
-            cover = { loadedCover?.value },
-            isFocused = { focusedState.value },
+    val cardFocusGlow = when (payload) {
+        is ModernPayload.CollectionFolder -> rememberArtworkBackedFocusGlow(
+            cover = loadedCover?.value,
+            isFocused = collectionFocusedState?.value == true,
             fallbackSeed = "${item.title}:${payload.collectionTitle}",
             enabled = payload.focusGlowEnabled
         )
@@ -1920,29 +1331,65 @@ private fun ModernCarouselCard(
     val titleStyle = remember(titleMedium) {
         titleMedium.copy(fontWeight = FontWeight.Medium)
     }
-    val cardDescription = remember(item.title, item.cornerLabel) {
-        listOfNotNull(item.title.takeIf { it.isNotBlank() }, item.cornerLabel?.takeIf { it.isNotBlank() }).joinToString(", ")
-    }
     val titleSmall = MaterialTheme.typography.titleSmall
     val labelTitleStyle = remember(titleSmall) { titleSmall.posterTitleStyle() }
 
-    Column(
-        modifier = modifier
-            .layout { measurable, constraints ->
-                // Width still remeasures the row, but does not rebuild the card, artwork
-                // requests, focus effects and trailer subtree on every animation frame.
-                val width = animatedCardWidthState.value.roundToPx()
-                    .coerceIn(constraints.minWidth, constraints.maxWidth)
-                val placeable = measurable.measure(constraints.copy(minWidth = width, maxWidth = width))
-                layout(placeable.width, placeable.height) {
-                    // The focused card draws last, so its gliding ring passes over its neighbours.
-                    placeable.placeRelative(0, 0, zIndex = if (focusedState.value) 1f else 0f)
+    val cardBaseModifier = (if (showLabels) {
+        Modifier.fillMaxWidth()
+    } else {
+        modifier
+            .animatedWidth(animatedCardWidthState)
+            .recompositionHighlighter()
+    })
+        .height(cardHeight)
+        .focusRequester(focusRequester)
+        .onFocusChanged {
+            cardFocusedRef[0] = it.isFocused
+            collectionFocusedState?.value = it.isFocused
+            onFocusStateChanged(it.isFocused)
+            if (it.isFocused) {
+                onFocused()
+            }
+        }
+        .onPreviewKeyEvent { event ->
+            val native = event.nativeKeyEvent
+            if (native.action == AndroidKeyEvent.ACTION_DOWN) {
+                if (focusedPosterBackdropExpandEnabled && shouldResetBackdropTimer(event.key)) {
+                    onBackdropInteraction()
+                }
+                if (native.keyCode == AndroidKeyEvent.KEYCODE_MENU) {
+                    longPressTriggered = true
+                    onLongPress()
+                    return@onPreviewKeyEvent true
                 }
             }
-            .recompositionHighlighter(),
-        verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.sm)
-    ) {
-        NuvioCard(
+            if (longPressKeyTracker.handle(native, ::isSelectKey) {
+                    longPressTriggered = true
+                    onLongPress()
+                }
+            ) {
+                if (native.action == AndroidKeyEvent.ACTION_UP) {
+                    longPressTriggered = false
+                }
+                return@onPreviewKeyEvent true
+            }
+            if (native.action == AndroidKeyEvent.ACTION_UP &&
+                longPressTriggered &&
+                (isSelectKey(native.keyCode) || native.keyCode == AndroidKeyEvent.KEYCODE_MENU)
+            ) {
+                longPressTriggered = false
+                return@onPreviewKeyEvent true
+            }
+            false
+        }
+    val cardDepthModifier = Modifier.nuvioCardDepth(
+        shape = cardShape,
+        surface = CardDepthSurface.POSTERS,
+        style = cardDepthStyle
+    )
+
+    val renderCard: @Composable () -> Unit = {
+        LightweightBoxCard(
             onClick = {
                 if (longPressTriggered) {
                     longPressTriggered = false
@@ -1950,287 +1397,162 @@ private fun ModernCarouselCard(
                     onClick()
                 }
             },
+            modifier = cardBaseModifier,
             shape = cardShape,
-            light = isV2,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(cardHeight)
-                // One description per card: the artwork, badges and overlays inside are not read one by one.
-                .semantics { contentDescription = cardDescription }
-                .rowFocusRing(focusedState, cardShape)
-                .atmosphereFocusDetail(atmosphereStage, focusedState)
-                .focusRequester(focusRequester)
-                .onFocusChanged {
-                    focusedState.value = it.isFocused
-                    onFocusStateChanged(it.isFocused)
-                    if (it.isFocused) {
-                        onFocused()
-                    }
-                }
-                .onPreviewKeyEvent { event ->
-                    val native = event.nativeKeyEvent
-                    if (native.action == AndroidKeyEvent.ACTION_DOWN) {
-                        if (focusedPosterBackdropExpandEnabled && shouldResetBackdropTimer(event.key)) {
-                            onBackdropInteraction()
-                        }
-                        if (native.keyCode == AndroidKeyEvent.KEYCODE_MENU) {
-                            longPressTriggered = true
-                            onLongPress()
-                            return@onPreviewKeyEvent true
-                        }
-                    }
-                    if (longPressKeyTracker.handle(native, ::isSelectKey) {
-                            longPressTriggered = true
-                            onLongPress()
-                        }
-                    ) {
-                        if (native.action == AndroidKeyEvent.ACTION_UP) {
-                            longPressTriggered = false
-                        }
-                        return@onPreviewKeyEvent true
-                    }
-                    if (native.action == AndroidKeyEvent.ACTION_UP &&
-                        longPressTriggered &&
-                        (isSelectKey(native.keyCode) || native.keyCode == AndroidKeyEvent.KEYCODE_MENU)
-                    ) {
-                        longPressTriggered = false
-                        return@onPreviewKeyEvent true
-                    }
-                    false
-                },
-            // For content posters the AsyncImage is an opaque, full-bleed
-            // JPEG (Crop) that already paints backgroundCardColor as its own
-            // placeholder/fallback, so a solid container is a redundant
-            // full-card overdraw pass beneath every poster: make it
-            // transparent. BUT collection-folder covers are often logos /
-            // graphics with transparency (or don't fill the card), so they
-            // need the solid backing (grey), matching the official app;
-            // emoji / no-image cards likewise keep the solid colour.
-            containerColor = if (hasImage && !isCollectionFolder) Color.Transparent else backgroundCardColor,
+            containerColor = backgroundCardColor,
             focusedBorder = focusedBorder,
             focusedGlow = cardFocusGlow,
-            focusChromeHidden = focusChromeHidden,
-            ownFocusEdge = ownFocusEdge
+            suppressFocusChrome = isFastScrollingState,
+            contentModifier = cardDepthModifier
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clearAndSetSemantics {}
-                    .nuvioCardDepth(
-                        shape = cardShape,
-                        surface = CardDepthSurface.POSTERS,
-                        style = cardDepthStyle
-                    )
-                    .then(if (cutRing) with(com.nuvio.tv.ui.v2.components.ObsidianGlass) { Modifier.originalCardRing(cardShape, { focusedState.value }, true) } else Modifier)
-            ) {
-                val mediaLayerModifier = remember(hasLandscapeLogo) {
-                    if (hasLandscapeLogo) {
-                        Modifier
-                            .fillMaxSize()
-                            .drawWithCache {
-                                val top = modernLandscapeLogoShadeTop(size.height)
-                                val shade = Brush.verticalGradient(
-                                    colors = listOf(Color.Transparent, MODERN_LANDSCAPE_LOGO_SHADE_END),
-                                    startY = top,
-                                    endY = size.height
-                                )
-                                val shadeSize = Size(size.width, size.height - top)
-                                onDrawWithContent {
-                                    drawContent()
-                                    drawRect(brush = shade, topLeft = Offset(0f, top), size = shadeSize)
-                                }
+            val isPlaceholderItem = item.imageUrl.isPlaceholder()
+            val hasOverlayMedia = !focusGifUrl.isNullOrBlank() || shouldPlayTrailerInCard
+            val mediaLayerModifier = remember(hasLandscapeLogo, hasOverlayMedia) {
+                if (hasLandscapeLogo && !hasOverlayMedia) {
+                    Modifier
+                        .fillMaxSize()
+                        .drawWithCache {
+                            onDrawWithContent {
+                                drawContent()
+                                drawRect(brush = MODERN_LANDSCAPE_LOGO_GRADIENT, size = size)
                             }
-                    } else {
-                        Modifier.fillMaxSize()
-                    }
+                        }
+                } else {
+                    Modifier.fillMaxSize()
                 }
+            }
 
-                Box(modifier = mediaLayerModifier) {
-                    val isPlaceholderItem = item.imageUrl.isPlaceholder()
-                    if (isPlaceholderItem) {
-                        // Horizontal sweeping shimmer for placeholder cards
-                        val effectivePlaceholderShimmerOffsetState =
-                            placeholderShimmerOffsetState ?: rememberPlaceholderShimmerOffsetState(
-                                label = "placeholderShimmer"
-                            )
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .placeholderCardShimmer(effectivePlaceholderShimmerOffsetState)
-                        )
-                    } else if (folderNameTile) {
-                        ModernFolderNameTile(
-                            title = item.title,
-                            pictureUrl = payload?.heroBackdropUrl,
-                            requestWidthPx = requestWidthPx,
-                            requestHeightPx = requestHeightPx
-                        )
-                    } else if (hasImage && !posterFailed) {
-                        val watchedDim = watchedPosterDim(isWatched, focusedState)
-                        WatchedPosterTint(watchedDim) { watchedFilter ->
-                            AsyncImage(
-                                model = imageModel,
-                                contentDescription = item.title,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .portraitArtworkBackdrop(fitPortraitArtwork)
-                                    .watchedPosterFade(watchedDim),
-                                placeholder = backgroundPainter,
-                                error = backgroundPainter,
-                                fallback = backgroundPainter,
-                                colorFilter = portraitArtworkBackdropFilter(fitPortraitArtwork) ?: watchedFilter,
-                                onSuccess = {
-                                    customPosterLoadFailed = it.result.request.data != imageUrl
-                                    if (canFitPortraitArtwork) {
-                                        portraitArtwork.onLoaded(it.result.image.width, it.result.image.height)
-                                    }
-                                    loadedCover?.value = it.result.image
-                                    if (payload != null) {
-                                        cropFolderCover = wideFolderCoverNeedsCrop(
-                                            payload.posterShape,
-                                            it.result.image.width,
-                                            it.result.image.height
-                                        )
-                                    }
-                                },
-                                onError = {
-                                    if (!item.metaPreview?.landscapePoster.isNullOrBlank() || !item.metaPreview?.rawPosterUrl.isNullOrBlank()) {
-                                        customPosterLoadFailed = true
-                                    }
-                                    if (it.result.failedWithoutFallback(imageUrl)) failedWithoutFallback = true
-                                    portraitArtwork.onFailed()
-                                    if (com.nuvio.tv.core.image.homePosterRetryAfterError(posterAttempt)) {
-                                        posterRetryPending = true
-                                    } else {
-                                        posterFailed = true
-                                    }
-                                },
-                                contentScale = imageContentScale
-                            )
-                            if (fitPortraitArtwork) FittedPortraitArtwork(
-                                imageModel,
-                                contentDescription = null,
-                                modifier = Modifier.watchedPosterFade(watchedDim),
-                                colorFilter = watchedFilter
-                            )
-                        }
-                    } else if (isCollectionFolder && !payload?.coverEmoji.isNullOrBlank()) {
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = payload!!.coverEmoji!!,
-                                fontSize = 48.sp
-                            )
-                        }
-                    } else {
-                        MonochromePosterPlaceholder()
-                    }
-
-                    // GIF overlay: renders on top of image or emoji, visible only once loaded
-                    if (focusGifUrl != null) {
-                        FocusGifOverlay(focusedState, focusGifUrl, requestWidthPx, requestHeightPx, imageContentScale)
-                    }
-
-                    if (shouldPlayTrailerInCard) {
-                        key(trailerPreviewUrl) {
-                            TrailerPlayer(
-                                trailerUrl = trailerPreviewUrl,
-                                trailerAudioUrl = trailerPreviewAudioUrl,
-                                isPlaying = true,
-                                onEnded = onTrailerEnded,
-                                onFirstFrameRendered = { trailerFirstFrameRendered = true },
-                                muted = focusedPosterBackdropTrailerMuted,
-                                cropToFill = true,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
-                    }
-                }
-
-                payload?.scoutMix?.takeIf { !folderNameTile && hasImage }?.let { mix ->
-                    ScoutMixCardWords(name = item.title, shows = mix.shows, rtl = mixRtl)
-                }
-
-                if (hasLandscapeLogo) {
-                    val logoModel = remember(context, effectiveLogoUrl, maxLogoWidthPx, logoHeightPx) {
-                        effectiveLogoUrl?.let {
-                            ImageRequest.Builder(context)
-                                .data(it)
-                                .crossfade(false)
-                                .memoryCacheKey("${it}_${maxLogoWidthPx}x${logoHeightPx}")
-                                .size(width = maxLogoWidthPx, height = logoHeightPx)
-                                .build()
-                        }
-                    }
-                    AsyncImage(
-                        model = logoModel,
-                        contentDescription = item.title,
-                        onError = { landscapeLogoLoadFailed = true },
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .fillMaxWidth(0.62f)
-                            .height(cardHeight * 0.34f)
-                            .padding(start = 10.dp, end = 10.dp, bottom = NuvioTheme.spacing.sm),
-                        contentScale = ContentScale.Fit,
-                        alignment = Alignment.CenterStart
+            if (isPlaceholderItem) {
+                val effectivePlaceholderShimmerOffsetState =
+                    placeholderShimmerOffsetState ?: rememberPlaceholderShimmerOffsetState(
+                        label = "placeholderShimmer"
                     )
-                } else if (showTitleOverlay) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .placeholderCardShimmer(effectivePlaceholderShimmerOffsetState)
+                )
+            } else if (hasImage) {
+                AsyncImage(
+                    model = imageModel,
+                    contentDescription = item.title,
+                    modifier = mediaLayerModifier,
+                    placeholder = backgroundPainter,
+                    error = backgroundPainter,
+                    fallback = backgroundPainter,
+                    contentScale = imageContentScale,
+                    onSuccess = loadedCover?.let { cover ->
+                        { success: AsyncImagePainter.State.Success -> cover.value = success.result.image }
+                    },
+                    onError = {
+                        if (!item.metaPreview?.landscapePoster.isNullOrBlank() || !item.metaPreview?.rawPosterUrl.isNullOrBlank()) {
+                            customPosterLoadFailed = true
+                        }
+                    }
+                )
+            } else if (isCollectionFolder && !payload?.coverEmoji.isNullOrBlank()) {
+                Box(
+                    modifier = mediaLayerModifier,
+                    contentAlignment = Alignment.Center
+                ) {
                     Text(
-                        text = item.title,
-                        style = titleStyle.copy(
-                            textDirection = item.title.contentTextDirection()
-                        ),
-                        color = Color.White,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .fillMaxWidth(0.62f)
-                            .padding(start = 10.dp, end = 10.dp, bottom = NuvioTheme.spacing.md)
+                        text = payload!!.coverEmoji!!,
+                        fontSize = 48.sp
                     )
                 }
+            } else {
+                MonochromePosterPlaceholder(modifier = mediaLayerModifier)
+            }
 
-                item.cornerLabel?.takeIf { it.isNotBlank() }?.let { label ->
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.9f),
-                        maxLines = 1,
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(end = NuvioTheme.spacing.sm, top = NuvioTheme.spacing.sm)
-                            .zIndex(2f)
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(Color.Black.copy(alpha = 0.7f))
-                            .padding(horizontal = 8.dp, vertical = 2.dp)
-                    )
+            // GIF overlay: renders on top of image or emoji, visible only once loaded
+            if (!focusGifUrl.isNullOrBlank()) {
+                val gifModel = remember(context, focusGifUrl, requestWidthPx, requestHeightPx) {
+                    ImageRequest.Builder(context)
+                        .data(focusGifUrl)
+                        .memoryCacheKey("${focusGifUrl}_${requestWidthPx}x${requestHeightPx}")
+                        .size(width = requestWidthPx, height = requestHeightPx)
+                        .build()
                 }
+                var gifLoaded by remember(focusGifUrl) { mutableStateOf(false) }
+                val gifAlpha by animateFloatAsState(
+                    targetValue = if (gifLoaded) 1f else 0f,
+                    animationSpec = tween(durationMillis = 200),
+                    label = "gifFadeIn"
+                )
+                AsyncImage(
+                    model = gifModel,
+                    contentDescription = null,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = gifAlpha },
+                    contentScale = imageContentScale,
+                    onSuccess = { gifLoaded = true }
+                )
+            }
 
-                item.progressFraction?.takeIf { it > 0f }?.let { fraction ->
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .zIndex(2f)
-                            .fillMaxWidth(fraction.coerceIn(0f, 1f))
-                            .height(3.dp)
-                            .background(NuvioTheme.colors.Secondary)
+            if (shouldPlayTrailerInCard) {
+                key(trailerPreviewUrl) {
+                    TrailerPlayer(
+                        trailerUrl = trailerPreviewUrl,
+                        trailerAudioUrl = trailerPreviewAudioUrl,
+                        isPlaying = true,
+                        onEnded = onTrailerEnded,
+                        onFirstFrameRendered = { trailerFirstFrameRendered = true },
+                        muted = focusedPosterBackdropTrailerMuted,
+                        cropToFill = true,
+                        overscanZoom = MODERN_TRAILER_OVERSCAN_ZOOM,
+                        modifier = Modifier.fillMaxSize()
                     )
                 }
+            }
 
-                if (isWatched && LocalDimWatchedPosters.current) {
-                    WatchedPosterVeil(
-                        focused = focusedState,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .zIndex(1.9f)
-                    )
+            if (hasLandscapeLogo && hasOverlayMedia) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .drawBehind { drawRect(brush = MODERN_LANDSCAPE_LOGO_GRADIENT, size = size) }
+                )
+            }
+
+            if (hasLandscapeLogo) {
+                AsyncImage(
+                    model = logoModel,
+                    contentDescription = item.title,
+                    onError = { landscapeLogoLoadFailed = true },
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth(0.62f)
+                        .height(cardHeight * 0.34f)
+                        .padding(start = 10.dp, end = 10.dp, bottom = NuvioTheme.spacing.sm),
+                    contentScale = ContentScale.Fit,
+                    alignment = Alignment.CenterStart
+                )
+            } else if ((useLandscapeOverlayTreatment || isBackdropExpanded) && !isCollectionFolder && !(useLandscapeAsExpanded && !trailerFirstFrameRendered) && (effectiveIgnoreLandscapePoster || item.metaPreview?.landscapePoster.isNullOrBlank() || customPosterLoadFailed)) {
+                val overlayTitleStyle = remember(item.title, titleStyle) {
+                    titleStyle.copy(textDirection = item.title.contentTextDirection())
                 }
-                PosterCornerMarker(
-                    isWatched = isWatched,
-                    itemId = item.metaPreview?.id,
-                    itemType = item.metaPreview?.apiType,
+                NuvioFastText(
+                    text = item.title,
+                    style = overlayTitleStyle,
+                    color = Color.White,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth(0.62f)
+                        .padding(start = 10.dp, end = 10.dp, bottom = NuvioTheme.spacing.md)
+                )
+            }
+
+            if (isWatched) {
+                WatchedMarker(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(end = NuvioTheme.spacing.sm, top = NuvioTheme.spacing.sm)
+                        .zIndex(2f)
+                )
+            } else if (isInLibrary) {
+                LibraryMarker(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(end = NuvioTheme.spacing.sm, top = NuvioTheme.spacing.sm)
@@ -2238,131 +1560,58 @@ private fun ModernCarouselCard(
                 )
             }
         }
+    }
 
-        if (showLabels && item.title.isNotBlank() && payload?.scoutMix == null) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = NuvioTheme.spacing.xs)
-            ) {
-                Text(
+    if (showLabels) {
+        Column(
+            modifier = modifier
+                .animatedWidth(animatedCardWidthState)
+                .recompositionHighlighter()
+        ) {
+            renderCard()
+            val reservesLabelSpace = item.imageUrl.isPlaceholder()
+            if (item.title.isNotBlank() || reservesLabelSpace) {
+                val resolvedLabelTitleStyle = remember(item.title, labelTitleStyle) {
+                    labelTitleStyle.copy(textDirection = item.title.contentTextDirection())
+                }
+                val labelSmallStyle = MaterialTheme.typography.labelSmall
+                val labelHorizontalPadding = NuvioTheme.spacing.xs
+                NuvioFastText(
                     text = item.title,
-                    style = labelTitleStyle.copy(
-                        textDirection = item.title.contentTextDirection()
-                    ),
+                    style = resolvedLabelTitleStyle,
                     color = NuvioTheme.colors.TextPrimary,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(
+                        top = NuvioTheme.spacing.sm,
+                        start = labelHorizontalPadding,
+                        end = labelHorizontalPadding
+                    )
                 )
-                item.subtitle?.takeIf { it.isNotBlank() }?.let { subtitle ->
-                    Spacer(modifier = Modifier.height(NuvioTheme.spacing.xxs))
-                    Text(
+                (item.subtitle?.takeIf { it.isNotBlank() } ?: "".takeIf { reservesLabelSpace })?.let { subtitle ->
+                    val resolvedSubtitleStyle = remember(subtitle, labelSmallStyle) {
+                        labelSmallStyle.copy(textDirection = subtitle.contentTextDirection())
+                    }
+                    NuvioFastText(
                         text = subtitle,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            textDirection = subtitle.contentTextDirection()
-                        ),
+                        style = resolvedSubtitleStyle,
                         color = NuvioTheme.colors.TextSecondary,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(
+                            top = NuvioTheme.spacing.xxs,
+                            start = labelHorizontalPadding,
+                            end = labelHorizontalPadding
+                        )
                     )
                 }
             }
         }
+    } else {
+        renderCard()
     }
 }
 
-
-/** A collection folder's GIF over its cover while the card is focused; focus is read in this scope only. */
-@Composable
-private fun FocusGifOverlay(
-    focused: State<Boolean>,
-    focusGifUrl: String,
-    requestWidthPx: Int,
-    requestHeightPx: Int,
-    contentScale: ContentScale
-) {
-    if (!focused.value) return
-    val context = LocalContext.current
-    val gifModel = remember(context, focusGifUrl, requestWidthPx, requestHeightPx) {
-        ImageRequest.Builder(context)
-            .data(focusGifUrl)
-            .memoryCacheKey("${focusGifUrl}_${requestWidthPx}x${requestHeightPx}")
-            .size(width = requestWidthPx, height = requestHeightPx)
-            .build()
-    }
-    var gifLoaded by remember(focusGifUrl) { mutableStateOf(false) }
-    val gifAlpha by animateFloatAsState(
-        targetValue = if (gifLoaded) 1f else 0f,
-        animationSpec = tween(durationMillis = 200),
-        label = "gifFadeIn"
-    )
-    AsyncImage(
-        model = gifModel,
-        contentDescription = null,
-        modifier = Modifier
-            .fillMaxSize()
-            .graphicsLayer { alpha = gifAlpha },
-        contentScale = contentScale,
-        onSuccess = { gifLoaded = true }
-    )
-}
-
-/** A mix card's name and size, on a fade of the page colour that leaves the dealt posters clear. */
-@Composable
-private fun BoxScope.ScoutMixCardWords(name: String, shows: String, rtl: Boolean) {
-    val page = NuvioTheme.colors.Background
-    Box(
-        Modifier
-            .matchParentSize()
-            .drawWithCache {
-                val stops = arrayOf(
-                    0f to page.copy(alpha = .86f),
-                    .56f to page.copy(alpha = .5f),
-                    .8f to page.copy(alpha = .05f),
-                    1f to Color.Transparent
-                )
-                val brush = if (rtl) Brush.horizontalGradient(*stops, startX = size.width, endX = 0f)
-                else Brush.horizontalGradient(*stops, startX = 0f, endX = size.width)
-                onDrawBehind { drawRect(brush) }
-            }
-    )
-    Column(
-        modifier = Modifier
-            .align(Alignment.BottomStart)
-            .fillMaxWidth(.62f)
-            .padding(start = NuvioTheme.spacing.md, end = NuvioTheme.spacing.xs, bottom = NuvioTheme.spacing.md),
-        verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.xxs)
-    ) {
-        Text(
-            text = name,
-            style = MaterialTheme.typography.titleMedium.copy(
-                fontWeight = FontWeight.SemiBold,
-                textDirection = name.contentTextDirection()
-            ),
-            color = NuvioTheme.colors.TextPrimary,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis
-        )
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.xs)
-        ) {
-            androidx.tv.material3.Icon(
-                imageVector = Icons.Default.Shuffle,
-                contentDescription = null,
-                tint = NuvioTheme.colors.TextSecondary,
-                modifier = Modifier.size(NuvioTheme.spacing.md + NuvioTheme.spacing.xxs)
-            )
-            Text(
-                text = shows,
-                style = MaterialTheme.typography.labelMedium,
-                color = NuvioTheme.colors.TextSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
 
 /**
  * Keys that should collapse an expanded poster so navigation can re-arm expand.
@@ -2386,4 +1635,39 @@ private fun isSelectKey(keyCode: Int): Boolean {
     return keyCode == AndroidKeyEvent.KEYCODE_DPAD_CENTER ||
         keyCode == AndroidKeyEvent.KEYCODE_ENTER ||
         keyCode == AndroidKeyEvent.KEYCODE_NUMPAD_ENTER
+}
+
+/**
+ * Modifier.width(width.value) that reads the width while measuring. The expand-on-focus width
+ * animation then re-lays out the card on each frame instead of recomposing all of it.
+ */
+private fun Modifier.animatedWidth(width: State<Dp>): Modifier = this then AnimatedWidthElement(width)
+
+private data class AnimatedWidthElement(val width: State<Dp>) : ModifierNodeElement<AnimatedWidthNode>() {
+    override fun create() = AnimatedWidthNode(width)
+
+    override fun update(node: AnimatedWidthNode) {
+        node.width = width
+    }
+}
+
+// Measures exactly like the node behind Modifier.width: a fixed width, coerced into the incoming
+// constraints, with the incoming height constraints passed through.
+private class AnimatedWidthNode(var width: State<Dp>) : LayoutModifierNode, Modifier.Node() {
+    private fun Density.widthPx() = width.value.roundToPx().coerceAtLeast(0)
+
+    override fun MeasureScope.measure(measurable: Measurable, constraints: Constraints): MeasureResult {
+        val placeable = measurable.measure(constraints.constrain(Constraints.fixedWidth(widthPx())))
+        return layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
+    }
+
+    override fun IntrinsicMeasureScope.minIntrinsicWidth(measurable: IntrinsicMeasurable, height: Int) = widthPx()
+
+    override fun IntrinsicMeasureScope.maxIntrinsicWidth(measurable: IntrinsicMeasurable, height: Int) = widthPx()
+
+    override fun IntrinsicMeasureScope.minIntrinsicHeight(measurable: IntrinsicMeasurable, width: Int) =
+        measurable.minIntrinsicHeight(width)
+
+    override fun IntrinsicMeasureScope.maxIntrinsicHeight(measurable: IntrinsicMeasurable, width: Int) =
+        measurable.maxIntrinsicHeight(width)
 }

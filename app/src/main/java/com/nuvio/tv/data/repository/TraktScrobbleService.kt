@@ -54,12 +54,12 @@ class TraktScrobbleService @Inject constructor(
     private val traktAuthService: TraktAuthService,
     private val traktSyncRepository: TraktSyncRepository,
     private val profileManager: ProfileManager
-) : WatchScrobbleSink {
+) {
     companion object {
         private const val TAG = "TraktScrobbleSvc"
     }
 
-    internal data class ScrobbleStamp(
+    private data class ScrobbleStamp(
         val profileId: Int,
         val action: String,
         val itemKey: String,
@@ -67,34 +67,17 @@ class TraktScrobbleService @Inject constructor(
         val timestampMs: Long
     )
 
-    // A stop sent while the player screen is left runs off the screen thread, the next film's start on it.
-    private val stampLock = Any()
-
-    @Volatile
     private var lastScrobbleStamp: ScrobbleStamp? = null
-
-    /**
-     * The last action actually dispatched, stamped before the request goes out.
-     *
-     * [lastScrobbleStamp] commits only on a successful response, so for the
-     * duration of a start's round trip it still names the action that preceded
-     * it. Without this second stamp a stop evaluated inside that window has no
-     * way to see the in-flight start.
-     */
-    @Volatile
-    private var lastIssuedStamp: ScrobbleStamp? = null
     private val minSendIntervalMs = 8_000L
     private val progressWindow = 1.5f
     private val maxRetries = 2
     private val retryDelayMs = 1_500L
     private val serverOverloadedRetryDelayMs = 5_000L
 
-    override val sinkName: String = "Trakt"
-
-    override suspend fun scrobbleStart(item: TraktScrobbleItem, progressPercent: Float): Boolean =
+    suspend fun scrobbleStart(item: TraktScrobbleItem, progressPercent: Float): Boolean =
         sendScrobble(action = "start", item = item, progressPercent = progressPercent)
 
-    override suspend fun scrobbleStop(item: TraktScrobbleItem, progressPercent: Float): Boolean =
+    suspend fun scrobbleStop(item: TraktScrobbleItem, progressPercent: Float): Boolean =
         sendScrobble(action = "stop", item = item, progressPercent = progressPercent)
 
     suspend fun scrobblePause(item: TraktScrobbleItem, progressPercent: Float): Boolean =
@@ -110,7 +93,7 @@ class TraktScrobbleService @Inject constructor(
         if (!traktAuthService.hasRequiredCredentials()) return false
 
         val clampedProgress = progressPercent.coerceIn(0f, 100f)
-        if (!claimSend(activeProfileId, action, item.itemKey, clampedProgress, System.currentTimeMillis())) return true
+        if (shouldSkip(activeProfileId, action, item.itemKey, clampedProgress)) return true
 
         val requestBody = buildRequestBody(item, clampedProgress)
 
@@ -146,15 +129,13 @@ class TraktScrobbleService @Inject constructor(
             }
 
             if (response.isSuccessful || response.code() == 409) {
-                synchronized(stampLock) {
-                    lastScrobbleStamp = ScrobbleStamp(
-                        profileId = activeProfileId,
-                        action = action,
-                        itemKey = item.itemKey,
-                        progress = clampedProgress,
-                        timestampMs = System.currentTimeMillis()
-                    )
-                }
+                lastScrobbleStamp = ScrobbleStamp(
+                    profileId = activeProfileId,
+                    action = action,
+                    itemKey = item.itemKey,
+                    progress = clampedProgress,
+                    timestampMs = System.currentTimeMillis()
+                )
                 if (action == "stop") {
                     commitStop(item, response.body()?.action, clampedProgress)
                 }
@@ -254,53 +235,10 @@ class TraktScrobbleService @Inject constructor(
         }
     }
 
-    /**
-     * The dedup check and the issued stamp as one step, so a stop on one thread and a start on another cannot both
-     * read the stamps before either writes. Stamped before dispatch, not on success: the check has to be able to see
-     * a start that has been sent but not yet acknowledged. False when the action is a duplicate and is not sent.
-     */
-    internal fun claimSend(profileId: Int, action: String, itemKey: String, progress: Float, nowMs: Long): Boolean =
-        synchronized(stampLock) {
-            val skip = shouldSkipDecision(
-                last = lastScrobbleStamp,
-                issued = lastIssuedStamp,
-                nowMs = nowMs,
-                profileId = profileId,
-                action = action,
-                itemKey = itemKey,
-                progress = progress
-            )
-            if (!skip) lastIssuedStamp = ScrobbleStamp(profileId, action, itemKey, progress, nowMs)
-            !skip
-        }
-
-    /**
-     * The dedup decision, split out from the mutable stamps so it can be tested
-     * directly instead of through a full request round trip. [nowMs] is passed in
-     * for the same reason.
-     */
-    internal fun shouldSkipDecision(
-        last: ScrobbleStamp?,
-        issued: ScrobbleStamp?,
-        nowMs: Long,
-        profileId: Int,
-        action: String,
-        itemKey: String,
-        progress: Float
-    ): Boolean {
-        // Never skip a stop/pause while a start for the same item is still in
-        // flight. [lastScrobbleStamp] commits only on success, so during a start's
-        // round trip it still names the action before it; a stop evaluated there
-        // would compare stop-against-stop and be dropped, leaving Trakt holding
-        // "playing". The MDBList sink shares the same dedup design.
-        if ((action == "stop" || action == "pause") && issued != null && issued.action == "start" &&
-            issued.itemKey == itemKey && issued.profileId == profileId
-        ) {
-            return false
-        }
-
-        if (last == null) return false
-        val isSameWindow = nowMs - last.timestampMs < minSendIntervalMs
+    private fun shouldSkip(profileId: Int, action: String, itemKey: String, progress: Float): Boolean {
+        val last = lastScrobbleStamp ?: return false
+        val now = System.currentTimeMillis()
+        val isSameWindow = now - last.timestampMs < minSendIntervalMs
         val isSameProfile = last.profileId == profileId
         val isSameAction = last.action == action
         val isSameItem = last.itemKey == itemKey

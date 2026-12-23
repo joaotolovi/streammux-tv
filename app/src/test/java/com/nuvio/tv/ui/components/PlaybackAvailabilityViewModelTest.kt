@@ -139,8 +139,7 @@ class PlaybackAvailabilityViewModelTest {
                 every { canServe("movie", "server-item") } returns true
             }
             val viewModel = PlaybackAvailabilityViewModel(
-                addonRepository, pluginDataStore, metaRepository, usenetSettings, serverRepository, serverStreams,
-                true
+                addonRepository, pluginDataStore, metaRepository, usenetSettings, serverRepository, serverStreams
             )
             viewModelStore.put("availability", viewModel)
             backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {

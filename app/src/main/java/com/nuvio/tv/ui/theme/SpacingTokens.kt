@@ -65,10 +65,10 @@ object NuvioSpacing {
         lg = 16.dp,
         xl = 24.dp,
         xxl = 32.dp,
-        xxxl = 48.dp,
+        xxxl = if (com.nuvio.tv.BuildConfig.STREAMMUX) 40.dp else 48.dp,
         huge = 56.dp,
         screen = NuvioScreenSpacing(
-            horizontal = 48.dp,
+            horizontal = if (com.nuvio.tv.BuildConfig.STREAMMUX) 40.dp else 48.dp,
             vertical = 24.dp,
             compactHorizontal = 32.dp,
             compactVertical = 16.dp,

@@ -11,16 +11,13 @@ fun ServerFailure.messageRes(): Int = when (this) {
     ServerFailure.INCOMPLETE -> R.string.servers_failure_incomplete
     ServerFailure.FORBIDDEN -> R.string.servers_error_forbidden
     ServerFailure.UNSUPPORTED -> R.string.servers_failure_unsupported
-    ServerFailure.STREAM_LIMIT -> R.string.servers_failure_stream_limit
-    ServerFailure.CERTIFICATE -> R.string.servers_failure_certificate
+    ServerFailure.REMOTE_PLAYBACK_BLOCKED -> R.string.servers_failure_remote_playback
     ServerFailure.FAILED -> R.string.servers_error_failed
 }
 
 @StringRes
-fun Throwable.serverPlaybackMessageRes(): Int {
-    if ((this as? ServerException)?.issue == ServerSignInIssue.PLEX_REMOTE_PASS) return R.string.plex_remote_pass_needed
-    return serverFailure().takeUnless { it == ServerFailure.FAILED }?.messageRes() ?: R.string.servers_playback_failed
-}
+fun Throwable.serverPlaybackMessageRes(): Int =
+    serverFailure().takeUnless { it == ServerFailure.FAILED }?.messageRes() ?: R.string.servers_playback_failed
 
 @StringRes
 fun ServerPlayMethod.labelRes(): Int = when (this) {

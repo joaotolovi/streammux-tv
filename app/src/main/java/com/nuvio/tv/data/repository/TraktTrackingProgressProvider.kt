@@ -9,7 +9,6 @@ import com.nuvio.tv.data.local.TraktAuthDataStore
 import com.nuvio.tv.data.local.TraktSettingsDataStore
 import com.nuvio.tv.data.trakt.TraktHistoryService
 import com.nuvio.tv.data.trakt.TraktSyncRepository
-import com.nuvio.tv.data.trakt.tasteHistory
 import com.nuvio.tv.domain.model.WatchProgress
 import com.nuvio.tv.domain.model.WatchedItem
 import java.util.concurrent.ConcurrentHashMap
@@ -28,7 +27,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.transformLatest
@@ -53,7 +51,6 @@ class TraktTrackingProgressProvider @Inject constructor(
     authDataStore: TraktAuthDataStore
 ) : TrackingProgressProvider {
     private val addonEpisodes = ConcurrentHashMap<String, AddonEpisode>()
-    private val unavailableUntil = ConcurrentHashMap<String, Long>()
     private val mappingSemaphore = Semaphore(MAPPING_CONCURRENCY)
     private val storedMappingProfiles = ConcurrentHashMap.newKeySet<Int>()
     private val storedMappingLock = Mutex()
@@ -74,14 +71,6 @@ class TraktTrackingProgressProvider @Inject constructor(
         state.hasLoaded && state.snapshot.isInitialized
     }.distinctUntilChanged()
     override val watchedMovieIds = syncRepository.projection.map { it.watchedMovieIds }.loadOnStart()
-    override val tasteHistory = syncRepository.state
-        .map { it.snapshot }
-        .distinctUntilChanged { old, new ->
-            old.watchedMovies === new.watchedMovies && old.watchedShows === new.watchedShows
-        }
-        .map { it.tasteHistory() }
-        .flowOn(Dispatchers.Default)
-        .loadOnStart()
     override val nextUpSeeds = combine(
         syncRepository.projection,
         allProgress.map { items ->
@@ -106,13 +95,6 @@ class TraktTrackingProgressProvider @Inject constructor(
                 if (resolveAddonEpisodes(items)) emit(items.map(::withKnownAddonEpisode).toEpisodeMap())
             }
             .loadOnStart()
-
-    override fun loadedEpisodeProgress(contentId: String): Map<Pair<Int, Int>, WatchProgress>? {
-        if (!syncRepository.state.value.snapshot.isInitialized) return null
-        return syncRepository.projection.value.episodeProgress(contentId).values
-            .map(::withKnownAddonEpisode)
-            .toEpisodeMap()
-    }
 
     override fun airedEpisodeOrder(contentId: String): Flow<List<Pair<Int, Int>>> = flowOf(emptyList())
 
@@ -145,11 +127,7 @@ class TraktTrackingProgressProvider @Inject constructor(
 
     override fun applyOptimisticProgress(progress: WatchProgress, quiet: Boolean) = Unit
 
-    override fun applyOptimisticProgressBatch(progressList: List<WatchProgress>, quiet: Boolean) = Unit
-
     override fun applyOptimisticRemoval(contentId: String, season: Int?, episode: Int?) = Unit
-
-    override fun applyOptimisticRemovalBatch(contentId: String, episodes: List<Pair<Int, Int>>) = Unit
 
     override fun clearOptimistic() = Unit
 
@@ -222,7 +200,6 @@ class TraktTrackingProgressProvider @Inject constructor(
         loadStoredMappings(profileId)
         val key = addonEpisodeKey(profileId, contentId, season, episode)
         addonEpisodes[key]?.let { return it.entry }
-        if ((unavailableUntil[key] ?: 0L) > System.currentTimeMillis()) return null
         val resolution = try {
             episodeMappingService.resolveAddonEpisode(
                 contentId = contentId,
@@ -234,14 +211,10 @@ class TraktTrackingProgressProvider @Inject constructor(
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
-            unavailableUntil[key] = System.currentTimeMillis() + UNAVAILABLE_RETRY_MS
             return null
         }
         val entry = when (resolution) {
-            AddonEpisodeResolution.Unavailable -> {
-                unavailableUntil[key] = System.currentTimeMillis() + UNAVAILABLE_RETRY_MS
-                return null
-            }
+            AddonEpisodeResolution.Unavailable -> return null
             AddonEpisodeResolution.Unchanged -> null
             is AddonEpisodeResolution.Mapped -> resolution.entry
         }
@@ -392,7 +365,6 @@ class TraktTrackingProgressProvider @Inject constructor(
 
     private companion object {
         val MAPPING_CONCURRENCY = maxOf(2, minOf(Runtime.getRuntime().availableProcessors() * 2, 16))
-        const val UNAVAILABLE_RETRY_MS = 10 * 60_000L
         const val MAPPING_STORAGE_VERSION = 1
         const val MAPPING_MAX_AGE_MS = 30L * 24 * 60 * 60 * 1000
         const val MAPPING_SAVE_DELAY_MS = 1_000L

@@ -3,7 +3,7 @@
     <string name="rating_rate">Avaliar</string>
     <string name="rating_your_rating">Sua avaliação</string>
     <string name="rating_rate_episode">Avaliar episódio</string>
-    <string name="rating_rated">Avaliado com %1$s/10</string>
+    <string name="rating_rated">Avaliado %1$s/10</string>
     <string name="rating_value">%1$s de 10</string>
     <string name="rating_syncs_to">Sincroniza com %1$s</string>
     <string name="rating_saved">Avaliação salva</string>
@@ -11,9 +11,10 @@
     <string name="rating_failed">Não foi possível atualizar sua avaliação no %1$s</string>
     <string name="rating_remove">Remover</string>
     <string name="tracking_ratings_title">Avaliações</string>
-    <string name="tracking_ratings_subtitle">Onde suas avaliações são salvas e de onde são exibidas</string>
-    <string name="tracking_ratings_dialog_subtitle">Avalie títulos na página de detalhes. Suas avaliações são salvas no serviço que você escolher e exibidas a partir dele.</string>
-    <string name="tracking_ratings_off_description">Ocultar o botão de avaliar.</string>
-    <string name="tracking_ratings_simkl_description">Avalie filmes e séries. Avaliar um título que não está nas suas listas do Simkl adiciona o título a elas.</string>
+    <string name="tracking_ratings_subtitle">Onde suas avaliações são salvas e de onde são mostradas</string>
+    <string name="tracking_ratings_dialog_subtitle">Avalie títulos na página de detalhes. Suas avaliações são salvas no serviço que você escolher e mostradas a partir dele.</string>
+    <string name="tracking_ratings_off_description">Oculta o botão de avaliar.</string>
+    <string name="tracking_ratings_simkl_description">Avalie filmes e séries. Avaliar um título que não está nas suas listas do Simkl o adiciona a elas.</string>
     <string name="tracking_ratings_mdblist_description">Avalie filmes, séries e episódios.</string>
+    <string name="tracking_ratings_trakt_description">Avalie filmes, séries e episódios.</string>
 </resources>

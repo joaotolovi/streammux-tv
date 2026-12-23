@@ -2,7 +2,6 @@ package com.nuvio.tv.data.repository
 
 import android.util.Log
 import com.nuvio.tv.core.auth.AuthManager
-import com.nuvio.tv.core.logging.forLog
 import com.nuvio.tv.data.remote.supabase.MembershipOverviewRemoteDataSource
 import com.nuvio.tv.domain.model.AuthState
 import com.nuvio.tv.domain.model.MembershipOverview
@@ -77,7 +76,7 @@ class MembershipOverviewRepository @Inject constructor(
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
-            Log.w(MembershipOverviewTag, "Unable to load membership overview", error.forLog())
+            Log.w(MembershipOverviewTag, "Unable to load membership overview", error)
             _state.value = MembershipOverviewState(
                 overview = previous,
                 isLoading = false,

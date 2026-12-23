@@ -51,47 +51,6 @@ internal class AutoSyncTimelineTimeMapper(private val timeline: AutoSyncTimeline
 
     fun mapEndMs(originalMs: Long): Long = mapTime(originalMs, endOriginal, endRetimed)
 
-    /**
-     * Start and end of one event. An event that is not a timeline cue moves as a whole by the shift
-     * of the nearest cue start, so it keeps its length.
-     */
-    fun mapEventMs(originalStartMs: Long, originalEndMs: Long): Pair<Long, Long> {
-        val nearestStart = nearestBoundaryIndex(startOriginal, originalStartMs)
-        if (nearestStart >= 0 && startOriginal[nearestStart] == originalStartMs) {
-            val nearestEnd = nearestBoundaryIndex(endOriginal, originalEndMs)
-            if (nearestEnd >= 0 && endOriginal[nearestEnd] == originalEndMs) {
-                return mapStartMs(originalStartMs) to mapEndMs(originalEndMs)
-            }
-        }
-        val startMs = if (nearestStart < 0) {
-            mapStartMs(originalStartMs)
-        } else {
-            boundaryMapped++
-            (originalStartMs + startRetimed[nearestStart] - startOriginal[nearestStart]).coerceAtLeast(0L)
-        }
-        return startMs to startMs + (originalEndMs - originalStartMs)
-    }
-
-    /** Index of the boundary nearest to [originalMs] within the tolerance, or -1. */
-    private fun nearestBoundaryIndex(originals: LongArray, originalMs: Long): Int {
-        var low = 0
-        var high = originals.size
-        while (low < high) {
-            val mid = (low + high) ushr 1
-            if (originals[mid] < originalMs) low = mid + 1 else high = mid
-        }
-        var best = -1
-        var bestError = Long.MAX_VALUE
-        for (index in (low - 1).coerceAtLeast(0)..low.coerceAtMost(originals.size - 1)) {
-            val error = abs(originals[index] - originalMs)
-            if (error < bestError) {
-                best = index
-                bestError = error
-            }
-        }
-        return if (bestError <= BOUNDARY_TOLERANCE_MS) best else -1
-    }
-
     private fun mapTime(originalMs: Long, originals: LongArray, retimed: LongArray): Long {
         val n = originals.size
         if (n > 0) {

@@ -100,14 +100,6 @@ import com.nuvio.tv.ui.util.localizedGenreLabel
 import com.nuvio.tv.ui.util.rememberLongPressKeyTracker
 import java.util.Locale
 import kotlinx.coroutines.delay
-import com.nuvio.tv.ui.v2.components.nuvioControlSurface
-import com.nuvio.tv.ui.v2.components.arcSurfaceColor
-import com.nuvio.tv.ui.v2.components.arcControlFloor
-import com.nuvio.tv.ui.v2.components.arcControlFocusContent
-import com.nuvio.tv.ui.v2.components.arcControlFocusFill
-import com.nuvio.tv.ui.v2.components.arcPrimaryContent
-import com.nuvio.tv.ui.v2.components.arcPrimaryFill
-import com.nuvio.tv.ui.v2.appearance.LocalV2Appearance
 
 @Composable
 fun PostPlayRecommendationOverlay(
@@ -211,8 +203,6 @@ fun PostPlayRecommendationOverlay(
                 ImageRequest.Builder(context)
                     .data(url)
                     .size(1280, 720)
-                    .memoryCachePolicy(coil3.request.CachePolicy.DISABLED)
-                    .decoderFactory(coil3.decode.BlackholeDecoder.Factory())
                     .build()
             )
         }
@@ -281,7 +271,6 @@ fun PostPlayRecommendationOverlay(
                     trailerAudioUrl = recommendation.trailerAudioUrl,
                     isPlaying = state.isTrailerPlaying,
                     onEnded = onTrailerEnded,
-                    volume = POST_PLAY_TRAILER_VOLUME,
                     cropToFill = true,
                     modifier = Modifier.fillMaxSize()
                 )
@@ -541,14 +530,16 @@ private fun PostPlayRecommendationSummary(
             label = "postPlayRecommendationTitle"
         ) { displayedRecommendation ->
             var logoLoadFailed by remember(displayedRecommendation.logo) { mutableStateOf(false) }
-            val showLogo = !displayedRecommendation.logo.isNullOrBlank() && !logoLoadFailed &&
-                !com.nuvio.tv.ui.components.titlesAsText()
+            val showLogo = !displayedRecommendation.logo.isNullOrBlank() && !logoLoadFailed
             if (showLogo) {
-                AsyncImage(
-                    model = ImageRequest.Builder(context)
+                val logoRequest = remember(context, displayedRecommendation.logo) {
+                    ImageRequest.Builder(context)
                         .data(displayedRecommendation.logo)
                         .crossfade(true)
-                        .build(),
+                        .build()
+                }
+                AsyncImage(
+                    model = logoRequest,
                     contentDescription = displayedRecommendation.title,
                     onError = { logoLoadFailed = true },
                     contentScale = ContentScale.Fit,
@@ -567,9 +558,11 @@ private fun PostPlayRecommendationSummary(
                 ) { trailerPlaying ->
                     Text(
                         text = displayedRecommendation.title,
-                        style = com.nuvio.tv.ui.components.titleStyle(
-                            if (trailerPlaying) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.displayMedium
-                        ),
+                        style = if (trailerPlaying) {
+                            MaterialTheme.typography.headlineMedium
+                        } else {
+                            MaterialTheme.typography.displayMedium
+                        },
                         color = NuvioTheme.colors.TextPrimary,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
@@ -726,26 +719,19 @@ private fun PostPlayRecommendationNavigationButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val arc = LocalV2Appearance.current != null
     IconButton(
         onClick = onClick,
         enabled = enabled,
         modifier = modifier
             .size(NuvioTheme.spacing.xxxl)
-            .focusRequester(focusRequester)
-            .nuvioControlSurface(CircleShape),
-        colors = if (arc) IconButtonDefaults.colors(
-            containerColor = arcControlFloor(),
-            focusedContainerColor = arcControlFocusFill(arcControlFloor()),
-            contentColor = Color.White,
-            focusedContentColor = arcControlFocusContent(Color.White)
-        ) else IconButtonDefaults.colors(
-            containerColor = arcSurfaceColor(NuvioTheme.colors.BackgroundCard),
+            .focusRequester(focusRequester),
+        colors = IconButtonDefaults.colors(
+            containerColor = NuvioTheme.colors.BackgroundCard,
             focusedContainerColor = NuvioTheme.colors.Secondary,
             contentColor = NuvioTheme.colors.TextPrimary,
             focusedContentColor = NuvioTheme.colors.OnSecondary
         ),
-        border = if (arc) IconButtonDefaults.border(border = Border.None, focusedBorder = Border.None) else IconButtonDefaults.border(
+        border = IconButtonDefaults.border(
             focusedBorder = Border(
                 border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
                 shape = CircleShape
@@ -772,7 +758,6 @@ private fun PostPlayRecommendationButton(
     modifier: Modifier = Modifier
 ) {
     val shape = RoundedCornerShape(NuvioTheme.spacing.xxl)
-    val arc = LocalV2Appearance.current != null
     var longPressTriggered by remember { mutableStateOf(false) }
     val longPressKeyTracker = rememberLongPressKeyTracker()
     Button(
@@ -785,7 +770,6 @@ private fun PostPlayRecommendationButton(
         },
         modifier = modifier
             .focusRequester(focusRequester)
-            .nuvioControlSurface(shape, hasLabel = true)
             .onPreviewKeyEvent { event ->
                 val native = event.nativeKeyEvent
                 if (onLongPress != null &&
@@ -816,19 +800,14 @@ private fun PostPlayRecommendationButton(
                 }
                 false
             },
-        colors = if (arc) ButtonDefaults.colors(
-            containerColor = if (primary) arcPrimaryFill() else arcControlFloor(),
-            focusedContainerColor = if (primary) arcPrimaryFill() else arcControlFocusFill(arcControlFloor()),
-            contentColor = if (primary) arcPrimaryContent() else Color.White,
-            focusedContentColor = if (primary) arcPrimaryContent() else arcControlFocusContent(Color.White)
-        ) else ButtonDefaults.colors(
-            containerColor = if (primary) Color.White else arcSurfaceColor(NuvioTheme.colors.BackgroundCard),
+        colors = ButtonDefaults.colors(
+            containerColor = if (primary) Color.White else NuvioTheme.colors.BackgroundCard,
             focusedContainerColor = if (primary) Color.White else NuvioTheme.colors.Secondary,
             contentColor = if (primary) Color.Black else NuvioTheme.colors.TextPrimary,
             focusedContentColor = if (primary) Color.Black else NuvioTheme.colors.OnSecondary
         ),
         shape = ButtonDefaults.shape(shape = shape),
-        border = if (arc) ButtonDefaults.border(border = Border.None, focusedBorder = Border.None) else ButtonDefaults.border(
+        border = ButtonDefaults.border(
             focusedBorder = Border(
                 border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
                 shape = shape

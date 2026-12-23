@@ -1,11 +1,9 @@
 package com.nuvio.tv.core.debrid
 
 import android.util.Log
-import com.nuvio.tv.core.logging.redactLinksForLog
 import com.nuvio.tv.data.local.DebridSettingsDataStore
 import com.nuvio.tv.data.remote.api.TorboxApi
 import com.nuvio.tv.data.remote.dto.TorboxCreateTorrentDataDto
-import com.nuvio.tv.data.remote.dto.TorboxTorrentFileDto
 import com.nuvio.tv.domain.model.Stream
 import com.nuvio.tv.domain.model.StreamClientResolve
 import kotlinx.coroutines.CancellationException
@@ -50,59 +48,44 @@ class TorboxDirectDebridResolver @Inject constructor(
             Log.d(TAG, "resolve: createTorrent done in ${System.currentTimeMillis() - createStartMs}ms code=${create.code()}")
             val torrentId = create.extractTorrentId() ?: return create.toFailureForCreate()
 
-            val retry = NotReadyRetry()
-            var files: List<TorboxTorrentFileDto> = emptyList()
-            while (true) {
-                Log.d(TAG, "resolve: getTorrent id=$torrentId")
-                val getTorrentStartMs = System.currentTimeMillis()
-                val torrent = api.getTorrent(
-                    authorization = authorization,
-                    id = torrentId,
-                    bypassCache = true
-                )
-                Log.d(TAG, "resolve: getTorrent done in ${System.currentTimeMillis() - getTorrentStartMs}ms code=${torrent.code()}")
-                if (!torrent.isSuccessful) return DirectDebridResolveResult.busyOrStale(torrent.code())
-                val body = torrent.body()
-                files = body?.data?.files.orEmpty()
-                // Only a plain answer without files yet is worth asking again; a refusal or a limit is not.
-                if (files.isNotEmpty() || body?.success == false || body?.error != null || !retry.again()) break
-            }
+            Log.d(TAG, "resolve: getTorrent id=$torrentId")
+            val getTorrentStartMs = System.currentTimeMillis()
+            val torrent = api.getTorrent(
+                authorization = authorization,
+                id = torrentId,
+                bypassCache = true
+            )
+            Log.d(TAG, "resolve: getTorrent done in ${System.currentTimeMillis() - getTorrentStartMs}ms code=${torrent.code()}")
+            if (!torrent.isSuccessful) return DirectDebridResolveResult.Stale
+            val files = torrent.body()?.data?.files.orEmpty()
             val file = fileSelector.selectFile(files, resolve, season, episode)
                 ?: return DirectDebridResolveResult.Stale
             val fileId = file.id ?: return DirectDebridResolveResult.Stale
 
-            var url: String? = null
-            while (url == null) {
-                Log.d(TAG, "resolve: requestDownloadLink torrentId=$torrentId fileId=$fileId")
-                val linkStartMs = System.currentTimeMillis()
-                val link = api.requestDownloadLink(
-                    authorization = authorization,
-                    token = apiKey,
-                    torrentId = torrentId,
-                    fileId = fileId,
-                    zipLink = false,
-                    redirect = false,
-                    appendName = false
-                )
-                Log.d(TAG, "resolve: requestDownloadLink done in ${System.currentTimeMillis() - linkStartMs}ms code=${link.code()}")
-                if (!link.isSuccessful) return DirectDebridResolveResult.busyOrStale(link.code())
-                val body = link.body()
-                url = body?.data?.takeIf { it.isNotBlank() }
-                val notReadyYet = body?.success != false && body?.error == null
-                if (url == null && (!notReadyYet || !retry.again())) {
-                    return DirectDebridResolveResult.Stale
-                }
-            }
-            val playUrl = url ?: return DirectDebridResolveResult.Stale
+            Log.d(TAG, "resolve: requestDownloadLink torrentId=$torrentId fileId=$fileId")
+            val linkStartMs = System.currentTimeMillis()
+            val link = api.requestDownloadLink(
+                authorization = authorization,
+                token = apiKey,
+                torrentId = torrentId,
+                fileId = fileId,
+                zipLink = false,
+                redirect = false,
+                appendName = false
+            )
+            Log.d(TAG, "resolve: requestDownloadLink done in ${System.currentTimeMillis() - linkStartMs}ms code=${link.code()}")
+            if (!link.isSuccessful) return DirectDebridResolveResult.Stale
+            val url = link.body()?.data?.takeIf { it.isNotBlank() }
+                ?: return DirectDebridResolveResult.Stale
 
             DirectDebridResolveResult.Success(
-                url = playUrl,
+                url = url,
                 filename = file.displayName().takeIf { it.isNotBlank() },
                 videoSize = file.size
             )
         } catch (error: Exception) {
             if (error is CancellationException) throw error
-            Log.w(TAG, "resolve: failed with ${error::class.simpleName}: ${error.message?.redactLinksForLog()}")
+            Log.w(TAG, "resolve: failed with ${error::class.simpleName}: ${error.message}")
             DirectDebridResolveResult.Error
         }
     }
@@ -118,7 +101,7 @@ class TorboxDirectDebridResolver @Inject constructor(
         return when (code()) {
             401, 403 -> DirectDebridResolveResult.Error
             409 -> DirectDebridResolveResult.NotCached
-            else -> DirectDebridResolveResult.busyOrStale(code())
+            else -> DirectDebridResolveResult.Stale
         }
     }
 
@@ -152,14 +135,4 @@ sealed class DirectDebridResolveResult {
     data object NotCached : DirectDebridResolveResult()
     data object Stale : DirectDebridResolveResult()
     data object Error : DirectDebridResolveResult()
-
-    /** The service answered "too many requests" or a server fault: the link itself may be fine. */
-    data class Busy(val httpStatus: Int) : DirectDebridResolveResult()
-
-    companion object {
-        fun busyOrStale(httpStatus: Int): DirectDebridResolveResult = busyOrNull(httpStatus) ?: Stale
-
-        fun busyOrNull(httpStatus: Int): Busy? =
-            if (httpStatus == 429 || httpStatus in 500..599) Busy(httpStatus) else null
-    }
 }

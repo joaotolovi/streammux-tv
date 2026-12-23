@@ -1,7 +1,5 @@
 package com.nuvio.tv.core.tracking
 
-import kotlinx.coroutines.flow.Flow
-
 enum class TrackingScrobbleAction(val wireValue: String) {
     START("start"),
     PAUSE("pause"),
@@ -73,9 +71,6 @@ data class TrackingHistoryItem(
 data class TrackingScrobbleEvent(
     val media: TrackingMediaReference,
     val progressPercent: Double,
-    /** Services that already get this play from elsewhere, such as a media server that scrobbles itself. */
-    val skippedProviders: Set<TrackingProviderId> = emptySet(),
-    val durationSeconds: Long? = null,
     /**
      * Where the content ends for the tracker, in percent of its duration, when IntroDB knows the
      * credits: the marker read a fixed few seconds early, the way the player reads it.
@@ -174,10 +169,6 @@ interface TrackingListWriter {
 interface TrackingHistoryWriter {
     val providerId: TrackingProviderId
 
-    /** Set by a writer whose service is not a watch progress source, so marks reach it whenever it is connected. */
-    val isConnected: Flow<Boolean>?
-        get() = null
-
     suspend fun addToHistory(
         profileId: Int,
         items: Collection<TrackingHistoryItem>
@@ -193,10 +184,6 @@ interface TrackingScrobbler {
     val providerId: TrackingProviderId
     val seekScrobblePolicy: TrackingSeekScrobblePolicy
         get() = TrackingSeekScrobblePolicy.NONE
-
-    /** A pause saves nothing on this tracker, so leaving while paused has to send a stop. */
-    val stopsWhenLeftPaused: Boolean
-        get() = false
 
     /**
      * Whether a scrobble of a playback no session owns is welcome here.

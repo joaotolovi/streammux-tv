@@ -2,8 +2,6 @@ package com.nuvio.tv.ui.screens.player
 
 import androidx.media3.ui.AspectRatioFrameLayout
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TunneledSurfaceResizeModeTest {
@@ -56,15 +54,5 @@ class TunneledSurfaceResizeModeTest {
                 aspectMode = AspectMode.CINEMA_ZOOM
             )
         )
-    }
-
-    @Test
-    fun letterboxBand_onlyWhenThePictureKeepsItsBars() {
-        assertTrue(letterboxBandVisible(false, false, AspectMode.ORIGINAL))
-        AspectMode.entries.filter { it != AspectMode.ORIGINAL }.forEach {
-            assertFalse(it.name, letterboxBandVisible(false, false, it))
-        }
-        assertTrue(letterboxBandVisible(true, false, AspectMode.CINEMA_ZOOM))
-        assertFalse(letterboxBandVisible(true, true, AspectMode.ORIGINAL))
     }
 }

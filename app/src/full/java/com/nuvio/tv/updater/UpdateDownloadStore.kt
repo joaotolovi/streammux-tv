@@ -34,19 +34,19 @@ class UpdateDownloadStore @Inject constructor(
 
     /** Returns the already downloaded APK for this release, or null when it is missing or incomplete. */
     suspend fun downloadedFileFor(update: AppUpdate): File? {
-        val (tag, path, code) = updatePreferences.downloadedUpdate.first() ?: return null
-        if (tag != update.tag || code != update.versionCode) return null
+        val (tag, path) = updatePreferences.downloadedUpdate.first() ?: return null
+        if (tag != update.tag) return null
         val file = File(path)
         val expectedSize = update.assetSizeBytes
         return file.takeIf { it.exists() && (expectedSize == null || it.length() == expectedSize) }
     }
 
     /** Returns the downloaded APK when it is for a version newer than the installed one. */
-    suspend fun pendingInstall(): PendingInstall? {
-        val downloaded = updatePreferences.downloadedUpdate.first() ?: return null
-        val file = File(downloaded.apkPath)
-        if (!file.exists() || !downloaded.isNewerThanInstalled()) return null
-        return PendingInstall(downloaded.tag, file, downloaded.versionCode)
+    suspend fun pendingInstall(): Pair<String, File>? {
+        val (tag, path) = updatePreferences.downloadedUpdate.first() ?: return null
+        val file = File(path)
+        if (!file.exists() || !VersionUtils.isRemoteNewer(tag, BuildConfig.VERSION_NAME)) return null
+        return tag to file
     }
 
     suspend fun download(
@@ -55,16 +55,11 @@ class UpdateDownloadStore @Inject constructor(
     ): Result<File> = downloadMutex.withLock {
         downloadedFileFor(update)?.let { return@withLock Result.success(it) }
         val destination = destinationFor(update)
-        val expectedSize = update.assetSizeBytes
-        val file = apkDownloader.download(update.assetUrl, destination, expectedSize, onProgress)
-            .getOrElse { return@withLock Result.failure(it) }
-        if (expectedSize != null && file.length() != expectedSize) {
-            file.delete()
-            return@withLock Result.failure(IllegalStateException("Update download is ${file.length()} bytes, expected $expectedSize"))
-        }
-        updatesDir.listFiles()?.filter { it != file }?.forEach { it.delete() }
-        updatePreferences.setDownloadedUpdate(update.tag, file.absolutePath, update.versionCode)
-        Result.success(file)
+        apkDownloader.download(update.assetUrl, destination, onProgress)
+            .onSuccess { file ->
+                updatesDir.listFiles()?.filter { it != file }?.forEach { it.delete() }
+                updatePreferences.setDownloadedUpdate(update.tag, file.absolutePath)
+            }
     }
 
     /** Drops the downloaded APK once it is installed, outdated, or no longer wanted. */
@@ -74,17 +69,7 @@ class UpdateDownloadStore @Inject constructor(
     }
 
     suspend fun clearIfInstalled() {
-        val downloaded = updatePreferences.downloadedUpdate.first() ?: return
-        if (!downloaded.isNewerThanInstalled()) clear()
+        val (tag, _) = updatePreferences.downloadedUpdate.first() ?: return
+        if (!VersionUtils.isRemoteNewer(tag, BuildConfig.VERSION_NAME)) clear()
     }
 }
-
-data class DownloadedUpdate(val tag: String, val apkPath: String, val versionCode: Long? = null) {
-    /** By version code when the release had one, as the update check decides; by name otherwise. */
-    fun isNewerThanInstalled(
-        installedName: String = BuildConfig.VERSION_NAME,
-        installedCode: Long = BuildConfig.VERSION_CODE.toLong()
-    ): Boolean = VersionUtils.isRemoteNewer(tag, installedName, versionCode, installedCode)
-}
-
-data class PendingInstall(val tag: String, val file: File, val versionCode: Long?)

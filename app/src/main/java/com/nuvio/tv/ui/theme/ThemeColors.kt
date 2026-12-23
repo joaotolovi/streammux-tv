@@ -23,7 +23,7 @@ data class ThemeColorPalette(
     val field: Color = NuvioPrimitives.neutral850,
     val menu: Color = NuvioPrimitives.neutral875,
     val modal: Color = NuvioPrimitives.neutral900,
-    val playerOverlay: Color = Color(0xCC000000),
+    val playerOverlay: Color = Color(0xCC000000)
 )
 
 object ThemeColors {
@@ -32,7 +32,6 @@ object ThemeColors {
         secondaryVariant = NuvioPrimitives.red600,
         focusRing = NuvioPrimitives.red300,
         focusBackground = Color(0xFF3D1A1A),
-        background = Color(0xFF0A0A0E),
         backgroundCard = Color(0xFF241A1A)
     )
 
@@ -74,16 +73,6 @@ object ThemeColors {
         backgroundCard = Color(0xFF24201A)
     )
 
-    val Copper = ThemeColorPalette(
-        secondary = Color(0xFFCD7D4B),
-        secondaryVariant = Color(0xFF9E5735),
-        focusRing = Color(0xFFE8A97F),
-        focusBackground = Color(0xFF3D2A1F),
-        background = Color(0xFF0F0D0C),
-        backgroundElevated = Color(0xFF1E1A18),
-        backgroundCard = Color(0xFF241E1A)
-    )
-
     val Rose = ThemeColorPalette(
         secondary = NuvioPrimitives.rose500,
         secondaryVariant = NuvioPrimitives.rose700,
@@ -98,22 +87,8 @@ object ThemeColors {
         onSecondary = NuvioPrimitives.neutral925,
         onSecondaryVariant = NuvioPrimitives.neutral925,
         focusRing = NuvioPrimitives.white,
-        focusBackground = Color(0x24FFFFFF),
+        focusBackground = Color(0xFF303030),
         backgroundCard = NuvioPrimitives.neutral850
-    )
-
-    /** Smoked silver, a plain colour for any look. */
-    val Silver = ThemeColorPalette(
-        secondary = Color(0xFFC9CDD3),
-        secondaryVariant = Color(0xFF8C929B),
-        onSecondary = NuvioPrimitives.neutral925,
-        onSecondaryVariant = NuvioPrimitives.neutral925,
-        focusRing = Color(0xFFEEF0F4),
-        focusBackground = Color(0x20EEF0F4),
-        background = Color(0xFF050506),
-        backgroundElevated = Color(0xFF0F1012),
-        backgroundCard = Color(0xFF17181B),
-        surface = Color(0xFF111214)
     )
 
     fun getColorPalette(
@@ -132,10 +107,8 @@ object ThemeColors {
             AppTheme.VIOLET -> if (com.nuvio.tv.BuildConfig.STREAMMUX) stream.streammux.tv.StreamMuxPalette else Violet
             AppTheme.EMERALD -> Emerald
             AppTheme.AMBER -> Amber
-            AppTheme.COPPER -> Copper
             AppTheme.ROSE -> Rose
             AppTheme.WHITE -> White
-            AppTheme.SILVER -> Silver
         }
     }
 }

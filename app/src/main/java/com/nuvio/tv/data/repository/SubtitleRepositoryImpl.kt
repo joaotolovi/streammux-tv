@@ -4,7 +4,6 @@ import android.content.Context
 import android.util.Log
 import com.nuvio.tv.core.network.NetworkResult
 import com.nuvio.tv.core.network.safeApiCall
-import com.nuvio.tv.core.logging.redactLinksForLog
 import com.nuvio.tv.data.local.AddonPreferences
 import com.nuvio.tv.data.mediaserver.ServerItemRef
 import com.nuvio.tv.data.remote.api.AddonApi
@@ -12,9 +11,6 @@ import com.nuvio.tv.domain.model.Addon
 import com.nuvio.tv.domain.model.Subtitle
 import com.nuvio.tv.domain.model.enabledAddons
 import com.nuvio.tv.domain.repository.SubtitleRepository
-import com.nuvio.tv.core.health.AddonHealthStore
-import com.nuvio.tv.core.health.HealthOutcome
-import com.nuvio.tv.core.util.canonicalizeAddonUrl
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -23,9 +19,6 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
@@ -33,10 +26,8 @@ import javax.inject.Inject
 class SubtitleRepositoryImpl @Inject constructor(
     @ApplicationContext private val context: Context,
     private val api: AddonApi,
-    private val addonRepository: AddonRepositoryImpl,
-    private val healthStore: AddonHealthStore
+    private val addonRepository: AddonRepositoryImpl
 ) : SubtitleRepository {
-    private val healthScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     companion object {
         private const val TAG = "SubtitleRepository"
@@ -74,13 +65,8 @@ class SubtitleRepositoryImpl @Inject constructor(
         }
         
         Log.d(TAG, "Found ${subtitleAddons.size} subtitle addons: ${subtitleAddons.map { it.name }}")
-        addons.filter { it !in subtitleAddons }.forEach { addon ->
-            val resource = addon.resources.firstOrNull { isSubtitleResource(it.name) } ?: return@forEach
-            trace(AddonSubtitleTrace.skipped(addon.displayName, requestType, id, resource.types, resource.idPrefixes ?: addon.idPrefixes))
-        }
 
         if (subtitleAddons.isEmpty()) {
-            trace(AddonSubtitleTrace.noAddons(addons.size, requestType, id))
             return@withContext emptyList()
         }
 
@@ -127,7 +113,6 @@ class SubtitleRepositoryImpl @Inject constructor(
                                 TAG,
                                 "Subtitle fetch timed out for addon=${addon.name} after ${PER_ADDON_TIMEOUT_MS}ms"
                             )
-                            trace(AddonSubtitleTrace.timedOut(addon.displayName, System.currentTimeMillis() - addonStartMs))
                         }
                         emptyList()
                     }
@@ -186,20 +171,26 @@ class SubtitleRepositoryImpl @Inject constructor(
             videoId?.takeIf { it.isNotBlank() } ?: id
         }
         
+        val encodedType = encodePathSegment(normalizedType)
+        val encodedActualId = encodePathSegment(actualId)
+
+        // Build the subtitle URL with optional extra parameters
         val rawBaseUrl = addon.baseUrl.trimEnd('/')
         val queryStart = rawBaseUrl.indexOf('?')
         val basePath = if (queryStart >= 0) rawBaseUrl.substring(0, queryStart).trimEnd('/') else rawBaseUrl
         val baseQuery = if (queryStart >= 0) rawBaseUrl.substring(queryStart) else ""
-        val requestPath = subtitleRequestPath(normalizedType, actualId, videoHash, videoSize, filename)
-        val subtitleUrl = "$basePath$requestPath$baseQuery"
-
-        Log.d(TAG, "Fetching subtitles from ${addon.name}: ${subtitleUrl.redactLinksForLog()}")
-
-        val healthT0 = android.os.SystemClock.elapsedRealtime()
+        val extraParams = buildExtraParams(videoHash, videoSize, filename)
+        val subtitleUrl = if (extraParams.isNotEmpty()) {
+            "$basePath/subtitles/$encodedType/$encodedActualId/$extraParams.json$baseQuery"
+        } else {
+            "$basePath/subtitles/$encodedType/$encodedActualId.json$baseQuery"
+        }
+        
+        Log.d(TAG, "Fetching subtitles from ${addon.name}: $subtitleUrl")
+        
         return try {
             when (val result = safeApiCall(context) { api.getSubtitles(subtitleUrl) }) {
                 is NetworkResult.Success -> {
-                    recordAddonHealth(addon.baseUrl, HealthOutcome.SUCCESS, android.os.SystemClock.elapsedRealtime() - healthT0)
                     val subtitles = result.data.subtitles?.mapNotNull { dto ->
                         val url = dto.url?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
                         val lang = dto.lang?.takeIf { it.isNotBlank() } ?: dto.language?.takeIf { it.isNotBlank() } ?: "und"
@@ -216,61 +207,43 @@ class SubtitleRepositoryImpl @Inject constructor(
                     } ?: emptyList()
                     
                     Log.d(TAG, "Got ${subtitles.size} subtitles from ${addon.name}")
-                    trace(AddonSubtitleTrace.answered(addon.displayName, result.data.subtitles?.size ?: 0, subtitles.size, elapsedSince(healthT0), requestPath))
                     subtitles
                 }
                 is NetworkResult.Error -> {
-                    recordAddonHealth(addon.baseUrl, HealthOutcome.FAILURE, android.os.SystemClock.elapsedRealtime() - healthT0)
                     Log.e(TAG, "Failed to fetch subtitles from ${addon.name}: code=${result.code} message=${result.message}")
-                    trace(AddonSubtitleTrace.failed(addon.displayName, failureLabel(result.code, result.message), elapsedSince(healthT0), requestPath))
                     emptyList()
                 }
                 NetworkResult.Loading -> emptyList()
             }
         } catch (e: Exception) {
-            recordAddonHealth(addon.baseUrl, HealthOutcome.FAILURE, android.os.SystemClock.elapsedRealtime() - healthT0)
             Log.e(TAG, "Exception fetching subtitles from ${addon.name}", e)
-            trace(AddonSubtitleTrace.failed(addon.displayName, failureLabel(null, e.javaClass.simpleName), elapsedSince(healthT0), requestPath))
             emptyList()
         }
     }
-
-    private fun trace(line: String) {
-        Log.i(TAG, line)
-        AddonSubtitleTrace.note(line)
-    }
-
-    private fun elapsedSince(startMs: Long): Long = android.os.SystemClock.elapsedRealtime() - startMs
-
-    private fun failureLabel(code: Int?, message: String?): String {
-        val detail = message.orEmpty().redactLinksForLog().replace(Regex("\\s+"), " ").take(120)
-        return if (code != null) "http_$code($detail)" else "error($detail)"
-    }
     
-    private fun recordAddonHealth(baseUrl: String, outcome: HealthOutcome, latencyMs: Long) {
-        healthScope.launch {
-            healthStore.record(AddonHealthStore.addonKey(canonicalizeAddonUrl(baseUrl)), outcome, latencyMs)
+    private fun buildExtraParams(
+        videoHash: String?,
+        videoSize: Long?,
+        filename: String?
+    ): String {
+        val params = mutableListOf<String>()
+        
+        videoHash?.let { params.add("videoHash=$it") }
+        videoSize?.let { params.add("videoSize=$it") }
+        filename?.let {
+            params.add("filename=${encodePathSegment(it)}")
         }
+        
+        return if (params.isNotEmpty()) {
+            params.joinToString("&")
+        } else {
+            ""
+        }
+    }
+
+    private fun encodePathSegment(value: String): String {
+        return java.net.URLEncoder.encode(value, "UTF-8").replace("+", "%20")
     }
 
     private fun String?.isNullOfBlank(): Boolean = this == null || this.isBlank()
 }
-
-internal fun subtitleRequestPath(
-    type: String,
-    id: String,
-    videoHash: String?,
-    videoSize: Long?,
-    filename: String?
-): String {
-    val params = buildList {
-        videoHash?.let { add("videoHash=$it") }
-        videoSize?.let { add("videoSize=$it") }
-        filename?.let { add("filename=${encodeSubtitlePathSegment(it)}") }
-    }
-    val base = "/subtitles/${encodeSubtitlePathSegment(type)}/${encodeSubtitlePathSegment(id)}"
-    return if (params.isEmpty()) "$base.json" else "$base/${params.joinToString("&")}.json"
-}
-
-private fun encodeSubtitlePathSegment(value: String): String =
-    java.net.URLEncoder.encode(value, "UTF-8").replace("+", "%20")

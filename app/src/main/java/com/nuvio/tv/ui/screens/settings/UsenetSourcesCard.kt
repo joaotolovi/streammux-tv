@@ -5,13 +5,23 @@ package com.nuvio.tv.ui.screens.settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.annotation.PluralsRes
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -20,8 +30,13 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.tv.material3.Card
+import androidx.tv.material3.CardDefaults
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.nuvio.tv.R
@@ -33,13 +48,9 @@ import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
 import com.nuvio.tv.ui.components.NuvioDialog
-import com.nuvio.tv.ui.screens.account.InputField
 import com.nuvio.tv.ui.theme.NuvioTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-
-/** The sources group and the search section; each is its own lazy item on the settings page. */
-internal enum class UsenetSourcesPart { SOURCES, SEARCH }
 
 @Composable
 internal fun UsenetSourcesCard(
@@ -51,34 +62,30 @@ internal fun UsenetSourcesCard(
     tuneProvider: ((UsenetProvider) -> Unit)? = null,
     indexerStatuses: Map<String, IndexerStatus> = emptyMap(),
     /** The User-Agents an indexer without its own sends, shown in its editor. */
-    globalSearchAgent: String = USENET_USER_AGENT,
-    globalDownloadAgent: String = USENET_DOWNLOAD_AGENT,
+    globalSearchAgent: String = NUVIO_USER_AGENT,
+    globalDownloadAgent: String = NUVIO_USER_AGENT,
     setUpFromPhone: ((String?) -> Unit)? = null,
     phoneSetupOpen: Boolean = false,
     expanded: Set<UsenetSettingsSection> = UsenetSettingsSection.entries.toSet(),
     onToggleSection: (UsenetSettingsSection) -> Unit = {},
-    part: UsenetSourcesPart = UsenetSourcesPart.SOURCES
+    takeEntryFocus: () -> Boolean = { false }
 ) {
+    // Composed after the sources load: take the page's entry focus if it is still where it landed meanwhile.
+    LaunchedEffect(Unit) { if (takeEntryFocus()) runCatching { initialFocusRequester.requestFocus() } }
     val phoneRow = remember { FocusRequester() }
     val rankingPhoneRow = remember { FocusRequester() }
     val addProviderRow = remember { FocusRequester() }
     val addIndexerRow = remember { FocusRequester() }
-    // Set by the row that opened the QR overlay, so only that part of the page takes focus back.
-    var phoneEntry by remember { mutableStateOf<FocusRequester?>(null) }
+    var phoneEntry by remember { mutableStateOf(phoneRow) }
     var phoneSetupShown by remember { mutableStateOf(false) }
     // The QR overlay took focus; give it back to the row that opened it, not the side menu.
     LaunchedEffect(phoneSetupOpen) {
         if (phoneSetupOpen) phoneSetupShown = true
-        else if (phoneSetupShown) {
-            phoneSetupShown = false
-            phoneEntry?.let { entry -> runCatching { entry.requestFocus() } }
-            phoneEntry = null
-        }
+        else if (phoneSetupShown) { phoneSetupShown = false; runCatching { phoneEntry.requestFocus() } }
     }
     // Pauses end on their own: refresh the labels when the next one ends, not only when a status changes.
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(indexerStatuses, now) {
-        if (part != UsenetSourcesPart.SOURCES) return@LaunchedEffect
         val nextEnd = indexerStatuses.values.map { it.pausedUntil }.filter { it > now }.minOrNull() ?: return@LaunchedEffect
         delay(nextEnd - System.currentTimeMillis() + 1)
         now = System.currentTimeMillis()
@@ -111,20 +118,16 @@ internal fun UsenetSourcesCard(
         StreamRankingPreset.HD_SDR -> R.string.usenet_ranking_hd_sdr_desc
         StreamRankingPreset.CUSTOM -> R.string.usenet_ranking_custom_desc
     }
-    val multiAudio = stringResource(R.string.usenet_ranking_multi_audio)
-    val dualAudio = stringResource(R.string.usenet_ranking_dual_audio)
-    val anyLanguage = stringResource(R.string.usenet_ranking_any_language)
-    val languageOptions = remember(multiAudio, dualAudio, anyLanguage, Locale.getDefault()) {
-        listOf(SettingsPickerOption("", anyLanguage)) + StreamRankingPresets.languages.map { code ->
+    val languageOptions = listOf(SettingsPickerOption("", stringResource(R.string.usenet_ranking_any_language))) +
+        StreamRankingPresets.languages.map { code ->
             SettingsPickerOption(code, when (code) {
-                "multi" -> multiAudio
-                "dual" -> dualAudio
+                "multi" -> stringResource(R.string.usenet_ranking_multi_audio)
+                "dual" -> stringResource(R.string.usenet_ranking_dual_audio)
                 else -> Locale.forLanguageTag(code).getDisplayLanguage(Locale.getDefault())
             })
         }
-    }
     val unlimited = stringResource(R.string.usenet_no_limit)
-    if (part == UsenetSourcesPart.SOURCES) {
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         SettingsGroupCard(title = configuration.customAddonName.ifBlank { stringResource(R.string.usenet_sources_title) }) {
             SettingsToggleRow(title = stringResource(R.string.usenet_builtin_enabled),
                 subtitle = stringResource(R.string.usenet_builtin_description), checked = configuration.enabled,
@@ -174,50 +177,47 @@ internal fun UsenetSourcesCard(
                     onToggle = { update(configuration.copy(hideDuplicates = !configuration.hideDuplicates)) })
             }
         }
-    } else {
-        SettingsGroupCard {
-            UsenetSettingsSection(UsenetSettingsSection.SEARCH, expanded, onToggleSection) {
-                SettingsActionRow(
-                    title = stringResource(R.string.usenet_custom_addon_name),
-                    subtitle = stringResource(R.string.usenet_custom_addon_name_hint),
-                    value = configuration.customAddonName.takeIf { it.isNotBlank() },
-                    onClick = { picker = "customAddonName" }
-                )
-                SettingsActionRow(
-                    title = stringResource(R.string.usenet_addon_name_format),
-                    subtitle = configuration.addonNameFormat,
-                    onClick = { picker = "addonNameFormat" }
-                )
-                SettingsActionRow(title = stringResource(R.string.usenet_filters),
-                    subtitle = stringResource(R.string.usenet_filters_hint), onClick = { picker = "filters" })
-                SettingsActionRow(title = stringResource(R.string.usenet_sort_priority),
-                    subtitle = stringResource(R.string.usenet_sort_priority_hint), onClick = { picker = "priority" })
-                if (setUpFromPhone != null) SettingsActionRow(title = stringResource(R.string.usenet_ranking_phone),
-                    subtitle = stringResource(R.string.usenet_ranking_phone_desc),
-                    onClick = { phoneEntry = rankingPhoneRow; setUpFromPhone(UsenetSourcesConfigServer.OPEN_RANKING) }, modifier = Modifier.focusRequester(rankingPhoneRow))
-                SettingsActionRow(title = stringResource(R.string.usenet_result_limit),
-                    subtitle = stringResource(R.string.usenet_result_limit_description),
-                    value = if (configuration.maxResults == UsenetSourceConfiguration.UNLIMITED_RESULTS) unlimited
-                        else configuration.maxResults.toString(), onClick = { picker = "limit" })
-                SettingsActionRow(title = stringResource(R.string.usenet_indexer_results),
-                    subtitle = stringResource(R.string.usenet_indexer_results_description),
-                    value = if (configuration.indexerResultsLimit == UsenetSourceConfiguration.AUTO_INDEXER_RESULTS)
-                        stringResource(R.string.usenet_indexer_results_auto, configuration.indexerResults)
-                        else configuration.indexerResultsLimit.toString(), onClick = { picker = "indexerResults" })
-                SettingsToggleRow(title = stringResource(R.string.usenet_progressive_results),
-                    subtitle = stringResource(R.string.usenet_progressive_results_description), checked = configuration.progressiveResults,
-                    onToggle = { update(configuration.copy(progressiveResults = !configuration.progressiveResults)) })
-                SettingsToggleRow(title = stringResource(R.string.usenet_available_first),
-                    subtitle = stringResource(R.string.usenet_available_first_description), checked = configuration.availableFirst,
-                    onToggle = { update(configuration.copy(availableFirst = !configuration.availableFirst)) })
-                SettingsToggleRow(title = stringResource(R.string.usenet_stream_formatter),
-                    subtitle = stringResource(R.string.usenet_stream_formatter_description), checked = configuration.useStreamFormatter,
-                    onToggle = { update(configuration.copy(useStreamFormatter = !configuration.useStreamFormatter)) })
-                // The formatter's templates decide whether a result shows its release name.
-                if (!configuration.useStreamFormatter) SettingsToggleRow(title = stringResource(R.string.usenet_show_release_names),
-                    subtitle = stringResource(R.string.usenet_show_release_names_description), checked = configuration.showReleaseNames,
-                    onToggle = { update(configuration.copy(showReleaseNames = !configuration.showReleaseNames)) })
-            }
+        UsenetSettingsSection(UsenetSettingsSection.SEARCH, expanded, onToggleSection) {
+            SettingsActionRow(
+                title = stringResource(R.string.usenet_custom_addon_name),
+                subtitle = stringResource(R.string.usenet_custom_addon_name_hint),
+                value = configuration.customAddonName.takeIf { it.isNotBlank() },
+                onClick = { picker = "customAddonName" }
+            )
+            SettingsActionRow(
+                title = stringResource(R.string.usenet_addon_name_format),
+                subtitle = configuration.addonNameFormat,
+                onClick = { picker = "addonNameFormat" }
+            )
+            SettingsActionRow(title = stringResource(R.string.usenet_filters),
+                subtitle = stringResource(R.string.usenet_filters_hint), onClick = { picker = "filters" })
+            SettingsActionRow(title = stringResource(R.string.usenet_sort_priority),
+                subtitle = stringResource(R.string.usenet_sort_priority_hint), onClick = { picker = "priority" })
+            if (setUpFromPhone != null) SettingsActionRow(title = stringResource(R.string.usenet_ranking_phone),
+                subtitle = stringResource(R.string.usenet_ranking_phone_desc),
+                onClick = { phoneEntry = rankingPhoneRow; setUpFromPhone(UsenetSourcesConfigServer.OPEN_RANKING) }, modifier = Modifier.focusRequester(rankingPhoneRow))
+            SettingsActionRow(title = stringResource(R.string.usenet_result_limit),
+                subtitle = stringResource(R.string.usenet_result_limit_description),
+                value = if (configuration.maxResults == UsenetSourceConfiguration.UNLIMITED_RESULTS) unlimited
+                    else configuration.maxResults.toString(), onClick = { picker = "limit" })
+            SettingsActionRow(title = stringResource(R.string.usenet_indexer_results),
+                subtitle = stringResource(R.string.usenet_indexer_results_description),
+                value = if (configuration.indexerResultsLimit == UsenetSourceConfiguration.AUTO_INDEXER_RESULTS)
+                    stringResource(R.string.usenet_indexer_results_auto, configuration.indexerResults)
+                    else configuration.indexerResultsLimit.toString(), onClick = { picker = "indexerResults" })
+            SettingsToggleRow(title = stringResource(R.string.usenet_progressive_results),
+                subtitle = stringResource(R.string.usenet_progressive_results_description), checked = configuration.progressiveResults,
+                onToggle = { update(configuration.copy(progressiveResults = !configuration.progressiveResults)) })
+            SettingsToggleRow(title = stringResource(R.string.usenet_available_first),
+                subtitle = stringResource(R.string.usenet_available_first_description), checked = configuration.availableFirst,
+                onToggle = { update(configuration.copy(availableFirst = !configuration.availableFirst)) })
+            SettingsToggleRow(title = stringResource(R.string.usenet_stream_formatter),
+                subtitle = stringResource(R.string.usenet_stream_formatter_description), checked = configuration.useStreamFormatter,
+                onToggle = { update(configuration.copy(useStreamFormatter = !configuration.useStreamFormatter)) })
+            // The formatter's templates decide whether a result shows its release name.
+            if (!configuration.useStreamFormatter) SettingsToggleRow(title = stringResource(R.string.usenet_show_release_names),
+                subtitle = stringResource(R.string.usenet_show_release_names_description), checked = configuration.showReleaseNames,
+                onToggle = { update(configuration.copy(showReleaseNames = !configuration.showReleaseNames)) })
         }
     }
     when (picker) {
@@ -241,7 +241,7 @@ internal fun UsenetSourcesCard(
                 SettingsDialogActionRow {
                     SettingsDialogActionButton(text = stringResource(R.string.action_cancel), onClick = { picker = null })
                     SettingsDialogActionButton(text = stringResource(R.string.action_save), primary = true, onClick = {
-                        update(configuration.copy(customAddonName = name.trim().take(MAX_USENET_ADDON_NAME_LENGTH)))
+                        update(configuration.copy(customAddonName = name.trim()))
                         picker = null
                     })
                 }
@@ -505,12 +505,11 @@ private fun ProviderEditor(item: UsenetProvider, isNew: Boolean, test: suspend (
             SourceField(stringResource(R.string.usenet_provider_connections), connections, { connections = it }, numeric = true)
         }
         // Outside the scrolling fields, so messages are visible next to the buttons.
-        if (error) Text(stringResource(R.string.usenet_provider_invalid), style = MaterialTheme.typography.bodySmall,
-            color = NuvioTheme.colors.Error)
+        if (error) Text(stringResource(R.string.usenet_provider_invalid), color = NuvioTheme.colors.TextSecondary)
         val result = tested?.takeIf { it.first == value() }?.second
         if (testing || result != null) Text(stringResource(
             result?.messageRes(anonymous = username.isEmpty() && password.isEmpty()) ?: R.string.usenet_provider_test_running
-        ), style = MaterialTheme.typography.bodySmall, color = testResultColor(result?.let { it == ProviderTestResult.SUCCESS }))
+        ), color = NuvioTheme.colors.TextSecondary)
         SettingsDialogActionRow {
             SettingsDialogActionButton(text = stringResource(R.string.action_cancel), onClick = onDismiss)
             SettingsDialogActionButton(text = stringResource(R.string.usenet_provider_test), enabled = !testing, onClick = {
@@ -667,13 +666,13 @@ private fun IndexerEditor(item: UsenetIndexer, isNew: Boolean, test: suspend (Us
                     value = downloadAgentLabel, onClick = { editing = "downloadAgent" })
             }
         }
-        error?.let { Text(stringResource(it), style = MaterialTheme.typography.bodySmall, color = NuvioTheme.colors.Error) }
+        error?.let { Text(stringResource(it), color = NuvioTheme.colors.TextSecondary) }
         val result = tested?.takeIf { it.first == value() }?.second
         if (testing || result != null) Text(stringResource(when {
             testing -> R.string.usenet_test_running
             result == true -> R.string.usenet_test_success
             else -> R.string.usenet_test_failed
-        }), style = MaterialTheme.typography.bodySmall, color = testResultColor(result.takeUnless { testing }))
+        }), color = NuvioTheme.colors.TextSecondary)
         SettingsDialogActionRow {
             SettingsDialogActionButton(text = stringResource(R.string.action_cancel), onClick = onDismiss)
             SettingsDialogActionButton(text = stringResource(R.string.usenet_test_indexer), enabled = !testing, onClick = {
@@ -689,14 +688,6 @@ private fun IndexerEditor(item: UsenetIndexer, isNew: Boolean, test: suspend (Us
             })
         }
     }
-}
-
-/** A test that is still running is neutral; its answer takes the theme's colour for good or bad news. */
-@Composable
-private fun testResultColor(passed: Boolean?) = when (passed) {
-    null -> NuvioTheme.colors.TextSecondary
-    true -> NuvioTheme.colors.Success
-    false -> NuvioTheme.colors.Error
 }
 
 @Composable
@@ -762,18 +753,36 @@ private fun PhoneSetupRow(onClick: () -> Unit) = SettingsActionRow(title = strin
 @Composable
 internal fun SourceField(label: String, value: String, changed: (String) -> Unit,
     secret: Boolean = false, numeric: Boolean = false) {
+    val focus = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
-    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.xs)) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(label, style = MaterialTheme.typography.labelMedium, color = NuvioTheme.colors.TextSecondary)
-        // The same field as the media server sign-in: the remote moves between fields, OK opens the keyboard.
-        InputField(value = value, onValueChange = changed, placeholder = "",
-            keyboardType = when {
-                secret -> KeyboardType.Password
-                numeric -> KeyboardType.Number
-                else -> KeyboardType.Text
-            },
-            isPassword = secret, imeAction = ImeAction.Next,
-            onImeAction = { focusManager.moveFocus(FocusDirection.Down) },
-            modifier = Modifier.fillMaxWidth().testTag(label))
+        Card(onClick = { focus.requestFocus() }, modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.colors(containerColor = NuvioTheme.colors.Background,
+                focusedContainerColor = NuvioTheme.colors.BackgroundElevated), scale = CardDefaults.scale(focusedScale = 1f)) {
+            BasicTextField(value = value, onValueChange = changed, singleLine = true,
+                modifier = Modifier.fillMaxWidth().padding(12.dp).focusRequester(focus).testTag(label)
+                    // A focused text field keeps the D-pad; without this a remote cannot reach the next field.
+                    .onPreviewKeyEvent { event ->
+                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        when (event.key) {
+                            Key.DirectionDown -> focusManager.moveFocus(FocusDirection.Down)
+                            Key.DirectionUp -> focusManager.moveFocus(FocusDirection.Up)
+                            else -> false
+                        }
+                    },
+                visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
+                keyboardOptions = KeyboardOptions(keyboardType = when {
+                    secret -> KeyboardType.Password
+                    numeric -> KeyboardType.Number
+                    else -> KeyboardType.Text
+                }, imeAction = ImeAction.Next),
+                keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }),
+                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                    color = NuvioTheme.colors.TextPrimary,
+                    textDirection = TextDirection.Content
+                ),
+                cursorBrush = SolidColor(NuvioTheme.colors.Primary))
+        }
     }
 }

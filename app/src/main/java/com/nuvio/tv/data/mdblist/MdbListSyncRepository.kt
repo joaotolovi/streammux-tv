@@ -2,9 +2,6 @@ package com.nuvio.tv.data.mdblist
 
 import com.nuvio.tv.core.tracking.TrackingRefreshGate
 import com.nuvio.tv.core.tracking.TrackingRefreshIntent
-import java.io.IOException
-import java.io.InputStream
-import java.io.OutputStream
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -20,12 +17,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.decodeFromStream
-import kotlinx.serialization.json.encodeToStream
 
 class MdbListSyncRepository(
     private val storage: MdbListSyncStorage,
@@ -35,14 +29,10 @@ class MdbListSyncRepository(
     private val coroutineScope: CoroutineScope,
     private val now: () -> Long = System::currentTimeMillis,
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
-    private val playerOpen: () -> Boolean = { false },
-    private val encode: (MdbListSyncSnapshot, OutputStream) -> Unit = { snapshot, output ->
-        writeMdbListSnapshot(defaultJson, snapshot, output)
-    },
     private val ratingsEnabled: () -> Boolean = { false },
     private val remote: (MdbListAuthScope) -> MdbListSyncRemote = { MdbListHttpSyncRemote(api, it) }
 ) {
-    private val json = defaultJson
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val mutex = Mutex()
     private val gate = TrackingRefreshGate()
     private val mutableState = MutableStateFlow(MdbListSyncState())
@@ -120,8 +110,7 @@ class MdbListSyncRepository(
                         scope = scope,
                         isLoading = false,
                         error = error.toMdbListSyncError(),
-                        retryAtEpochMs = (error as? MdbListApiException)?.retryAtEpochMs
-                            ?: (attemptedAt + AUTOMATIC_INTERVAL_MS).takeIf { error is MdbListSaveMemoryException },
+                        retryAtEpochMs = (error as? MdbListApiException)?.retryAtEpochMs,
                         attemptedAtEpochMs = attemptedAt
                     )
                 }
@@ -160,23 +149,15 @@ class MdbListSyncRepository(
         val accountId = authorization.user?.id ?: return null
         val current = mutableState.value
         if (current.scope == scope && current.snapshot?.accountId == accountId) return current.snapshot
-        val persistedSnapshot = storage.loadStream(scope.profileId) { readMdbListSnapshot(json, it) }
+        val payload = storage.load(scope.profileId)
+        val persistedSnapshot = payload?.let { runCatching { json.decodeFromString<MdbListSyncSnapshot>(it) }.getOrNull() }
             ?.takeIf { it.accountId == accountId }
         var snapshot = persistedSnapshot ?: MdbListSyncSnapshot(accountId)
         storage.loadPlayback(scope.profileId)
             ?.takeIf(String::isNotBlank)
             ?.let { storagePlayback ->
-                decodePlaybackOverride(storagePlayback, persistedSnapshot, accountId)?.let { override ->
-                    snapshot = snapshot.copy(playback = override.playback)
-                    override.check?.let { check ->
-                        snapshot = snapshot.copy(
-                            activities = check.activities,
-                            watermark = check.watermark,
-                            checkedAtEpochMs = check.checkedAtEpochMs,
-                            isInitialized = check.isInitialized,
-                            invalidatedBuckets = check.invalidatedBuckets
-                        )
-                    }
+                decodePlaybackOverride(storagePlayback, persistedSnapshot, accountId)?.let { playback ->
+                    snapshot = snapshot.copy(playback = playback)
                 }
             }
         checkScope(scope)
@@ -202,14 +183,8 @@ class MdbListSyncRepository(
             previous.checkedAtEpochMs == snapshot.checkedAtEpochMs &&
             previous.isInitialized == snapshot.isInitialized &&
             previous.accountId == snapshot.accountId
-        val historyUnchanged = previous != null &&
-            previous.watched === snapshot.watched &&
-            previous.dropped === snapshot.dropped &&
-            previous.ratings === snapshot.ratings &&
-            previous.library === snapshot.library &&
-            previous.accountId == snapshot.accountId
-        val storedSnapshot = if (historyUnchanged) {
-            snapshot.copy(storageRevision = previous?.storageRevision)
+        val storedSnapshot = if (onlyPlaybackChanged) {
+            snapshot
         } else {
             snapshot.copy(storageRevision = UUID.randomUUID().toString())
         }
@@ -219,28 +194,18 @@ class MdbListSyncRepository(
         } else if (onlyPlaybackChanged && currentProjection !== MdbListProgressProjection.Empty) {
             currentProjection.withUpdatedPlayback(snapshot.playback)
         } else MdbListProgressProjection(storedSnapshot)
-        if (historyUnchanged) {
+        if (onlyPlaybackChanged) {
             val playbackPayload = json.encodeToString(
                 MdbListPlaybackOverride(
                     accountId = storedSnapshot.accountId,
                     storageRevision = storedSnapshot.storageRevision,
-                    playback = storedSnapshot.playback,
-                    check = MdbListCheckState(
-                        activities = storedSnapshot.activities,
-                        watermark = storedSnapshot.watermark,
-                        checkedAtEpochMs = storedSnapshot.checkedAtEpochMs,
-                        isInitialized = storedSnapshot.isInitialized,
-                        invalidatedBuckets = storedSnapshot.invalidatedBuckets
-                    )
+                    playback = storedSnapshot.playback
                 )
             )
             storage.savePlayback(scope.profileId, playbackPayload) { checkScope(scope) }
         } else {
-            try {
-                storage.saveStream(scope.profileId, { checkScope(scope) }) { output -> encode(storedSnapshot, output) }
-            } catch (_: OutOfMemoryError) {
-                throw MdbListSaveMemoryException()
-            }
+            val payload = json.encodeToString(storedSnapshot)
+            storage.save(scope.profileId, payload) { checkScope(scope) }
         }
         checkScope(scope)
         mutableProjection.value = MdbListProgressState(scope, projection)
@@ -251,19 +216,18 @@ class MdbListSyncRepository(
         payload: String,
         persistedSnapshot: MdbListSyncSnapshot?,
         accountId: Long
-    ): MdbListPlaybackOverride? {
+    ): List<MdbListPlayback>? {
         val override = runCatching {
             json.decodeFromString<MdbListPlaybackOverride>(payload)
         }.getOrNull()
         if (override != null) {
-            return override.takeIf {
+            return override.playback.takeIf {
                 persistedSnapshot != null && override.accountId == accountId &&
                     override.storageRevision == persistedSnapshot.storageRevision
             }
         }
         return runCatching { json.decodeFromString<List<MdbListPlayback>>(payload) }.getOrNull()
             ?.takeIf { persistedSnapshot != null && persistedSnapshot.storageRevision == null }
-            ?.let { MdbListPlaybackOverride(accountId, null, it) }
     }
 
     private fun shouldRefresh(intent: TrackingRefreshIntent): Boolean {
@@ -271,7 +235,6 @@ class MdbListSyncRepository(
         val now = now()
         if (current.retryAtEpochMs?.let { it > now } == true) return false
         if (intent != TrackingRefreshIntent.AUTOMATIC) return true
-        if (playerOpen()) return false
         if (current.error != null) return current.attemptedAtEpochMs?.let { now - it !in 0 until ERROR_RETRY_MS } ?: true
         if (current.snapshot?.invalidatedBuckets?.isNotEmpty() == true) return true
         return current.snapshot?.checkedAtEpochMs?.let { now - it !in 0 until AUTOMATIC_INTERVAL_MS } ?: true
@@ -293,43 +256,14 @@ class MdbListSyncRepository(
     }
 
     companion object {
-        private val defaultJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
         const val AUTOMATIC_INTERVAL_MS = 15L * 60 * 1_000
         const val ERROR_RETRY_MS = 60_000L
     }
 }
 
-/** Playback, and the last check when only that changed, kept apart so the history itself is not rewritten. */
 @Serializable
 private data class MdbListPlaybackOverride(
     val accountId: Long,
     val storageRevision: String? = null,
-    val playback: List<MdbListPlayback>,
-    val check: MdbListCheckState? = null
+    val playback: List<MdbListPlayback>
 )
-
-@Serializable
-private data class MdbListCheckState(
-    val activities: MdbListActivities? = null,
-    val watermark: String? = null,
-    val checkedAtEpochMs: Long? = null,
-    val isInitialized: Boolean = false,
-    val invalidatedBuckets: Set<MdbListSyncBucket> = emptySet()
-)
-
-/** The saved history read straight from [input]; null when it is damaged. A read that fails throws. */
-@OptIn(ExperimentalSerializationApi::class)
-internal fun readMdbListSnapshot(json: Json, input: InputStream): MdbListSyncSnapshot? = try {
-    MdbListSharedValues.sharing { json.decodeFromStream<MdbListSyncSnapshot>(input) }
-} catch (error: IOException) {
-    throw error
-} catch (_: Exception) {
-    null
-}
-
-@OptIn(ExperimentalSerializationApi::class)
-internal fun writeMdbListSnapshot(json: Json, snapshot: MdbListSyncSnapshot, output: OutputStream) {
-    json.encodeToStream(snapshot, output)
-}
-
-internal class MdbListSaveMemoryException : Exception("Not enough memory to save MDBList data")

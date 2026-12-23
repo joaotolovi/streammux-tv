@@ -5,7 +5,6 @@ import com.nuvio.tv.core.auth.TransientAuthRefreshException
 import com.nuvio.tv.core.auth.shouldRetryAuthRefreshResponse
 import com.nuvio.tv.core.network.BackendRateLimitCoordinator
 import com.nuvio.tv.core.network.BackendRateLimitPlugin
-import com.nuvio.tv.core.network.IPv4FirstDns
 import com.nuvio.tv.core.network.RealtimeSocketFactory
 import com.nuvio.tv.core.network.backendRetryDelayMillis
 import com.nuvio.tv.core.network.isRetryableBackendResponse
@@ -29,7 +28,6 @@ import io.github.jan.supabase.realtime.realtime
 import io.github.jan.supabase.realtime.websocket.KtorRealtimeWebsocketFactory
 import io.github.jan.supabase.storage.Storage
 import io.github.jan.supabase.storage.storage
-import io.ktor.client.engine.okhttp.OkHttp
 import io.github.jan.supabase.supabaseJson
 import io.ktor.client.plugins.HttpResponseValidator
 import io.ktor.client.plugins.HttpRequestRetry
@@ -66,7 +64,6 @@ object SupabaseModule {
             supabaseUrl = serverConfiguration.backendUrl,
             supabaseKey = serverConfiguration.publishableKey
         ) {
-            httpEngine = OkHttp.create { config { dns(IPv4FirstDns()) } }
             httpConfig {
                 install(BackendRateLimitPlugin) {
                     coordinator = rateLimitCoordinator

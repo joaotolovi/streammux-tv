@@ -1,5 +1,6 @@
 package com.nuvio.tv.ui.components
 
+import com.nuvio.tv.ui.util.restoreRowFocus
 import com.nuvio.tv.ui.screens.home.continueWatchingItemKey
 
 import com.nuvio.tv.ui.theme.NuvioTheme
@@ -17,14 +18,12 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.focusGroup
@@ -68,9 +67,7 @@ fun GridContinueWatchingSection(
     cardStyle: ContinueWatchingCardStyle = ContinueWatchingCardStyle.CARD,
     cornerRadius: Dp = NuvioTheme.radii.md,
     posterCardWidth: Dp? = null,
-    posterCardHeight: Dp? = null,
-    /** Replaces the options dialog on a long press when set. */
-    onLongPress: ((ContinueWatchingItem) -> Unit)? = null
+    posterCardHeight: Dp? = null
 ) {
     if (items.isEmpty()) return
 
@@ -111,20 +108,6 @@ fun GridContinueWatchingSection(
             }
         }
 
-        // Take the remembered card when it is on screen, otherwise the nearest one that is, the way the
-        // classic row does it. Read apart from composition: the row's layout is rewritten on every measure.
-        val restorerTarget by remember(listState, items, focusRequesters) {
-            derivedStateOf {
-                val visible = listState.layoutInfo.visibleItemsInfo
-                    .map { it.index }
-                    .filter { it in items.indices }
-                val remembered = lastFocusedIndex.intValue
-                val idx = remembered.takeIf { it in visible }
-                    ?: visible.minByOrNull { abs(it - remembered) }
-                idx?.let { focusRequesters[it] } ?: FocusRequester.Default
-            }
-        }
-
         LazyRow(
             state = listState,
             modifier = Modifier
@@ -135,7 +118,20 @@ fun GridContinueWatchingSection(
                         Modifier.fillMaxWidth()
                 )
                 .focusRequester(rowFocusRequester)
-                .focusRestorer(restorerTarget)
+                .restoreRowFocus {
+                    // Take the remembered card when it is on screen, otherwise the nearest one
+                    // that is, the way the classic row does it. Falling back to whichever
+                    // requester was registered first can hand focus to a card that is not
+                    // composed, and focus then lands wherever the directional search goes.
+                    val visible = listState.layoutInfo.visibleItemsInfo
+                        .map { it.index }
+                        .filter { it in items.indices }
+                    val remembered = lastFocusedIndex.intValue
+                    val idx = remembered.takeIf { it in visible }
+                        ?: visible.minByOrNull { abs(it - remembered) }
+                    idx?.let { focusRequesters[it] }
+                        ?: FocusRequester.Default
+                }
                 .focusGroup(),
             contentPadding = PaddingValues(horizontal = 36.dp, vertical = NuvioTheme.spacing.none),
             horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md)
@@ -147,11 +143,8 @@ fun GridContinueWatchingSection(
                 val requester = focusRequesters.getOrPut(index) { FocusRequester() }
                 val focusModifier = Modifier.focusRequester(requester)
                 val stableOnClick = remember(progress) { { onItemClick(progress) } }
-                val stableOnLongPress = remember(progress, onLongPress) {
-                    { if (onLongPress != null) onLongPress(progress) else { optionsItem = progress } }
-                }
-                val isCardFocusedState = remember { mutableStateOf(false) }
-                var isCardFocused by isCardFocusedState
+                val stableOnLongPress = remember(progress) { { optionsItem = progress } }
+                var isCardFocused by remember { mutableStateOf(false) }
 
                 ContinueWatchingCard(
                     item = progress,
@@ -161,7 +154,7 @@ fun GridContinueWatchingSection(
                     useEpisodeThumbnails = useEpisodeThumbnails,
                     cardStyle = cardStyle,
                     cornerRadius = cornerRadius,
-                    isFocused = isCardFocusedState,
+                    isFocused = isCardFocused,
                     modifier = focusModifier
                         .onFocusChanged { focusState ->
                             isCardFocused = focusState.isFocused

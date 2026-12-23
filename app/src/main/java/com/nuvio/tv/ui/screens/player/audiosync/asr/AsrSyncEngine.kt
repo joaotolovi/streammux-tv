@@ -128,9 +128,6 @@ internal class AsrSyncEngine(
     private var released = false
     private var worker: Thread? = null
 
-    /** A recognition is running outside [lock] with the recogniser it took. Guarded by [lock]. */
-    private var transcribing = false
-
     /** False while recognition cannot help (no recogniser, no usable reference, foreign audio). */
     @Volatile
     private var listening = true
@@ -142,26 +139,8 @@ internal class AsrSyncEngine(
     fun heardWords(): List<HeardWord> = synchronized(lock) { heard.toList() }
 
     fun setRecognizer(recognizer: SpeechToText?) {
-        // Under the lock: the worker reads it there right after checking it is set.
-        synchronized(lock) {
-            stt = recognizer
-            lock.notifyAll()
-        }
-    }
-
-    /**
-     * Takes the recogniser away and waits up to [timeoutMs] for a recognition already running with it, so the model
-     * can be closed at once. False when one still runs: the model must then be closed later.
-     */
-    fun detachRecognizer(timeoutMs: Long): Boolean = synchronized(lock) {
-        stt = null
-        val deadline = System.nanoTime() + timeoutMs * 1_000_000L
-        while (transcribing) {
-            val leftMs = (deadline - System.nanoTime()) / 1_000_000L
-            if (leftMs <= 0L) return@synchronized false
-            lock.wait(leftMs)
-        }
-        true
+        stt = recognizer
+        synchronized(lock) { lock.notifyAll() }
     }
 
     /**
@@ -337,24 +316,17 @@ internal class AsrSyncEngine(
                 while (!released && (queue.isEmpty() || stt == null || target == null ||
                         (references.isEmpty() && !expectingReferences()))) lock.wait()
                 if (released) return
-                transcribing = true
                 nextSegment().also { queuedSamples -= it.samples.size } to stt!!
             }
             // Once synced, keep listening just ahead of the playhead: a scene the release adds or
             // cuts shows up as a new offset there before it is on screen.
-            val skipped = locked && !segment.spread && !nearPlayhead(segment)
+            if (locked && !segment.spread && !nearPlayhead(segment)) continue
             val words = try {
-                if (skipped) emptyList() else recognizer.transcribe(segment.samples)
+                recognizer.transcribe(segment.samples)
             } catch (error: Throwable) {
                 log("recognition failed: ${error.message}")
                 emptyList()
-            } finally {
-                synchronized(lock) {
-                    transcribing = false
-                    lock.notifyAll()
-                }
             }
-            if (skipped) continue
             val startSec = segment.startFrame * SpeechTimeline.FRAME_DURATION_MS / 1_000.0
             synchronized(lock) {
                 // Heard on a track or stream that has since been forgotten.
@@ -421,7 +393,10 @@ internal class AsrSyncEngine(
         // subtitles, which can be ambiguous (similar line patterns at several offsets or rates).
         // It is confirmed, or moves a confirmed sync, only when the speech timing near it agrees
         // (fine-tuned) or another reference with its own bridge puts the lines in the same place.
-        val corroborated = bridge == null || trustedFine != null ||
+        val strongBridge = bridge != null &&
+            bridge.peak >= STRONG_BRIDGE_MIN_PEAK &&
+            bridge.prominence >= STRONG_BRIDGE_MIN_PROMINENCE
+        val corroborated = bridge == null || trustedFine != null || strongBridge ||
             confident.any { (other, otherFit) -> agreesThroughOwnBridge(other, otherFit, reference, scale, coarseShiftMs, words) }
         if (!corroborated && locked) {
             log("words=${words.size} reference=${reference.key} bridge=$bridge: move not corroborated, kept")
@@ -785,6 +760,10 @@ internal class AsrSyncEngine(
 
         /** Bridges this close (at the same rate) are the same bridge, e.g. two copies of one file. */
         private const val SAME_BRIDGE_SEC = 0.1
+
+        /** Unmistakable 1:1 translation bridge that can confirm a lock even without VAD fine-tuning or a second reference. */
+        private const val STRONG_BRIDGE_MIN_PEAK = 0.65
+        private const val STRONG_BRIDGE_MIN_PROMINENCE = 0.35
 
         /** 24/23.976: the step between 25/24 and 25/23.976 (and between 1 and 24/23.976). */
         private const val NEAR_RATE = 24_000.0 / 23_976.0

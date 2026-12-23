@@ -1,6 +1,5 @@
 package com.nuvio.tv.ui.screens.player
 
-import com.nuvio.tv.ui.v2.components.arcControl
 import com.nuvio.tv.ui.theme.NuvioTheme
 
 import androidx.compose.foundation.layout.Arrangement
@@ -24,7 +23,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -177,12 +175,16 @@ private fun PauseMetadataView(
             if (!logo.isNullOrBlank()) {
                 var logoFailed by remember(logo) { mutableStateOf(false) }
                 if (!logoFailed) {
-                    AsyncImage(
-                        model = ImageRequest.Builder(LocalContext.current)
+                    val context = LocalContext.current
+                    val logoRequest = remember(context, logo) {
+                        ImageRequest.Builder(context)
                             .data(logo)
                             .memoryCacheKey(logo)
                             .crossfade(true)
-                            .build(),
+                            .build()
+                    }
+                    AsyncImage(
+                        model = logoRequest,
                         contentDescription = title,
                         contentScale = ContentScale.Fit,
                         alignment = Alignment.BottomStart,
@@ -227,13 +229,16 @@ private fun PauseMetadataView(
 
             if (!episodeTitle.isNullOrBlank()) {
                 val context = LocalContext.current
+                val episodeName = episodeTitle.localizeEpisodeTitle(context)
                 Text(
-                    text = episodeTitle.localizeEpisodeTitle(context),
-                    style = MaterialTheme.typography.titleLarge,
+                    text = episodeName,
+                    style = MaterialTheme.typography.titleLarge.copy(textDirection = episodeName.contentTextDirection()),
                     color = Color.White,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = NuvioTheme.spacing.md)
+                    modifier = Modifier
+                        .align(episodeName.contentTextDirection().toAbsoluteAlignment())
+                        .padding(top = NuvioTheme.spacing.md)
                 )
             }
 
@@ -279,29 +284,18 @@ private fun CastChip(
     member: MetaCastMember,
     onClick: () -> Unit
 ) {
-    var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(NuvioTheme.radii.md)
-    // Nuvio Original's Standard Look keeps its own light chip, which grows with the card; the other looks draw their control.
-    val own = com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current == null && com.nuvio.tv.ui.v2.components.arcLook() == com.nuvio.tv.ui.v2.components.ArcLook.STANDARD
     Card(
         onClick = onClick,
-        modifier = Modifier
-            .onFocusChanged { focused = it.isFocused }
-            .then(if (own) Modifier else Modifier.arcControl(focused, shape, Color.Transparent)),
-        colors = if (own) {
-            val rest = Color.White.copy(alpha = 0.1f)
-            val lit = Color.White.copy(alpha = 0.18f)
-            CardDefaults.colors(containerColor = rest, focusedContainerColor = lit)
-        } else {
-            CardDefaults.colors(containerColor = Color.Transparent, focusedContainerColor = Color.Transparent)
-        },
-        scale = if (own) CardDefaults.scale() else CardDefaults.scale(focusedScale = 1f),
-        shape = CardDefaults.shape(shape = shape)
+        colors = CardDefaults.colors(
+            containerColor = Color.White.copy(alpha = 0.1f),
+            focusedContainerColor = Color.White.copy(alpha = 0.18f)
+        ),
+        shape = CardDefaults.shape(shape = RoundedCornerShape(NuvioTheme.radii.md))
     ) {
         Text(
             text = member.name,
             style = MaterialTheme.typography.bodyMedium,
-            color = if (focused) com.nuvio.tv.ui.v2.components.arcControlFocusContent(Color.White) else Color.White,
+            color = Color.White,
             modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -344,11 +338,15 @@ private fun CastDetailView(
             verticalAlignment = Alignment.Top
         ) {
             if (!member.photo.isNullOrBlank()) {
-                AsyncImage(
-                    model = ImageRequest.Builder(LocalContext.current)
+                val context = LocalContext.current
+                val photoRequest = remember(context, member.photo) {
+                    ImageRequest.Builder(context)
                         .data(member.photo)
                         .crossfade(true)
-                        .build(),
+                        .build()
+                }
+                AsyncImage(
+                    model = photoRequest,
                     contentDescription = member.name,
                     modifier = Modifier
                         .size(width = 160.dp, height = 240.dp)

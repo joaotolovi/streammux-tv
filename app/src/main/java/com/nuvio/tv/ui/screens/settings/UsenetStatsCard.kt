@@ -1,14 +1,13 @@
 package com.nuvio.tv.ui.screens.settings
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -73,13 +72,13 @@ internal fun LazyListScope.usenetStatsCardItems(
     onReset: () -> Unit
 ) {
     if (indexers.isEmpty() && providers.isEmpty()) return
-    item(key = "usenet_stats_filters") {
-        SettingsGroupCard {
-            StatsChoiceRow(R.string.usenet_stats_period, R.string.usenet_stats_period_desc, Icons.Default.DateRange,
-                StatsPeriod.entries, stats.period, { it.label }, onPeriod)
-            StatsChoiceRow(R.string.usenet_stats_content, R.string.usenet_stats_content_desc, Icons.Default.Movie,
-                StatsContent.entries, stats.content, { it.label }, onContent)
-        }
+    item(key = "usenet_stats_period") {
+        StatsChoiceRow(R.string.usenet_stats_period, R.string.usenet_stats_period_desc, Icons.Default.DateRange,
+            StatsPeriod.entries, stats.period, { it.label }, onPeriod)
+    }
+    item(key = "usenet_stats_content") {
+        StatsChoiceRow(R.string.usenet_stats_content, R.string.usenet_stats_content_desc, Icons.Default.Movie,
+            StatsContent.entries, stats.content, { it.label }, onContent)
     }
     fun bars(value: (IndexerCounts) -> Int) =
         statsBars(indexers.map { StatsBarSource(it.id, it.name, stats.indexers[it.id]?.counts?.let(value)?.toLong() ?: 0) })
@@ -118,10 +117,8 @@ private fun <T> StatsChoiceRow(title: Int, description: Int, icon: androidx.comp
 @Composable
 private fun StatsResetRow(onReset: () -> Unit) {
     var confirm by remember { mutableStateOf(false) }
-    SettingsGroupCard {
-        SettingsActionRow(title = stringResource(R.string.usenet_stats_reset), subtitle = stringResource(R.string.usenet_stats_reset_desc),
-            onClick = { confirm = true }, leadingIcon = Icons.Default.DeleteSweep)
-    }
+    SettingsActionRow(title = stringResource(R.string.usenet_stats_reset), subtitle = stringResource(R.string.usenet_stats_reset_desc),
+        onClick = { confirm = true }, leadingIcon = Icons.Default.DeleteSweep)
     if (confirm) NuvioDialog(title = stringResource(R.string.usenet_stats_reset),
         subtitle = stringResource(R.string.usenet_stats_reset_confirm), onDismiss = { confirm = false }) {
         SettingsDialogActionRow {
@@ -207,18 +204,17 @@ private fun StatsBarsCard(title: Int, bars: List<StatsBar>) = DiagnosticsSection
     StatsHeader(stringResource(title))
     val track = NuvioTheme.colors.TextTertiary.copy(alpha = 0.25f)
     val fill = NuvioTheme.colors.Primary
-    val shape = RoundedCornerShape(NuvioTheme.radii.full)
     bars.forEach { bar ->
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md),
-            verticalAlignment = Alignment.CenterVertically) {
-            // A third of the row for the name, whatever the UI scale; long names end in an ellipsis.
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(bar.name, style = MaterialTheme.typography.bodySmall, color = NuvioTheme.colors.TextSecondary,
-                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            Box(Modifier.weight(2f).height(NuvioTheme.spacing.sm).clip(shape).background(track)) {
-                if (bar.fraction > 0f) Box(Modifier.fillMaxHeight().fillMaxWidth(bar.fraction).clip(shape).background(fill))
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(170.dp))
+            Spacer(Modifier.width(10.dp))
+            Box(Modifier.weight(1f).height(10.dp).clip(RoundedCornerShape(5.dp)).background(track)) {
+                if (bar.fraction > 0f) Box(Modifier.fillMaxHeight().fillMaxWidth(bar.fraction).background(fill))
             }
+            Spacer(Modifier.width(10.dp))
             Text("${bar.value}", style = MaterialTheme.typography.bodySmall, color = NuvioTheme.colors.TextPrimary,
-                textAlign = TextAlign.End, maxLines = 1, modifier = Modifier.widthIn(min = NuvioTheme.spacing.xxxl))
+                textAlign = TextAlign.End, maxLines = 1, modifier = Modifier.width(56.dp))
         }
     }
 }

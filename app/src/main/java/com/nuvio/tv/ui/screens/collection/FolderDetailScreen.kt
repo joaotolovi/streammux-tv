@@ -1,6 +1,7 @@
 package com.nuvio.tv.ui.screens.collection
 
-import com.nuvio.tv.ui.v2.components.arcSurfaceColor
+import androidx.compose.ui.semantics.clearAndSetSemantics
+
 import com.nuvio.tv.ui.theme.NuvioTheme
 
 import androidx.activity.compose.BackHandler
@@ -60,6 +61,7 @@ import com.nuvio.tv.ui.util.dpadVerticalFastScroll
 import com.nuvio.tv.ui.util.localizedContentType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -84,7 +86,6 @@ import com.nuvio.tv.R
 import androidx.compose.ui.res.stringResource
 import com.nuvio.tv.ui.components.PosterCardDefaults
 import com.nuvio.tv.ui.components.PosterCardStyle
-import com.nuvio.tv.ui.components.rememberPosterCardStyle
 import com.nuvio.tv.ui.components.LocalCardDepthStyle
 import com.nuvio.tv.ui.components.LocalLandscapePosterMode
 import com.nuvio.tv.ui.components.nuvioCardDepth
@@ -95,6 +96,7 @@ import com.nuvio.tv.ui.screens.home.ClassicHomeContent
 import com.nuvio.tv.ui.screens.home.toClassicFocusArtwork
 import com.nuvio.tv.ui.screens.home.ContinueWatchingItem
 import com.nuvio.tv.ui.screens.home.GridHomeContent
+import com.nuvio.tv.core.player.LocalBackgroundTrailerController
 import com.nuvio.tv.ui.screens.home.HeroBackdropState
 import com.nuvio.tv.ui.screens.home.HomeScreenFocusState
 import com.nuvio.tv.ui.screens.home.key
@@ -102,7 +104,10 @@ import com.nuvio.tv.domain.model.MetaPreview
 import com.nuvio.tv.ui.screens.home.ModernHomeContent
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+private const val FOLDER_LOADING_INDICATOR_DELAY_MS = 500L
 
 @OptIn(ExperimentalTvMaterial3Api::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
@@ -111,18 +116,6 @@ fun FolderDetailScreen(
     onNavigateToDetail: (String, String, String) -> Unit,
     onBack: () -> Unit
 ) {
-    // A trailer playing on this page keeps playing on the title's page, as from Home.
-    val trailerPool = com.nuvio.tv.core.player.LocalTrailerPlayerPool.current
-    val openDetail: (String, String, String) -> Unit = remember(onNavigateToDetail, viewModel, trailerPool) {
-        { itemId, itemType, addonBaseUrl ->
-            trailerPool?.offerCarry(
-                itemId = itemId,
-                videoUrl = viewModel.trailerPreviewUrls.value[itemId],
-                audioUrl = viewModel.trailerPreviewAudioUrls.value[itemId]
-            )
-            onNavigateToDetail(itemId, itemType, addonBaseUrl)
-        }
-    }
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val rowsFocusState by viewModel.rowsFocusState.collectAsStateWithLifecycle()
     val followLayoutFocusState by viewModel.followLayoutFocusState.collectAsStateWithLifecycle()
@@ -130,9 +123,7 @@ fun FolderDetailScreen(
     val folder = uiState.folder
 
     if (uiState.isLoading) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            LoadingIndicator()
-        }
+        FolderLoadingIndicator()
         return
     }
 
@@ -143,18 +134,39 @@ fun FolderDetailScreen(
         return
     }
 
+    val homeState = uiState.followLayoutHomeState
+    val isContentReady = uiState.viewMode != FolderViewMode.FOLLOW_LAYOUT ||
+        (homeState != null && !(homeState.isLoading && homeState.catalogRows.isEmpty()))
+    if (isContentReady) {
+        val backgroundColor = NuvioTheme.colors.Background
+        val backgroundTrailerController = LocalBackgroundTrailerController.current
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawBehind {
+                    if (backgroundTrailerController?.activeRequest == null) drawRect(backgroundColor)
+                }
+        )
+    }
+
     val isItemWatched: (MetaPreview) -> Boolean = remember(uiState.movieWatchedStatus) {
         { item -> uiState.movieWatchedStatus[com.nuvio.tv.ui.screens.home.homeItemStatusKey(item.id, item.apiType)] == true }
     }
 
-    // Kept as State: reading the values here would recompose the whole folder screen on every
-    // enrichment update.
+    // Kept as State down to ModernHomeContent, like ModernHomeRoute: reading the values here would
+    // recompose the whole folder screen on every enrichment update.
     val enrichingItemId = viewModel.enrichingItemId.collectAsStateWithLifecycle()
     val enrichedPreviews = viewModel.enrichedPreviews.collectAsStateWithLifecycle()
     val failedEnrichmentIds = viewModel.failedEnrichmentIds.collectAsStateWithLifecycle()
     val trailerPreviewUrls by viewModel.trailerPreviewUrls.collectAsStateWithLifecycle()
     val trailerPreviewAudioUrls by viewModel.trailerPreviewAudioUrls.collectAsStateWithLifecycle()
     val scrollToTopTrigger by viewModel.scrollToTopTrigger.collectAsStateWithLifecycle()
+    val onNavigateToDetailWithTrailer = remember(onNavigateToDetail, viewModel) {
+        { itemId: String, itemType: String, addonBaseUrl: String ->
+            viewModel.beginTrailerHandoff(itemId)
+            onNavigateToDetail(itemId, itemType, addonBaseUrl)
+        }
+    }
 
     if (uiState.viewMode == FolderViewMode.FOLLOW_LAYOUT) {
         FollowLayoutContent(
@@ -164,7 +176,7 @@ fun FolderDetailScreen(
             enrichingItemId = enrichingItemId,
             enrichedPreviews = enrichedPreviews,
             failedEnrichmentIds = failedEnrichmentIds,
-            onNavigateToDetail = openDetail,
+            onNavigateToDetail = onNavigateToDetailWithTrailer,
             onLoadMoreCatalog = viewModel::loadMoreForCatalog,
             onSelectTab = viewModel::selectTab,
             onLoadMoreForSelectedTab = { viewModel.loadMoreItems(viewModel.uiState.value.selectedTabIndex) },
@@ -198,15 +210,6 @@ fun FolderDetailScreen(
         ) {
             when (uiState.viewMode) {
                 FolderViewMode.TABBED_GRID -> TabbedGridContent(
-                    scoutAction = viewModel.scoutSliceSaved?.let { saved ->
-                        {
-                            val isSaved by saved.collectAsStateWithLifecycle(false)
-                            com.nuvio.tv.ui.scout.ScoutPageButton(
-                                label = stringResource(if (isSaved) R.string.scout_saved_row else R.string.scout_save_row),
-                                onClick = viewModel::toggleScoutSlice
-                            )
-                        }
-                    },
                     uiState = uiState,
                     folder = folder,
                     tabFocusState = tabFocusStates[uiState.selectedTabIndex] ?: FolderDetailGridFocusState(),
@@ -252,8 +255,24 @@ fun FolderDetailScreen(
     com.nuvio.tv.ui.components.posteroptions.PosterOptionsHost(
         state = posterOptionsState,
         controller = viewModel.posterOptions,
-        onNavigateToDetail = openDetail
+        onNavigateToDetail = { id, type, addonBaseUrl ->
+            onNavigateToDetail(id, type, addonBaseUrl)
+        }
     )
+}
+
+@Composable
+private fun FolderLoadingIndicator() {
+    var visible by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(FOLDER_LOADING_INDICATOR_DELAY_MS)
+        visible = true
+    }
+    if (visible) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            LoadingIndicator()
+        }
+    }
 }
 
 @Composable
@@ -311,8 +330,7 @@ private fun TabbedGridContent(
     onSaveFocusState: (Int, Int, String?) -> Unit,
     onLoadMore: () -> Unit = {},
     isItemWatched: (MetaPreview) -> Boolean = { false },
-    onItemLongPress: (MetaPreview, String) -> Unit = { _, _ -> },
-    scoutAction: (@Composable () -> Unit)? = null
+    onItemLongPress: (MetaPreview, String) -> Unit = { _, _ -> }
 ) {
     val tabFocusRequesters = remember(uiState.tabs.size) { uiState.tabs.indices.map { FocusRequester() } }
     var gridHasFocus by remember { mutableStateOf(false) }
@@ -363,7 +381,6 @@ private fun TabbedGridContent(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.widthIn(max = 300.dp)
         )
-        scoutAction?.invoke()
 
         if (uiState.tabs.size > 1) {
             TabRow(
@@ -418,9 +435,7 @@ private fun TabbedGridContent(
 
     when {
         currentTab.isLoading -> {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                LoadingIndicator()
-            }
+            FolderLoadingIndicator()
         }
         currentTab.error != null -> {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -432,7 +447,11 @@ private fun TabbedGridContent(
         }
         currentTab.catalogRow != null -> {
             val items = currentTab.catalogRow.items
-            val posterCardStyle = rememberPosterCardStyle(uiState.posterCardWidthDp, uiState.posterCardCornerRadiusDp)
+            val posterCardStyle = PosterCardStyle(
+                width = uiState.posterCardWidthDp.dp,
+                height = (uiState.posterCardWidthDp * 1.5f).dp,
+                cornerRadius = uiState.posterCardCornerRadiusDp.dp
+            )
             val itemFocusRequesters = remember(uiState.selectedTabIndex) { mutableMapOf<String, FocusRequester>() }
             var lastFocusedItemKey by remember(
                 uiState.selectedTabIndex,
@@ -589,12 +608,12 @@ private fun TabbedGridContent(
                                 modifier = Modifier
                                     .width(posterCardStyle.width)
                                     .height(loadingCardHeight)
-                                    .clearAndSetSemantics {}
-                                    .focusProperties { canFocus = false },
+                              .clearAndSetSemantics {}
+                              .focusProperties { canFocus = false },
                                 shape = CardDefaults.shape(shape = cardShape),
                                 colors = CardDefaults.colors(
-                                    containerColor = arcSurfaceColor(NuvioTheme.colors.BackgroundCard),
-                                    focusedContainerColor = arcSurfaceColor(NuvioTheme.colors.BackgroundCard)
+                                    containerColor = NuvioTheme.colors.BackgroundCard,
+                                    focusedContainerColor = NuvioTheme.colors.BackgroundCard
                                 )
                             ) {
                                 Box(
@@ -959,13 +978,17 @@ private fun FollowLayoutContent(
     val homeState = uiState.followLayoutHomeState
 
     if (homeState == null || (homeState.isLoading && homeState.catalogRows.isEmpty())) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            LoadingIndicator()
-        }
+        FolderLoadingIndicator()
         return
     }
 
-    val posterCardStyle = rememberPosterCardStyle(homeState.posterCardWidthDp, homeState.posterCardCornerRadiusDp)
+    val posterCardStyle = remember {
+        PosterCardStyle(
+            width = homeState.posterCardWidthDp.dp,
+            height = homeState.posterCardHeightDp.dp,
+            cornerRadius = homeState.posterCardCornerRadiusDp.dp
+        )
+    }
     val noOpCwClick: (ContinueWatchingItem) -> Unit = remember { { } }
     val noOpRemoveCw: (String, Int?, Int?, Boolean) -> Unit = remember { { _, _, _, _ -> } }
     val noOpFolderDetail: (String, String) -> Unit = remember { { _, _ -> } }
@@ -1046,9 +1069,9 @@ private fun FollowLayoutContent(
             uiState = homeState,
             modernPresentation = homeState.modernHomePresentation,
             focusState = focusState,
-            enrichingItemId = { enrichingItemId.value },
-            enrichedPreviews = { enrichedPreviews.value },
-            failedEnrichmentIds = { failedEnrichmentIds.value },
+            enrichingItemId = enrichingItemId,
+            enrichedPreviews = enrichedPreviews,
+            failedEnrichmentIds = failedEnrichmentIds,
             trailerPreviewUrls = trailerPreviewUrls,
             trailerPreviewAudioUrls = trailerPreviewAudioUrls,
             onNavigateToDetail = onNavigateToDetail,

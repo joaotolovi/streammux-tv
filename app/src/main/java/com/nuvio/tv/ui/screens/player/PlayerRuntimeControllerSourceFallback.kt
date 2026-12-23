@@ -5,14 +5,11 @@ import com.nuvio.tv.R
 import com.nuvio.tv.core.debrid.DirectDebridPlayableResult
 import com.nuvio.tv.core.player.StreamAutoPlaySelector
 import com.nuvio.tv.data.local.PlayerSettings
-import com.nuvio.tv.domain.model.DebridStreamPreferences
 import com.nuvio.tv.domain.model.Stream
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 private const val SOURCE_FALLBACK_POLL_COUNT = 30
 private const val SOURCE_FALLBACK_POLL_INTERVAL_MS = 500L
@@ -38,6 +35,24 @@ internal fun PlayerRuntimeController.scheduleSourceStartupTimeout() {
             Log.w(PlayerRuntimeController.TAG, "Source showed no first frame in ${timeoutSeconds}s, falling back")
         }
     }
+}
+
+/**
+ * Starts the fallback over for a stream that replaced the playing one in place, such as the next
+ * episode. Only a stream auto source selection picked falls back, [autoSelection] then holds the
+ * sources tried before it, and the count belongs to the episode the sources were tried for.
+ */
+internal fun PlayerRuntimeController.restartSourceFallback(
+    playbackUrl: String,
+    autoSelection: SourceFallbackHandoff.TriedSources?
+) {
+    sourceFallbackJob?.cancel()
+    autoSelectedSourceUrl = playbackUrl.takeIf { url ->
+        autoSelection != null && url.isNotBlank() && !url.startsWith("torrent://")
+    }
+    sourceFallbackAttempts = autoSelection?.attempts ?: 0
+    sourceFallbackTriedKeys.clear()
+    autoSelection?.let { tried -> sourceFallbackTriedKeys += tried.keys }
 }
 
 /** Shows [errorMessage] as the playback error unless the next matching source is tried instead. */
@@ -86,23 +101,18 @@ internal fun PlayerRuntimeController.tryFallbackToNextSourceAfterError(errorMess
         loadSourceStreams(forceRefresh = false)
         val settings = playerSettingsDataStore.playerSettings.first()
         val installedAddonNames = streamAddonsFor(videoId).map { it.displayName }.toSet()
-        val debridPreferences = runCatching { debridSettingsDataStore.settings.first().streamPreferences }.getOrNull()
 
         var polls = 0
         while (sourceFallbackAttempts < streamAutoPlayFallbackMaxSources) {
             val sources = _uiState.value
-            val tried = sourceFallbackTriedKeys.toSet()
-            val next = withContext(Dispatchers.Default) {
-                nextSourceFallbackCandidate(
-                    streams = sources.sourceAllStreams,
-                    settings = settings,
-                    installedAddonNames = installedAddonNames,
-                    triedKeys = tried,
-                    failedAddonName = failedAddonName,
-                    failedInfoHash = failedInfoHash,
-                    debridStreamPreferences = debridPreferences
-                )
-            }
+            val next = nextSourceFallbackCandidate(
+                streams = sources.sourceAllStreams,
+                settings = settings,
+                installedAddonNames = installedAddonNames,
+                triedKeys = sourceFallbackTriedKeys,
+                failedAddonName = failedAddonName,
+                failedInfoHash = failedInfoHash
+            )
             if (next == null) {
                 val searchDone = !sources.isLoadingSourceStreams &&
                     (sources.sourceAllStreams.isNotEmpty() || sources.sourceStreamsError != null)
@@ -155,8 +165,7 @@ internal fun nextSourceFallbackCandidate(
     installedAddonNames: Set<String>,
     triedKeys: Set<String>,
     failedAddonName: String?,
-    failedInfoHash: String?,
-    debridStreamPreferences: DebridStreamPreferences? = null
+    failedInfoHash: String?
 ): Stream? {
     val untried = streams.filterNot { stream ->
         stream.sourceFallbackKey() in triedKeys ||
@@ -170,17 +179,11 @@ internal fun nextSourceFallbackCandidate(
         source = settings.streamAutoPlaySource,
         installedAddonNames = installedAddonNames,
         selectedAddons = settings.streamAutoPlaySelectedAddons,
-        selectedPlugins = settings.streamAutoPlaySelectedPlugins,
-        debridStreamPreferences = debridStreamPreferences,
-        listSort = settings.streamListSort
+        selectedPlugins = settings.streamAutoPlaySelectedPlugins
     )
 }
 
 /** Identifies a source across fresh, prepared and resolved copies of the same stream. */
-/** A next episode auto play started counts as Arc's pick, like the first one; a hand-picked episode does not. */
-internal fun autoSelectedUrlAfterEpisodeSwitch(isAutoPlay: Boolean, playbackUrl: String): String? =
-    playbackUrl.takeIf { isAutoPlay && it.isNotBlank() && !it.startsWith("torrent://") }
-
 internal fun Stream.sourceFallbackKey(): String =
     getEffectiveInfoHash()?.lowercase()?.let { hash -> "torrent:$addonName:$hash:${getEffectiveFileIdx() ?: -1}" }
         ?: getStreamUrl()?.let { url -> "url:$url" }

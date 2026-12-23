@@ -418,43 +418,4 @@ class CatalogOrderViewModelTest {
             h.vm.uiState.value.items.map { it.key }
         )
     }
-
-    @Test
-    fun `cancelMove shows the order saved while the row was carried`() = runTest {
-        val addonA = testAddon("addonA", catalogIds = listOf("a1", "a2", "a3"))
-        val keyA1 = homeCatalogKey("addonA", "movie", "a1")
-        val keyA2 = homeCatalogKey("addonA", "movie", "a2")
-        val keyA3 = homeCatalogKey("addonA", "movie", "a3")
-        val h = createHarness(addons = listOf(addonA), initialOrderKeys = listOf(keyA1, keyA2, keyA3))
-        runCurrent()
-
-        h.vm.enterMoveMode(keyA1)
-        assertEquals(1, h.vm.moveDuringDrag(keyA1, 1))
-        h.diskOrderFlow.value = listOf(keyA3, keyA2, keyA1)
-        runCurrent()
-        assertEquals(listOf(keyA2, keyA1, keyA3), h.vm.uiState.value.items.map { it.key })
-
-        h.vm.cancelMove()
-
-        assertNull(h.vm.uiState.value.movingKey)
-        assertEquals(listOf(keyA3, keyA2, keyA1), h.vm.uiState.value.items.map { it.key })
-        coVerify(exactly = 0) { h.layoutPrefs.setHomeCatalogOrderKeys(any()) }
-    }
-
-    @Test
-    fun `follow addons order puts thousands of saved catalogues back in manifest order`() = runTest {
-        val addons = List(30) { addon -> testAddon("addon$addon", catalogIds = List(100) { "c$it" }) }
-        val manifestKeys = addons.flatMap { addon ->
-            addon.catalogs.map { homeCatalogKey(addon.id, "movie", it.id) }
-        }
-        val h = createHarness(
-            addons = addons,
-            collections = listOf(testCollection("c1")),
-            initialOrderKeys = listOf("collection_c1") + manifestKeys.reversed(),
-            initialFollowAddons = true
-        )
-        runCurrent()
-
-        assertEquals(listOf("collection_c1") + manifestKeys, h.vm.uiState.value.items.map { it.key })
-    }
 }

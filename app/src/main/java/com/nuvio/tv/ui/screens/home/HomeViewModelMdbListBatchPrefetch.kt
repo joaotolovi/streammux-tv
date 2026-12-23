@@ -1,9 +1,11 @@
 package com.nuvio.tv.ui.screens.home
 
 import androidx.lifecycle.viewModelScope
+import com.nuvio.tv.domain.model.HomeLayout
 import com.nuvio.tv.domain.model.MDBListRatings
 import com.nuvio.tv.domain.model.Meta
 import com.nuvio.tv.domain.model.MetaPreview
+import com.nuvio.tv.domain.model.stableKey
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -41,35 +43,58 @@ internal fun HomeViewModel.onCatalogRowItemsChanged(rowKey: String) {
 
 internal suspend fun HomeViewModel.batchFetchRatingsForRowAndNext(focusedRowKey: String) {
     if (focusedRowKey == MODERN_CONTINUE_WATCHING_ROW_KEY ||
-        focusedRowKey == MODERN_UPCOMING_ROW_KEY ||
-        focusedRowKey == MODERN_COMING_UP_ROW_KEY
+        focusedRowKey == MODERN_UPCOMING_ROW_KEY
     ) return
 
-    val allRows = _modernHomePresentation.value.rows.list
-    val focusedIdx = allRows.indexOfFirst { it.key == focusedRowKey }
-    if (focusedIdx < 0) return
-
-    val targetRowKeys = mutableListOf(focusedRowKey)
-    for (i in (focusedIdx + 1) until allRows.size) {
-        val nextRow = allRows[i]
-        if (nextRow.key != MODERN_CONTINUE_WATCHING_ROW_KEY &&
-            nextRow.key != MODERN_UPCOMING_ROW_KEY &&
-            nextRow.key != MODERN_COMING_UP_ROW_KEY
-        ) {
-            targetRowKeys.add(nextRow.key)
-            break
-        }
-    }
-
     val itemsToFetch = mutableListOf<MetaPreview>()
-    for (rk in targetRowKeys) {
-        val carouselRow = allRows.firstOrNull { it.key == rk } ?: continue
-        for (carouselItem in carouselRow.items.list) {
-            val meta = carouselItem.metaPreview ?: continue
-            if (meta.id in mdbBatchNegativeIds) continue
-            val current = findCatalogItemById(meta.id)
-            if (current?.mdbListRatings != null) continue
-            itemsToFetch.add(current ?: meta)
+    val modernRows = _modernHomePresentation.value.rows.list
+    if (_uiState.value.homeLayout == HomeLayout.MODERN && modernRows.isNotEmpty()) {
+        val focusedIdx = modernRows.indexOfFirst { it.key == focusedRowKey }
+        if (focusedIdx < 0) return
+
+        val targetRowKeys = mutableListOf(focusedRowKey)
+        for (i in (focusedIdx + 1) until modernRows.size) {
+            val nextRow = modernRows[i]
+            if (nextRow.key != MODERN_CONTINUE_WATCHING_ROW_KEY &&
+                nextRow.key != MODERN_UPCOMING_ROW_KEY
+            ) {
+                targetRowKeys.add(nextRow.key)
+                break
+            }
+        }
+
+        for (rk in targetRowKeys) {
+            val carouselRow = modernRows.firstOrNull { it.key == rk } ?: continue
+            for (carouselItem in carouselRow.items.list) {
+                val meta = carouselItem.metaPreview ?: continue
+                if (meta.id in mdbBatchNegativeIds) continue
+                val current = findCatalogItemById(meta.id)
+                if (current?.mdbListRatings != null) continue
+                itemsToFetch.add(current ?: meta)
+            }
+        }
+    } else {
+        val catalogRows = _uiState.value.catalogRows
+        val focusedIdx = catalogRows.indexOfFirst { it.stableKey() == focusedRowKey }
+        if (focusedIdx < 0) return
+
+        val targetRows = buildList {
+            add(catalogRows[focusedIdx])
+            for (i in (focusedIdx + 1) until catalogRows.size) {
+                if (catalogRows[i].items.isNotEmpty()) {
+                    add(catalogRows[i])
+                    break
+                }
+            }
+        }
+
+        for (row in targetRows) {
+            for (meta in row.items) {
+                if (meta.id in mdbBatchNegativeIds) continue
+                val current = findCatalogItemById(meta.id)
+                if (current?.mdbListRatings != null) continue
+                itemsToFetch.add(current ?: meta)
+            }
         }
     }
 
@@ -85,20 +110,9 @@ internal suspend fun HomeViewModel.batchFetchRatingsForItems(items: List<MetaPre
     }
     if (toFetch.isEmpty()) return
 
-    // Answers are applied together a few times a second: each update rebuilds the home rows.
-    val pending = ConcurrentHashMap<String, MDBListRatings>()
-    fun flushPending() {
-        val batch = pending.keys.toList().mapNotNull { id -> pending.remove(id)?.let { id to it } }.toMap()
-        runCatching { updateCatalogItemsMdbListRatings(batch) }
-    }
+    val completedRatings = ConcurrentHashMap<String, MDBListRatings>()
     try {
         coroutineScope {
-            val flusher = launch {
-                while (true) {
-                    delay(MDB_BATCH_FLUSH_INTERVAL_MS)
-                    flushPending()
-                }
-            }
             toFetch.map { item ->
                 async(Dispatchers.IO) {
                     try {
@@ -108,7 +122,7 @@ internal suspend fun HomeViewModel.batchFetchRatingsForItems(items: List<MetaPre
                             fallbackItemType = item.apiType
                         )
                         if (result != null) {
-                            pending[item.id] = result.ratings
+                            completedRatings[item.id] = result.ratings
                         } else {
                             mdbBatchNegativeIds.add(item.id)
                         }
@@ -118,21 +132,17 @@ internal suspend fun HomeViewModel.batchFetchRatingsForItems(items: List<MetaPre
                     }
                 }
             }.awaitAll()
-            flusher.cancel()
         }
-    } catch (e: CancellationException) {
-        throw e
-    } catch (_: Exception) {
     } finally {
         try {
-            flushPending()
+            if (completedRatings.isNotEmpty()) {
+                updateCatalogItemsMdbListRatingsBatch(completedRatings.toMap())
+            }
         } finally {
             toFetch.forEach { mdbBatchInFlightOwners.remove(it.id, batchToken) }
         }
     }
 }
-
-private const val MDB_BATCH_FLUSH_INTERVAL_MS = 250L
 
 private fun HomeViewModel.isMdbBatchPrefetchEnabled(): Boolean {
     val settings = currentMdbListSettings

@@ -1,17 +1,10 @@
 package com.nuvio.tv.ui.screens.profile
 
-import com.nuvio.tv.core.logging.forLog
-import com.nuvio.tv.core.util.StartupLatencyTrace
-
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.nuvio.tv.core.party.PartyAvatars
-import com.nuvio.tv.core.profile.LocalProfileAvatars
 import com.nuvio.tv.core.profile.ProfileManager
-import com.nuvio.tv.core.sync.ProfileServersCopier
 import com.nuvio.tv.core.sync.ProfileSettingsSyncService
-import com.nuvio.tv.core.sync.shouldCopyServers
 import com.nuvio.tv.core.sync.ProfileSyncService
 import com.nuvio.tv.core.sync.SetProfilePinResult
 import com.nuvio.tv.data.local.ProfileLockStateDataStore
@@ -25,7 +18,6 @@ import com.nuvio.tv.domain.model.CosmeticEntitlement
 import com.nuvio.tv.domain.model.UserProfile
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -35,6 +27,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -55,52 +49,19 @@ class ProfileSelectionViewModel @Inject constructor(
     private val profileManager: ProfileManager,
     private val profileSyncService: ProfileSyncService,
     private val profileSettingsSyncService: ProfileSettingsSyncService,
-    private val profileServersCopier: ProfileServersCopier,
     private val avatarRepository: AvatarRepository,
     private val profileBackgroundRepository: ProfileBackgroundRepository,
     memberAccessRepository: MemberAccessRepository,
     private val profileLockStateDataStore: ProfileLockStateDataStore,
-    private val localAvatars: LocalProfileAvatars,
-    private val ratingLimits: com.nuvio.tv.core.ratinglimit.RatingLimitGate,
-    private val pinAskStore: com.nuvio.tv.core.profile.PinAskStore,
-    private val atmosphereDataStore: com.nuvio.tv.data.local.AtmosphereDataStore
+    private val themeDataStore: com.nuvio.tv.data.local.ThemeDataStore
 ) : ViewModel() {
-    val pinAsks: StateFlow<Map<Int, com.nuvio.tv.core.profile.PinAsk>> get() = pinAskStore.asks
-
-    fun setPinAsk(profileId: Int, ask: com.nuvio.tv.core.profile.PinAsk) = pinAskStore.set(profileId, ask)
-
-    fun forgetPinAsk(profileId: Int) = pinAskStore.forgetProfile(profileId)
-
-    suspend fun atmosphereSettingsFor(profileIds: List<Int>): Map<Int, com.nuvio.tv.domain.model.AtmosphereSettings> =
-        withContext(Dispatchers.IO) {
-            profileIds.associateWith { id ->
-                try {
-                    atmosphereDataStore.settingsFor(id)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    com.nuvio.tv.domain.model.AtmosphereSettings(mode = com.nuvio.tv.domain.model.AtmosphereMode.OFF)
-                }
-            }
-        }
-
     val activeProfileId: StateFlow<Int> = profileManager.activeProfileId
-
-    val profileRatingLimits: StateFlow<Map<Int, com.nuvio.tv.core.ratinglimit.RatingLimit>> = ratingLimits.limits
-        .also { viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { ratingLimits.limitFor(profileManager.activeProfileId.value) } }
-
-    fun setRatingLimit(profileId: Int, limit: com.nuvio.tv.core.ratinglimit.RatingLimit?) = ratingLimits.setLimit(profileId, limit)
-    val profiles: StateFlow<List<UserProfile>> = combine(profileManager.profiles, localAvatars.avatars) { list, _ ->
-        list.map(localAvatars::shown)
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, profileManager.profiles.value.map(localAvatars::shown))
-
-    /** Avatars from the built-in set chosen on this box, by profile id. */
-    val localAvatarIds: StateFlow<Map<Int, String>> = localAvatars.avatars
+    val profiles: StateFlow<List<UserProfile>> = profileManager.profiles
 
     val canAddProfile: Boolean
         get() = profileManager.canCreateProfile
 
-    private val _avatarCatalog = MutableStateFlow(localAvatars.catalog)
+    private val _avatarCatalog = MutableStateFlow<List<AvatarCatalogItem>>(emptyList())
     val avatarCatalog: StateFlow<List<AvatarCatalogItem>> = _avatarCatalog.asStateFlow()
 
     val hasProfileAvatarAccess: StateFlow<Boolean> = memberAccessRepository.access
@@ -155,6 +116,22 @@ class ProfileSelectionViewModel @Inject constructor(
                 }
             }
         }
+        viewModelScope.launch {
+            profiles.flatMapLatest { profileList ->
+                if (profileList.isEmpty()) {
+                    flowOf(emptyMap())
+                } else {
+                    combine(
+                        profileList.map { profile ->
+                            themeDataStore.observeThemeForProfile(profile.id)
+                                .map { theme -> profile.id to (theme ?: com.nuvio.tv.domain.model.AppTheme.WHITE) }
+                        }
+                    ) { entries -> entries.toMap() }
+                }
+            }.collectLatest { themes ->
+                _profileThemes.value = themes
+            }
+        }
     }
 
     fun loadAvatarCatalog() {
@@ -165,17 +142,16 @@ class ProfileSelectionViewModel @Inject constructor(
 
     private suspend fun loadAvatarCatalog(hasMemberAccess: Boolean) {
         try {
-            _avatarCatalog.value = avatarRepository.getAvatarCatalog(hasMemberAccess) + localAvatars.catalog
+            _avatarCatalog.value = avatarRepository.getAvatarCatalog(hasMemberAccess)
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
-            Log.e("ProfileSelectionVM", "Failed to load avatar catalog", error.forLog())
+            Log.e("ProfileSelectionVM", "Failed to load avatar catalog", error)
         }
     }
 
     fun getAvatarImageUrl(avatarId: String?): String? {
         if (avatarId == null) return null
-        if (LocalProfileAvatars.isLocal(avatarId)) return PartyAvatars.imageUri(avatarId)
         return avatarRepository.getAvatarImageUrl(avatarId, _avatarCatalog.value)
     }
 
@@ -190,26 +166,23 @@ class ProfileSelectionViewModel @Inject constructor(
     var isSelectingProfile = false
         private set
 
-    fun selectProfile(id: Int, onComplete: () -> Unit, onFailure: () -> Unit = {}) {
+    fun selectProfile(id: Int, onComplete: () -> Unit, onFailure: () -> Unit) {
         if (isSelectingProfile) return
-        StartupLatencyTrace.begin("profile_tap")
         isSelectingProfile = true
         viewModelScope.launch {
             try {
                 profileManager.setActiveProfile(id)
-                StartupLatencyTrace.mark("profile_active_set")
                 onComplete()
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                Log.e("ProfileSelectionVM", "Failed to select profile", error.forLog())
+                Log.e("ProfileSelectionVM", "Failed to select profile", error)
                 onFailure()
             } finally {
                 isSelectingProfile = false
             }
         }
     }
-
 
     fun createProfile(
         name: String,
@@ -223,17 +196,19 @@ class ProfileSelectionViewModel @Inject constructor(
         viewModelScope.launch {
             _isCreating.value = true
             val result = try {
-                val local = avatarId?.takeIf(LocalProfileAvatars::isLocal)
                 val profile = profileManager.createProfile(
                     name = name,
                     avatarColorHex = avatarColorHex,
-                    avatarId = if (local != null) null else avatarId
+                    avatarId = avatarId
                 )
                 if (profile != null) {
-                    localAvatars.set(profile.id, local)
                     profileSyncService.pushToRemote()
                     val copyResult = copyFromProfileId?.let { sourceProfileId ->
-                        copySetup(sourceProfileId, profile.id, copyProviderCredentials)
+                        profileSettingsSyncService.copyProfileSetup(
+                            sourceProfileId = sourceProfileId,
+                            targetProfileId = profile.id,
+                            copyProviderCredentials = copyProviderCredentials
+                        )
                     }
                     refreshProfilePinStates()
                     CreateProfileResult.Created(profile, copyResult)
@@ -243,30 +218,13 @@ class ProfileSelectionViewModel @Inject constructor(
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                Log.e("ProfileSelectionVM", "Failed to create profile", error.forLog())
+                Log.e("ProfileSelectionVM", "Failed to create profile", error)
                 CreateProfileResult.Failed
             } finally {
                 _isCreating.value = false
             }
             onComplete(result)
         }
-    }
-
-    private suspend fun copySetup(
-        sourceProfileId: Int,
-        targetProfileId: Int,
-        copyProviderCredentials: Boolean
-    ): Result<Unit> {
-        val settings = profileSettingsSyncService.copyProfileSetup(
-            sourceProfileId = sourceProfileId,
-            targetProfileId = targetProfileId,
-            copyProviderCredentials = copyProviderCredentials
-        )
-        val limited = withContext(Dispatchers.IO) {
-            ratingLimits.limitFor(targetProfileId) != null
-        }
-        if (settings.isFailure || !shouldCopyServers(copyProviderCredentials, limited)) return settings
-        return profileServersCopier.copy(sourceProfileId, targetProfileId)
     }
 
     fun copyProfileSettings(
@@ -279,7 +237,11 @@ class ProfileSelectionViewModel @Inject constructor(
         viewModelScope.launch {
             _isCopyingSettings.value = true
             val result = try {
-                copySetup(sourceProfileId, targetProfileId, copyProviderCredentials)
+                profileSettingsSyncService.copyProfileSetup(
+                    sourceProfileId = sourceProfileId,
+                    targetProfileId = targetProfileId,
+                    copyProviderCredentials = copyProviderCredentials
+                )
             } finally {
                 _isCopyingSettings.value = false
             }
@@ -291,18 +253,7 @@ class ProfileSelectionViewModel @Inject constructor(
         if (_isSaving.value) return
         viewModelScope.launch {
             _isSaving.value = true
-            val stored = profileManager.profiles.value.firstOrNull { it.id == profile.id }
-            val local = profile.avatarId?.takeIf(LocalProfileAvatars::isLocal)
-            val hadLocal = localAvatars.get(profile.id) != null
-            val saved = when {
-                local != null -> profile.copy(avatarId = stored?.avatarId, avatarUrl = stored?.avatarUrl)
-                hadLocal && profile.avatarId == null && profile.avatarUrl == null ->
-                    profile.copy(avatarId = stored?.avatarId, avatarUrl = stored?.avatarUrl)
-                LocalProfileAvatars.isLocalImage(profile.avatarUrl) -> profile.copy(avatarUrl = stored?.avatarUrl)
-                else -> profile
-            }
-            localAvatars.set(profile.id, local)
-            profileManager.updateProfile(saved)
+            profileManager.updateProfile(profile)
             profileSyncService.pushToRemote()
             refreshProfilePinStates()
             _isSaving.value = false
@@ -334,7 +285,7 @@ class ProfileSelectionViewModel @Inject constructor(
                 Log.e(
                     "ProfileSelectionVM",
                     "Failed to refresh profile PIN states (attempt=$attempt)",
-                    (result.exceptionOrNull())?.forLog()
+                    result.exceptionOrNull()
                 )
                 attempt++
                 delay(2000L * attempt)

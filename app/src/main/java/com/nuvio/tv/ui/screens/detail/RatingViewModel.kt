@@ -2,7 +2,6 @@ package com.nuvio.tv.ui.screens.detail
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
@@ -41,27 +40,20 @@ class RatingViewModel @Inject constructor(
 
     fun current(media: TrackingMediaReference): TrackingRatingState = ratings.current(media)
 
-    private val saving = mutableStateListOf<TrackingMediaReference>()
-
-    fun isSaving(media: TrackingMediaReference): Boolean = media in saving
-
-    /** False when a write for [media] is still running; that one finishes first. */
     fun rate(
         media: TrackingMediaReference,
         rating: Int?,
-        provider: TrackingProviderId?
-    ): Boolean {
-        if (media in saving) return false
-        saving += media
+        provider: TrackingProviderId?,
+        onFinished: () -> Unit
+    ) {
         viewModelScope.launch {
             val saved = try {
                 ratings.rate(media, rating)
             } finally {
-                saving -= media
+                onFinished()
             }
             _results.emit(RatingResult(saved = saved, removed = rating == null, provider = provider))
         }
-        return true
     }
 }
 

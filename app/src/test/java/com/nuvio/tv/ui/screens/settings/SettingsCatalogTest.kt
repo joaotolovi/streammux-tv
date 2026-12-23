@@ -26,13 +26,11 @@ class SettingsCatalogTest {
                 SettingsCategory.INTEGRATION,
                 SettingsCategory.TRACKING,
                 SettingsCategory.ADVANCED,
-                SettingsCategory.BACKUP,
                 SettingsCategory.ABOUT,
                 SettingsCategory.DEBUG
             ),
-            categories - SettingsCategory.SCOUT - SettingsCategory.SEARCH
+            categories
         )
-        assertEquals(com.nuvio.tv.domain.model.ScoutFeature.available, SettingsCategory.SCOUT in categories)
     }
 
     @Test
@@ -45,8 +43,7 @@ class SettingsCatalogTest {
 
         assertFalse(SettingsCategory.ACCOUNT in categories)
         assertFalse(SettingsCategory.PROFILES in categories)
-        assertEquals(SettingsCategory.SEARCH, categories.first())
-        assertEquals(SettingsCategory.APPEARANCE, categories[1])
+        assertEquals(SettingsCategory.APPEARANCE, categories.first())
     }
 
     @Test
@@ -60,13 +57,6 @@ class SettingsCatalogTest {
         allCombinations().forEach { categories ->
             assertFalse(SettingsCategory.EXPERIENCE in categories)
         }
-    }
-
-    @Test
-    fun `report a problem sits next to about, and only when reports are available`() {
-        val shown = visibleSettingsCategories(true, isEssentialMode = true, isDebugBuild = false, reportsAvailable = true)
-        assertEquals(shown.indexOf(SettingsCategory.ABOUT) - 1, shown.indexOf(SettingsCategory.REPORT))
-        assertFalse(SettingsCategory.REPORT in visibleSettingsCategories(true, isEssentialMode = true, isDebugBuild = false))
     }
 
     @Test
@@ -99,7 +89,6 @@ class SettingsCatalogTest {
 
         assertEquals(
             listOf(
-                SettingsCategory.ACCOUNT,
                 SettingsCategory.APPEARANCE,
                 SettingsCategory.CONTENT_DISCOVERY,
                 SettingsCategory.INTEGRATION,
@@ -121,11 +110,27 @@ class SettingsCatalogTest {
         assertTrue(categories.startsNewGroup(categories.indexOf(SettingsCategory.CONTENT_DISCOVERY)))
     }
 
+    @Test
+    fun `watch party shows for every profile only while available`() {
+        listOf(true, false).forEach { primary ->
+            val available = visibleSettingsCategories(primary, isEssentialMode = false, isDebugBuild = false, isWatchPartyAvailable = true)
+            val unavailable = visibleSettingsCategories(primary, isEssentialMode = false, isDebugBuild = false, isWatchPartyAvailable = false)
+            assertTrue(SettingsCategory.WATCH_PARTY in available)
+            assertFalse(SettingsCategory.WATCH_PARTY in unavailable)
+        }
+        assertEquals(
+            listOf(SettingsCategory.ACCOUNT, SettingsCategory.PROFILES, SettingsCategory.WATCH_PARTY),
+            visibleSettingsCategories(true, isEssentialMode = false, isDebugBuild = false, isWatchPartyAvailable = true).take(3)
+        )
+    }
+
     private fun allCombinations(): List<List<SettingsCategory>> =
         listOf(true, false).flatMap { primary ->
             listOf(true, false).flatMap { essential ->
-                listOf(true, false).map { debug ->
-                    visibleSettingsCategories(primary, essential, debug)
+                listOf(true, false).flatMap { debug ->
+                    listOf(true, false).map { watchParty ->
+                        visibleSettingsCategories(primary, essential, debug, watchParty)
+                    }
                 }
             }
         }

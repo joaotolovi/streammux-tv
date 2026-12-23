@@ -49,15 +49,6 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
-import com.nuvio.tv.ui.v2.appearance.LocalV2Appearance
-import com.nuvio.tv.ui.v2.components.ArcOwnButton
-import com.nuvio.tv.ui.v2.components.SurfaceKind
-import com.nuvio.tv.ui.v2.components.arcControlLine
-import com.nuvio.tv.ui.v2.components.arcSurface
-import com.nuvio.tv.ui.v2.components.arcSurfaceColor
-import com.nuvio.tv.ui.v2.components.arcTileBorder
-import com.nuvio.tv.ui.v2.components.nuvioGlass
-import com.nuvio.tv.ui.v2.components.GlassRole
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.focusProperties
@@ -100,6 +91,7 @@ import com.nuvio.tv.domain.model.TraktCommentReview
 import com.nuvio.tv.domain.model.Video
 import com.nuvio.tv.ui.components.NuvioDialog
 import com.nuvio.tv.ui.util.contentTextDirection
+import com.nuvio.tv.ui.util.keepLtr
 import com.nuvio.tv.ui.util.localizeEpisodeTitle
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -111,7 +103,6 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import com.nuvio.tv.ui.screens.ambient.AmbientDialogEffect
-import com.nuvio.tv.ui.v2.components.arcPage
 
 @OptIn(ExperimentalComposeUiApi::class, ExperimentalTvMaterial3Api::class)
 @Composable
@@ -166,7 +157,7 @@ fun CommentsSection(
         lazyKeyAt = { index -> comments.getOrNull(index)?.id },
         resetKey = "${windowResetKey.orEmpty()}:$commentsScrollResetKey"
     )
-    val visibleFirstCommentId = anchoredCommentId?.toLongOrNull()
+    val visibleFirstCommentId = anchoredCommentId()?.toLongOrNull()
         ?: comments.getOrNull(max(listState.firstVisibleItemIndex, 0))?.id
     val hasFocusableCommentContent = isLoading || !error.isNullOrBlank() || comments.isNotEmpty()
     val commentsFocusTargetId = if (!hasFocusableCommentContent) {
@@ -255,7 +246,7 @@ fun CommentsSection(
             .padding(top = 20.dp, bottom = NuvioTheme.spacing.sm)
     ) {
         Row(
-            modifier = Modifier.padding(start = detailStartInset, end = NuvioTheme.spacing.xxxl),
+            modifier = Modifier.padding(horizontal = NuvioTheme.spacing.xxxl),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.sm)
         ) {
@@ -279,13 +270,13 @@ fun CommentsSection(
             text = subtitleText,
             style = MaterialTheme.typography.bodyMedium,
             color = NuvioTheme.colors.TextSecondary,
-            modifier = Modifier.padding(start = detailStartInset, end = NuvioTheme.spacing.xxxl)
+            modifier = Modifier.padding(horizontal = NuvioTheme.spacing.xxxl)
         )
         if (canToggleEpisodeComments) {
             Spacer(modifier = Modifier.height(NuvioTheme.spacing.md))
             Row(
                 modifier = Modifier
-                    .padding(start = detailStartInset, end = NuvioTheme.spacing.xxxl)
+                    .padding(horizontal = NuvioTheme.spacing.xxxl)
                     .focusRestorer(controlsFocusRequester),
                 horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md),
                 verticalAlignment = Alignment.CenterVertically
@@ -335,7 +326,7 @@ fun CommentsSection(
                         .then(
                             commentsTargetFocusRequester?.let { Modifier.focusRestorer(it) } ?: Modifier
                         ),
-                    contentPadding = PaddingValues(start = detailStartInset, end = NuvioTheme.spacing.xxxl, top = 6.dp, bottom = 6.dp),
+                    contentPadding = PaddingValues(horizontal = NuvioTheme.spacing.xxxl, vertical = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md)
                 ) {
                     items(3) { index ->
@@ -365,7 +356,7 @@ fun CommentsSection(
 
             !error.isNullOrBlank() -> {
                 Column(
-                    modifier = Modifier.padding(start = detailStartInset, end = NuvioTheme.spacing.xxxl),
+                    modifier = Modifier.padding(horizontal = NuvioTheme.spacing.xxxl),
                     verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md)
                 ) {
                     Text(
@@ -375,10 +366,8 @@ fun CommentsSection(
                         ),
                         color = NuvioTheme.colors.TextSecondary
                     )
-                    ArcOwnButton(
+                    Button(
                         onClick = onRetry,
-                        rest = NuvioTheme.colors.BackgroundCard,
-                        ink = NuvioTheme.colors.TextPrimary,
                         modifier = Modifier
                             .focusRequester(firstItemFocusRequester)
                             .then(
@@ -389,7 +378,11 @@ fun CommentsSection(
                                 } else {
                                     upFocusModifier
                                 }
-                            )
+                            ),
+                        colors = ButtonDefaults.colors(
+                            containerColor = NuvioTheme.colors.BackgroundCard,
+                            contentColor = NuvioTheme.colors.TextPrimary
+                        )
                     ) {
                         Text(stringResource(R.string.action_retry))
                     }
@@ -401,7 +394,7 @@ fun CommentsSection(
                     text = stringResource(R.string.detail_comments_empty),
                     style = MaterialTheme.typography.bodyMedium,
                     color = NuvioTheme.colors.TextSecondary,
-                    modifier = Modifier.padding(start = detailStartInset, end = NuvioTheme.spacing.xxxl)
+                    modifier = Modifier.padding(horizontal = NuvioTheme.spacing.xxxl)
                 )
             }
 
@@ -428,7 +421,7 @@ fun CommentsSection(
                         }
                         .focusGroup(),
                     state = listState,
-                    contentPadding = PaddingValues(start = detailStartInset, end = NuvioTheme.spacing.xxxl, top = 6.dp, bottom = 6.dp),
+                    contentPadding = PaddingValues(horizontal = NuvioTheme.spacing.xxxl, vertical = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md)
                 ) {
                     items(comments, key = { it.id }) { review ->
@@ -549,11 +542,10 @@ private fun CommentCard(
             .width(360.dp)
             .height(230.dp),
         colors = CardDefaults.colors(
-            containerColor = arcSurfaceColor(NuvioTheme.colors.BackgroundCard),
-            focusedContainerColor = arcSurfaceColor(NuvioTheme.colors.BackgroundCard)
+            containerColor = NuvioTheme.colors.BackgroundCard,
+            focusedContainerColor = NuvioTheme.colors.BackgroundCard
         ),
         border = CardDefaults.border(
-            border = arcTileBorder(shape),
             focusedBorder = Border(
                 border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
                 shape = shape
@@ -622,7 +614,10 @@ private fun CommentChip(text: String) {
     val shape = RoundedCornerShape(999.dp)
     Box(
         modifier = Modifier
-            .arcSurface(SurfaceKind.PLAIN, shape, NuvioTheme.colors.BackgroundElevated)
+            .background(
+                color = NuvioTheme.colors.BackgroundElevated,
+                shape = shape
+            )
             .padding(horizontal = NuvioTheme.spacing.sm, vertical = NuvioTheme.spacing.xs)
     ) {
         Text(
@@ -801,11 +796,15 @@ fun CommentOverlay(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .then(if (LocalV2Appearance.current != null) {
-                    Modifier.nuvioGlass(GlassRole.MODAL)
-                } else {
-                    Modifier.arcPage(Brush.linearGradient(listOf(Color(0xFF070707), Color(0xFF101010), Color(0xFF151515))))
-                })
+                .background(
+                    Brush.linearGradient(
+                        colors = listOf(
+                            Color(0xFF070707),
+                            Color(0xFF101010),
+                            Color(0xFF151515)
+                        )
+                    )
+                )
                 .onPreviewKeyEvent { event ->
                     if (event.type != KeyEventType.KeyDown) {
                         false
@@ -960,7 +959,7 @@ private fun CommentOverlayContent(
                     ?.takeIf { it.isNotBlank() }
                     ?.let { username ->
                         Text(
-                            text = "@$username",
+                            text = "@$username".keepLtr(),
                             style = MaterialTheme.typography.bodyLarge,
                             color = Color.White.copy(alpha = 0.62f)
                         )
@@ -1061,7 +1060,7 @@ private fun OverlayMetaRow(labels: List<String>) {
                 Box(
                     modifier = Modifier
                         .size(NuvioTheme.spacing.xs)
-                        .background(arcControlLine(Color.White.copy(alpha = 0.42f)), CircleShape)
+                        .background(Color.White.copy(alpha = 0.42f), CircleShape)
                 )
             }
             Text(
@@ -1133,7 +1132,10 @@ private fun LoadingCommentCard(
         modifier = modifier
             .width(360.dp)
             .height(230.dp)
-            .arcSurface(SurfaceKind.PLAIN, shape, NuvioTheme.colors.BackgroundCard)
+            .background(
+                color = NuvioTheme.colors.BackgroundCard,
+                shape = shape
+            )
             .padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -1141,7 +1143,7 @@ private fun LoadingCommentCard(
             modifier = Modifier
                 .width(160.dp)
                 .height(18.dp)
-                .arcSurface(SurfaceKind.PLAIN, shape, NuvioTheme.colors.BackgroundElevated)
+                .background(NuvioTheme.colors.BackgroundElevated, shape = shape)
         )
         Row(horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.sm)) {
             repeat(3) {
@@ -1149,7 +1151,7 @@ private fun LoadingCommentCard(
                     modifier = Modifier
                         .width(72.dp)
                         .height(NuvioTheme.spacing.xl)
-                        .arcSurface(SurfaceKind.PLAIN, shape, NuvioTheme.colors.BackgroundElevated)
+                        .background(NuvioTheme.colors.BackgroundElevated, shape = shape)
                 )
             }
         }
@@ -1157,13 +1159,13 @@ private fun LoadingCommentCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(100.dp)
-                .arcSurface(SurfaceKind.PLAIN, shape, NuvioTheme.colors.BackgroundElevated)
+                .background(NuvioTheme.colors.BackgroundElevated, shape = shape)
         )
         Box(
             modifier = Modifier
                 .width(120.dp)
                 .height(NuvioTheme.spacing.lg)
-                .arcSurface(SurfaceKind.PLAIN, shape, NuvioTheme.colors.BackgroundElevated)
+                .background(NuvioTheme.colors.BackgroundElevated, shape = shape)
         )
     }
 }

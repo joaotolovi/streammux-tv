@@ -3,7 +3,6 @@ package com.nuvio.tv.ui.screens.addon
 import android.graphics.Bitmap
 import com.nuvio.tv.core.usenet.BuiltInUsenetOrder
 import com.nuvio.tv.domain.model.Addon
-import com.nuvio.tv.core.health.AddonHealthLevel
 
 internal const val BUILT_IN_USENET_KEY = "built-in-usenet"
 
@@ -12,7 +11,6 @@ data class AddonManagerUiState(
     val isInstalling: Boolean = false,
     val installUrl: String = "",
     val installedAddons: List<Addon> = emptyList(),
-    val healthByUrl: Map<String, AddonHealthLevel> = emptyMap(),
     val movingAddonKey: String? = null,
     val error: String? = null,
     val transientMessage: String? = null,

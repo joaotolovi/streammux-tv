@@ -39,8 +39,7 @@ class CatalogOrderViewModel @Inject constructor(
     private val collectionsDataStore: CollectionsDataStore,
     private val layoutPreferenceDataStore: LayoutPreferenceDataStore,
     private val homeCatalogSettingsSyncService: HomeCatalogSettingsSyncService,
-    private val serverCatalog: ServerCatalog,
-    private val builtInCatalogs: com.nuvio.tv.core.catalog.BuiltInCatalogs = com.nuvio.tv.core.catalog.BuiltInCatalogs.None
+    private val serverCatalog: ServerCatalog
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(CatalogOrderUiState())
@@ -49,8 +48,6 @@ class CatalogOrderViewModel @Inject constructor(
     private var persistedItemsCache: List<CatalogOrderItem> = emptyList()
     private var draftOrderKeys: List<String>? = null
     private var moveBaselineItems: List<CatalogOrderItem>? = null
-    private var movePinnedKeys: Set<String>? = null
-    private var moveAddonIdByKey: Map<String, String>? = null
     private var pendingSavedOrderKeys: List<String>? = null
     private var pendingSavedOrderKeysAt: Long = 0L
     private var lastManifestAddonKeys: List<String> = emptyList()
@@ -67,8 +64,6 @@ class CatalogOrderViewModel @Inject constructor(
         if (!item.canMove) return
         moveBaselineItems = items
         draftOrderKeys = items.map { it.key }
-        movePinnedKeys = items.filter { it.isPinnedToTop }.mapTo(HashSet()) { it.key }
-        moveAddonIdByKey = items.associate { it.key to it.addonId }
         _uiState.update { it.copy(movingKey = key) }
     }
 
@@ -103,8 +98,6 @@ class CatalogOrderViewModel @Inject constructor(
         val sessionBaseline = moveBaselineItems
         draftOrderKeys = null
         moveBaselineItems = null
-        movePinnedKeys = null
-        moveAddonIdByKey = null
         _uiState.update { it.copy(movingKey = null, items = confirmedItems) }
 
         viewModelScope.launch {
@@ -151,17 +144,13 @@ class CatalogOrderViewModel @Inject constructor(
         val baseline = moveBaselineItems
         exitMoveMode()
         if (baseline != null) {
-            // The list may have changed while the row was carried: show what is saved now, not the copy taken at pick-up.
-            val saved = persistedItemsCache.ifEmpty { baseline }
-            _uiState.update { it.copy(items = saved) }
+            _uiState.update { it.copy(items = baseline) }
         }
     }
 
     private fun exitMoveMode() {
         draftOrderKeys = null
         moveBaselineItems = null
-        movePinnedKeys = null
-        moveAddonIdByKey = null
         _uiState.update { it.copy(movingKey = null) }
     }
 
@@ -225,19 +214,15 @@ class CatalogOrderViewModel @Inject constructor(
             canMoveUp = index > firstUnpinnedIndex
             canMoveDown = index < size - 1
         }
-        val canMoveEither = canMoveUp || canMoveDown
-        if (this.canMoveUp == canMoveUp && this.canMoveDown == canMoveDown && this.canMove == canMoveEither) {
-            return this
-        }
         return copy(
             canMoveUp = canMoveUp,
             canMoveDown = canMoveDown,
-            canMove = canMoveEither,
+            canMove = canMoveUp || canMoveDown,
         )
     }
 
     private fun pinnedItemKeys(): Set<String> =
-        movePinnedKeys ?: _uiState.value.items.asSequence()
+        _uiState.value.items.asSequence()
             .filter { it.isPinnedToTop }
             .map { it.key }
             .toSet()
@@ -268,7 +253,7 @@ class CatalogOrderViewModel @Inject constructor(
         if (!key.startsWith("collection_")) return null
         val pinnedKeys = pinnedItemKeys()
         if (key in pinnedKeys) return null
-        val addonIdByKey = moveAddonIdByKey ?: _uiState.value.items.associate { it.key to it.addonId }
+        val items = _uiState.value.items
         val currentIndex = draft.indexOf(key)
         if (currentIndex == -1) return null
 
@@ -279,10 +264,10 @@ class CatalogOrderViewModel @Inject constructor(
                 scanIdx--
             }
             if (scanIdx < 0) return null
-            val targetAddonId = addonIdByKey[draft[scanIdx]]
+            val targetAddonId = items.firstOrNull { it.key == draft[scanIdx] }?.addonId
                 ?: return null
             while (scanIdx > 0 && !draft[scanIdx - 1].startsWith("collection_") &&
-                addonIdByKey[draft[scanIdx - 1]] == targetAddonId
+                items.firstOrNull { it.key == draft[scanIdx - 1] }?.addonId == targetAddonId
             ) {
                 scanIdx--
             }
@@ -293,10 +278,10 @@ class CatalogOrderViewModel @Inject constructor(
                 scanIdx++
             }
             if (scanIdx >= draft.size) return null
-            val targetAddonId = addonIdByKey[draft[scanIdx]]
+            val targetAddonId = items.firstOrNull { it.key == draft[scanIdx] }?.addonId
                 ?: return null
             while (scanIdx < draft.lastIndex && !draft[scanIdx + 1].startsWith("collection_") &&
-                addonIdByKey[draft[scanIdx + 1]] == targetAddonId
+                items.firstOrNull { it.key == draft[scanIdx + 1] }?.addonId == targetAddonId
             ) {
                 scanIdx++
             }
@@ -374,13 +359,13 @@ class CatalogOrderViewModel @Inject constructor(
     private fun observeCatalogs() {
         viewModelScope.launch {
             combine(
-                combine(addonRepository.getInstalledAddons(), serverCatalog.addons, builtInCatalogs.addons) { installed, servers, builtIn ->
-                    layoutPreferenceDataStore.hideNewCatalogsByDefault(
-                        ServerCatalog.hiddenByDefaultKeys(servers) + builtInCatalogs.hiddenByDefaultKeys(builtIn)
-                    )
-                    installed.enabledAddons() + servers + builtIn
+                combine(
+                    addonRepository.getInstalledAddons(),
+                    serverCatalog.addons,
+                ) { installed, servers ->
+                    installed.enabledAddons() + servers
                 },
-                combine(collectionsDataStore.collections, builtInCatalogs.collections) { saved, builtIn -> saved + builtIn },
+                collectionsDataStore.collections,
                 layoutPreferenceDataStore.homeCatalogOrderKeys,
                 layoutPreferenceDataStore.disabledHomeCatalogKeys,
                 layoutPreferenceDataStore.customCatalogTitles,
@@ -391,8 +376,7 @@ class CatalogOrderViewModel @Inject constructor(
                 @Suppress("UNCHECKED_CAST")
                 val collections = values[1] as List<Collection>
                 @Suppress("UNCHECKED_CAST")
-                val diskOrderKeys = values[2] as List<String>
-                val savedOrderKeys = builtInCatalogs.withDefaultFirst(diskOrderKeys)
+                val savedOrderKeys = values[2] as List<String>
                 @Suppress("UNCHECKED_CAST")
                 val disabledKeys = (values[3] as List<String>).toSet()
                 @Suppress("UNCHECKED_CAST")
@@ -408,7 +392,7 @@ class CatalogOrderViewModel @Inject constructor(
                     customTitles = customTitles,
                     followAddonsOrder = followAddons
                 )
-                Triple(items, followAddons, diskOrderKeys)
+                Triple(items, followAddons, savedOrderKeys)
             }.collectLatest { (orderedItems, followAddons, diskOrderKeys) ->
                 var pendingKeys = pendingSavedOrderKeys
                 if (pendingKeys != null && diskOrderKeys != pendingKeys &&
@@ -561,21 +545,17 @@ class CatalogOrderViewModel @Inject constructor(
             return addonKeys + collectionKeys.toList()
         }
         val result = mutableListOf<String>()
-        val inResult = HashSet<String>()
-        val manifestIndex = HashMap<String, Int>(addonKeys.size * 2)
-        addonKeys.forEachIndexed { index, addonKey -> manifestIndex.putIfAbsent(addonKey, index) }
         var addonPointer = 0
 
         for (savedKey in referenceOrderKeys) {
             if (savedKey in collectionKeys) {
                 result.add(savedKey)
-                inResult.add(savedKey)
             } else {
-                val targetManifestIdx = manifestIndex[savedKey] ?: -1
+                val targetManifestIdx = addonKeys.indexOf(savedKey)
                 if (targetManifestIdx >= 0) {
                     while (addonPointer <= targetManifestIdx) {
                         val ak = addonKeys[addonPointer]
-                        if (inResult.add(ak)) {
+                        if (ak !in result) {
                             result.add(ak)
                         }
                         addonPointer++
@@ -585,13 +565,13 @@ class CatalogOrderViewModel @Inject constructor(
         }
         while (addonPointer < addonKeys.size) {
             val ak = addonKeys[addonPointer]
-            if (inResult.add(ak)) {
+            if (ak !in result) {
                 result.add(ak)
             }
             addonPointer++
         }
         for (ck in collectionKeys) {
-            if (inResult.add(ck)) {
+            if (ck !in result) {
                 result.add(ck)
             }
         }

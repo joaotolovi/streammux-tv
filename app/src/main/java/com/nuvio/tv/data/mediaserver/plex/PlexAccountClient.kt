@@ -2,9 +2,6 @@ package com.nuvio.tv.data.mediaserver.plex
 
 import com.nuvio.tv.data.mediaserver.ServerException
 import com.nuvio.tv.data.mediaserver.ServerFailure
-import com.nuvio.tv.data.mediaserver.ServerSignInIssue
-import com.nuvio.tv.data.mediaserver.mediabrowser.MediaBrowserClient
-import com.nuvio.tv.data.mediaserver.mediabrowser.ServerClientIdentity
 import com.nuvio.tv.data.mediaserver.mediabrowser.pathSegment
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -13,21 +10,18 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.DeserializationStrategy
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.builtins.ListSerializer
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import okhttp3.OkHttpClient
 
 /** plex.tv: the code sign-in, the account's servers and its Plex Home users. */
 internal class PlexAccountClient(
-    http: OkHttpClient,
-    private val identity: ServerClientIdentity,
+    private val client: PlexClient,
     private val now: () -> Long = System::currentTimeMillis,
     private val accountBase: String = ACCOUNT_BASE,
     private val clientsBase: String = CLIENTS_BASE
 ) {
-    private val client = MediaBrowserClient(TOKEN_HEADER, http, identity)
     private val probes = Semaphore(MAX_PROBES)
-    private val json = client.json
 
     suspend fun startPin(): PlexPin {
         val startedAt = now()
@@ -36,7 +30,7 @@ internal class PlexAccountClient(
         return PlexPin(reply.id, reply.code, startedAt + reply.expiresIn.coerceAtLeast(MIN_PIN_SECONDS) * 1_000L)
     }
 
-    /** plex.tv sometimes answers a fresh code with 404 for a moment; that counts as still waiting until the code runs out. */
+    /** plex.tv can answer a fresh code with 404 for a moment; that counts as waiting until the code runs out. */
     suspend fun checkPin(pin: PlexPin): PlexPinStatus {
         val reply = try {
             send("GET", accountBase, "$PINS_PATH/${pin.id}", PinWire.serializer())
@@ -58,7 +52,7 @@ internal class PlexAccountClient(
         return PlexAccount(token, reply.id.toString(), reply.uuid, reply.title.ifBlank { reply.username })
     }
 
-    /** The Plex Media Servers [token] can use, with the token each one takes. */
+    /** The Plex Media Servers [token] can use, each with the token it takes. */
     suspend fun servers(token: String): List<PlexServer> =
         send(
             "GET",
@@ -68,7 +62,7 @@ internal class PlexAccountClient(
             token,
             mapOf("includeHttps" to "1", "includeRelay" to "1", "includeIPv6" to "1")
         )
-            .filter { "server" in it.provides.split(',').map(String::trim) && it.clientIdentifier.isNotBlank() }
+            .filter { resource -> "server" in resource.provides.split(',').map(String::trim) && resource.clientIdentifier.isNotBlank() }
             .mapNotNull { resource ->
                 val serverToken = resource.accessToken?.takeIf { it.isNotBlank() } ?: token.takeIf { resource.owned }
                     ?: return@mapNotNull null
@@ -82,8 +76,8 @@ internal class PlexAccountClient(
             }
 
     /**
-     * A connection as plex.tv lists it, plus the plain address for a home one: many routers refuse to resolve the
-     * *.plex.direct names of home addresses (DNS rebinding protection), so the IP itself is tried as well.
+     * A connection as plex.tv lists it, plus the plain IP address for a home one: many routers refuse to resolve the
+     * *.plex.direct names of home addresses (DNS rebinding protection).
      */
     private fun addresses(connection: ConnectionWire): List<PlexAddress> {
         val listed = connection.uri.trimEnd('/').takeIf { it.toHttpUrlOrNull() != null }
@@ -99,12 +93,8 @@ internal class PlexAccountClient(
 
     /** The account's Plex Home users; just the account itself when it has no Plex Home. */
     suspend fun homeUsers(account: PlexAccount): List<PlexHomeUser> {
-        val users = try {
-            send("GET", clientsBase, HOME_USERS_PATH, HomeUsersWire.serializer(), account.token).users
-        } catch (error: ServerException) {
-            if (error.failure != ServerFailure.NOT_FOUND && error.httpStatus != 400) throw error
-            emptyList()
-        }
+        val users = sendOrNull("GET", clientsBase, HOME_USERS_PATH, HomeUsersWire.serializer(), account.token, accepted = NO_HOME)
+            ?.users.orEmpty()
         val home = users.filter { it.uuid.isNotBlank() }.map { user ->
             PlexHomeUser(
                 id = user.id.toString(),
@@ -115,57 +105,51 @@ internal class PlexAccountClient(
                 restricted = user.restricted
             )
         }
-        return home.ifEmpty { listOf(PlexHomeUser(account.id, account.uuid, account.name, false, admin = true, restricted = false)) }
+        return home.ifEmpty { listOf(PlexHomeUser(account.id, account.uuid, account.name, hasPin = false, admin = true, restricted = false)) }
     }
 
-    /** The user's own token, or null when the PIN is wrong. */
+    /** [user]'s own account, or null when the PIN is wrong. */
     suspend fun switchUser(account: PlexAccount, user: PlexHomeUser, pin: String?): PlexAccount? {
         if (user.uuid == account.uuid && !user.hasPin) return account
-        val reply = try {
-            send(
-                "POST",
-                clientsBase,
-                "$HOME_USERS_PATH/${pathSegment(user.uuid)}/switch",
-                AccountWire.serializer(),
-                account.token,
-                mapOf("pin" to pin?.trim()?.takeIf { it.isNotEmpty() })
-            )
-        } catch (error: ServerException) {
-            if (error.httpStatus in WRONG_PIN) return null
-            throw error
-        }
+        val reply = sendOrNull(
+            "POST",
+            clientsBase,
+            "$HOME_USERS_PATH/${pathSegment(user.uuid)}/switch",
+            AccountWire.serializer(),
+            account.token,
+            mapOf("pin" to pin?.trim()?.takeIf { it.isNotEmpty() }),
+            accepted = WRONG_PIN
+        ) ?: return null
         val token = reply.authToken?.takeIf { it.isNotBlank() } ?: throw ServerException(ServerFailure.FAILED)
         return PlexAccount(token, user.id, user.uuid, user.name)
     }
 
     /**
-     * Tries every address of [server] at once and keeps the best that answers as that server: one on the home network
-     * first, then one over the internet, then Plex Relay. Unencrypted addresses are only used on the home network.
+     * Tries every address of [server] at once and keeps the best one that answers as that server: the home network
+     * first, then the internet, then Plex Relay. Unencrypted addresses are only used on the home network.
      */
-    suspend fun reach(server: PlexServer, identity: suspend (String) -> String?): PlexServer {
-        val candidates = server.addresses.filter { it.uri.startsWith("https://", true) || it.local }
+    suspend fun reach(server: PlexServer, machineId: suspend (String) -> String?): PlexServer {
+        val candidates = server.addresses.filter { it.uri.startsWith("https://", ignoreCase = true) || it.local }
         val answered = coroutineScope {
             candidates.map { address ->
                 async {
                     val answer = try {
-                        probes.withPermit { withTimeoutOrNull(REACH_TIMEOUT_MS) { identity(address.uri) } }
-                    } catch (error: ServerException) {
+                        probes.withPermit { withTimeoutOrNull(REACH_TIMEOUT_MS) { machineId(address.uri) } }
+                    } catch (_: ServerException) {
                         null
                     }
                     address.takeIf { answer == server.machineId }
                 }
             }.awaitAll().filterNotNull()
         }
-        val ordered = answered.sortedWith(compareBy({ rank(it) }, { !it.uri.startsWith("https://", true) }))
-        val best = ordered.firstOrNull() ?: return server.reached(PlexReach.OFFLINE, null, null)
-        val second = ordered.firstOrNull { rank(it) > rank(best) && !it.relay }
-            ?: server.addresses.firstOrNull { !it.local && !it.relay && it.uri.startsWith("https://", true) && it.uri != best.uri }
+        val best = answered.minWithOrNull(compareBy({ rank(it) }, { !it.uri.startsWith("https://", ignoreCase = true) }))
+            ?: return server.reached(PlexReach.OFFLINE, null)
         val reach = when {
             best.relay -> PlexReach.RELAY
             best.local -> PlexReach.LOCAL
             else -> PlexReach.REMOTE
         }
-        return server.reached(reach, best.uri, second?.uri)
+        return server.reached(reach, best.uri)
     }
 
     private fun rank(address: PlexAddress): Int = when {
@@ -181,15 +165,24 @@ internal class PlexAccountClient(
         reply: DeserializationStrategy<T>,
         token: String? = null,
         query: Map<String, String?> = emptyMap()
-    ): T {
-        val response = try {
-            client.execute(method, base, path, token = null, query = query, authorization = token, headers = plexHeaders(identity))
-        } catch (error: ServerException) {
-            if (error.httpStatus == 429) throw ServerException(ServerFailure.FAILED, issue = ServerSignInIssue.TOO_MANY_TRIES, httpStatus = 429)
-            throw error
-        }
+    ): T = sendOrNull(method, base, path, reply, token, query, emptySet()) ?: throw ServerException(ServerFailure.FAILED)
+
+    /** Null when plex.tv answered with one of the [accepted] error statuses. */
+    private suspend fun <T> sendOrNull(
+        method: String,
+        base: String,
+        path: String,
+        reply: DeserializationStrategy<T>,
+        token: String?,
+        query: Map<String, String?> = emptyMap(),
+        accepted: Set<Int>
+    ): T? {
+        val response = client.execute(method, base, path, token, query, accepted = accepted)
+        if (response.status in accepted) return null
         return try {
-            json.decodeFromString(reply, response.body)
+            client.json.decodeFromString(reply, response.body)
+        } catch (_: SerializationException) {
+            throw ServerException(ServerFailure.FAILED)
         } catch (_: IllegalArgumentException) {
             throw ServerException(ServerFailure.FAILED)
         }
@@ -199,27 +192,14 @@ internal class PlexAccountClient(
         const val ACCOUNT_BASE = "https://plex.tv"
         const val CLIENTS_BASE = "https://clients.plex.tv"
         const val LINK_PAGE = "plex.tv/link"
-        const val PINS_PATH = "/api/v2/pins"
-        const val USER_PATH = "/api/v2/user"
-        const val RESOURCES_PATH = "/api/v2/resources"
-        const val HOME_USERS_PATH = "/api/v2/home/users"
-        const val TOKEN_HEADER = "X-Plex-Token"
-        const val REACH_TIMEOUT_MS = 5_000L
-        const val MAX_PROBES = 5
-        const val MIN_PIN_SECONDS = 60L
-        val WRONG_PIN = setOf(403, 422)
+        private const val PINS_PATH = "/api/v2/pins"
+        private const val USER_PATH = "/api/v2/user"
+        private const val RESOURCES_PATH = "/api/v2/resources"
+        private const val HOME_USERS_PATH = "/api/v2/home/users"
+        private const val REACH_TIMEOUT_MS = 8_000L
+        private const val MAX_PROBES = 5
+        private const val MIN_PIN_SECONDS = 60L
+        private val NO_HOME = setOf(400, 404)
+        private val WRONG_PIN = setOf(403, 422)
     }
 }
-
-/** The X-Plex-* headers that tell plex.tv and Plex Media Server who is asking. */
-internal fun plexHeaders(identity: ServerClientIdentity): Map<String, String> = mapOf(
-    "X-Plex-Product" to PLEX_PRODUCT,
-    "X-Plex-Version" to identity.version.take(64),
-    "X-Plex-Client-Identifier" to identity.deviceId(),
-    "X-Plex-Platform" to "Android",
-    "X-Plex-Device" to identity.device.take(64),
-    "X-Plex-Device-Name" to "$PLEX_PRODUCT on ${identity.device}".take(64),
-    "X-Plex-Provides" to "player"
-)
-
-internal const val PLEX_PRODUCT = "Nuvio"

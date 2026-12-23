@@ -44,13 +44,13 @@ fun UpdateBannerHost(
     val lifecycleOwner = LocalLifecycleOwner.current
     var showReleaseNotes by remember { mutableStateOf(false) }
 
-    LaunchedEffect(state.update?.dismissalKey) {
+    LaunchedEffect(state.update?.tag) {
         showReleaseNotes = false
     }
 
     LaunchedEffect(state.feedbackMessage) {
         val message = state.feedbackMessage ?: return@LaunchedEffect
-        com.nuvio.tv.ui.components.ArcNotice.makeText(context, message, Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
         onFeedbackShown()
     }
 

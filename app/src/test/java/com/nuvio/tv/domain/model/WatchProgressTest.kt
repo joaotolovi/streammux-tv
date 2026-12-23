@@ -18,13 +18,13 @@ class WatchProgressTest {
     }
 
     @Test
-    fun `resolveResumePosition starts from the beginning when the position is past the end`() {
+    fun `resolveResumePosition clamps position to actualDuration`() {
         val wp = watchProgress(
             position = 300000,
             duration = 180000
         )
         val result = wp.resolveResumePosition(actualDuration = 200000)
-        assertEquals(0, result)
+        assertEquals(200000, result)
     }
 
     @Test

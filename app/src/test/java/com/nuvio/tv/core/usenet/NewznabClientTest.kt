@@ -19,7 +19,6 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeout
 import okhttp3.HttpUrl
-import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -114,7 +113,7 @@ class NewznabClientTest {
             assertEquals(listOf("Dune.2021.1080p"), streams.map { it.title })
             assertEquals(listOf("caps", "search"), asked.map { it.queryParameter("t") })
             val query = asked.last()
-            assertEquals("Dune 2021", query.queryParameter("q"))
+            assertEquals("Dune", query.queryParameter("q"))
             assertEquals("2000", query.queryParameter("cat"))
             assertNull(query.queryParameter("year"))
             assertFalse(NewznabProtocol.isIdSearch(query))
@@ -321,34 +320,12 @@ class NewznabClientTest {
             settings = settings.copy(searchUserAgent = "MyClient/1.0")
             client.verify(server.indexer())
             client.search(server.indexer(), UsenetSearchRequest(imdbId = "tt123"), caps)
-            assertEquals(USENET_USER_AGENT, server.takeRequest().getHeader("User-Agent"))
-            assertEquals("NZBHydra2 9.4.0", USENET_USER_AGENT)
-            assertEquals(USENET_USER_AGENT, server.takeRequest().getHeader("User-Agent"))
+            assertEquals(NUVIO_USER_AGENT, server.takeRequest().getHeader("User-Agent"))
+            assertTrue(NUVIO_USER_AGENT.startsWith("NuvioTV/"))
+            assertEquals(NUVIO_USER_AGENT, server.takeRequest().getHeader("User-Agent"))
             assertEquals(5, server.requestCount)
             repeat(3) { assertEquals("MyClient/1.0", server.takeRequest().getHeader("User-Agent")) }
         }
-    }
-
-    @Test fun `film and TV searches and downloads all use one name`() = runBlocking {
-        MockWebServer().use { server ->
-            server.enqueue(MockResponse().setBody(emptyPage))
-            server.enqueue(MockResponse().setBody(emptyPage))
-            val client = NewznabClient(MemoryStorage())
-            client.search(server.indexer(), UsenetSearchRequest(imdbId = "tt1"), NewznabCapabilities())
-            client.search(server.indexer(), UsenetSearchRequest(imdbId = "tt2", series = true, season = 1, episode = 2), NewznabCapabilities())
-            repeat(2) {
-                val request = server.takeRequest()
-                assertEquals("NZBHydra2 9.4.0", request.getHeader("User-Agent"))
-                assertEquals("application/xml", request.getHeader("Accept"))
-                assertEquals("application/xml", request.getHeader("Content-Type"))
-                assertNull(request.getHeader("Cache-Control"))
-            }
-        }
-        assertEquals("okhttp/4.11.0", UsenetConfiguration().downloadAgent)
-        // NZBFinder answers 400 to an NZB download that names NZBHydra or Prowlarr.
-        assertFalse(UsenetConfiguration().downloadAgent.contains("hydra", ignoreCase = true))
-        assertFalse(UsenetConfiguration().downloadAgent.contains("prowlarr", ignoreCase = true))
-        assertEquals("Mine/1.0", UsenetConfiguration(searchUserAgent = "Mine/1.0").searchAgent)
     }
 
     @Test fun `an indexer's own search agent replaces the global one for that indexer only`() = runBlocking {
@@ -412,8 +389,8 @@ class NewznabClientTest {
     }
 
     @Test fun `only a user agent the user chose is kept, and only in plain text`() {
-        assertEquals(USENET_USER_AGENT, UsenetConfiguration(searchUserAgent = "  ").searchAgent)
-        assertEquals(USENET_DOWNLOAD_AGENT, UsenetConfiguration(downloadUserAgent = "  ").downloadAgent)
+        assertEquals(NUVIO_USER_AGENT, UsenetConfiguration(searchUserAgent = "  ").searchAgent)
+        assertEquals(NUVIO_USER_AGENT, UsenetConfiguration(downloadUserAgent = "  ").downloadAgent)
         assertEquals("MyClient/1.0", UsenetConfiguration(searchUserAgent = " MyClient/1.0 ").searchAgent)
         assertEquals("Downloader/2.0", UsenetConfiguration(downloadUserAgent = " Downloader/2.0 ").downloadAgent)
         assertTrue(isValidUserAgent("MyClient/1.0 (Linux; x86_64)"))

@@ -20,15 +20,17 @@ fun availableAppThemes(entitlements: CosmeticEntitlements): List<AppTheme> {
     return unlockedSupporterThemes + AppTheme.CUSTOM + standardThemes
 }
 
-fun lockedSupporterThemes(entitlements: CosmeticEntitlements): List<AppTheme> =
-    supporterThemes.filterValues { !entitlements.includes(it) }.keys.toList()
-
 fun resolveAppTheme(
     selectedTheme: AppTheme?,
     entitlements: CosmeticEntitlements
 ): AppTheme {
+    if (com.nuvio.tv.BuildConfig.STREAMMUX) return AppTheme.VIOLET
     if (selectedTheme == null) {
-        return if (com.nuvio.tv.BuildConfig.STREAMMUX) AppTheme.VIOLET else AppTheme.SILVER
+        return supporterThemes
+            .filterValues(entitlements::includes)
+            .keys
+            .firstOrNull()
+            ?: AppTheme.WHITE
     }
     return if (selectedTheme in availableAppThemes(entitlements)) {
         selectedTheme

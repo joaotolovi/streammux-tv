@@ -1,15 +1,11 @@
 package com.nuvio.tv.ui.screens.player
 
 import com.nuvio.tv.data.local.NextEpisodeThresholdMode
-import com.nuvio.tv.data.mediaserver.ServerItemRef
 import com.nuvio.tv.data.repository.SkipInterval
 import com.nuvio.tv.domain.model.Video
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneId
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.advanceTimeBy
-import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -30,24 +26,6 @@ class PlayerNextEpisodeRulesTest {
         )
 
     @Test
-    fun `next episode waits for the last of several outros`() {
-        val outros = listOf(
-            SkipInterval(2400.0, 2460.0, "outro", "server"),
-            SkipInterval(2600.0, 2640.0, "outro", "server")
-        )
-        fun showsAt(seconds: Long) = PlayerNextEpisodeRules.shouldShowNextEpisodeCard(
-            positionMs = seconds * 1_000L,
-            durationMs = 2_640_000L,
-            skipIntervals = outros,
-            thresholdMode = NextEpisodeThresholdMode.PERCENTAGE,
-            thresholdPercent = 99f,
-            thresholdMinutesBeforeEnd = 1f
-        )
-        assertFalse(showsAt(2420))
-        assertTrue(showsAt(2600))
-    }
-
-    @Test
     fun `advances to next episode in same season`() {
         val videos = listOf(ep(1, 1), ep(1, 2), ep(1, 3))
         val next = PlayerNextEpisodeRules.resolveNextEpisode(videos, currentSeason = 1, currentEpisode = 2)
@@ -59,22 +37,6 @@ class PlayerNextEpisodeRulesTest {
         val videos = listOf(ep(1, 1), ep(1, 2), ep(2, 1))
         val next = PlayerNextEpisodeRules.resolveNextEpisode(videos, currentSeason = 1, currentEpisode = 2)
         assertEquals("s2e1", next?.id)
-    }
-
-    @Test
-    fun `skips an episode the media server has no file for`() {
-        val missing = ep(1, 2, ServerItemRef("jf1", "e2").encode()).copy(available = false)
-        val videos = listOf(ep(1, 1, ServerItemRef("jf1", "e1").encode()), missing, ep(1, 3, ServerItemRef("jf1", "e3").encode()))
-        val next = PlayerNextEpisodeRules.resolveNextEpisode(videos, currentSeason = 1, currentEpisode = 1)
-        assertEquals(ServerItemRef("jf1", "e3").encode(), next?.id)
-        assertNull(PlayerNextEpisodeRules.resolveNextEpisode(videos.take(2), currentSeason = 1, currentEpisode = 1))
-    }
-
-    @Test
-    fun `keeps an addon episode flagged unavailable as the next episode`() {
-        val videos = listOf(ep(1, 1), ep(1, 2).copy(available = false), ep(1, 3))
-        val next = PlayerNextEpisodeRules.resolveNextEpisode(videos, currentSeason = 1, currentEpisode = 1)
-        assertEquals("s1e2", next?.id)
     }
 
     @Test
@@ -200,41 +162,6 @@ class PlayerNextEpisodeRulesTest {
     }
 
     @Test
-    fun `a short gap after the outro still shows the card at the user's threshold`() {
-        val durationMs = 45 * 60_000L
-        val outro = listOf(SkipInterval(2580.0, 2680.0, "outro", "server"))
-        fun showsAt(positionMs: Long) = PlayerNextEpisodeRules.shouldShowNextEpisodeCard(
-            positionMs = positionMs,
-            durationMs = durationMs,
-            skipIntervals = outro,
-            thresholdMode = NextEpisodeThresholdMode.MINUTES_BEFORE_END,
-            thresholdPercent = 99f,
-            thresholdMinutesBeforeEnd = 2f
-        )
-        assertFalse(showsAt(durationMs - 150_000L))
-        assertTrue(showsAt(durationMs - 110_000L))
-    }
-
-    @Test
-    fun `an explicit post-credits scene still holds the card until it ends`() {
-        val durationMs = 45 * 60_000L
-        val intervals = listOf(
-            SkipInterval(2500.0, 2600.0, "outro", "introdb"),
-            SkipInterval(2600.0, 2680.0, "post-credits", "introdb")
-        )
-        fun showsAt(positionMs: Long) = PlayerNextEpisodeRules.shouldShowNextEpisodeCard(
-            positionMs = positionMs,
-            durationMs = durationMs,
-            skipIntervals = intervals,
-            thresholdMode = NextEpisodeThresholdMode.MINUTES_BEFORE_END,
-            thresholdPercent = 99f,
-            thresholdMinutesBeforeEnd = 2f
-        )
-        assertFalse(showsAt(2_650_000L))
-        assertTrue(showsAt(2_680_000L))
-    }
-
-    @Test
     fun `an unknown duration never fires`() {
         assertFalse(shouldShow(positionMs = 25 * 60_000L, durationMs = 0L))
     }
@@ -277,11 +204,59 @@ class PlayerNextEpisodeRulesTest {
         assertTrue(shouldShowWithOutro(positionMs = 2_506_000L, durationMs = 2_533_000L))
     }
 
+    // Smallville S3E13: outro at 2524-2563 s, file of 2574 s. The 11 s tail is shorter than
+    // the threshold window in both modes (99% leaves 25.74 s, 1 minute leaves 60 s).
+    private val shortTailOutro = outro(startSec = 2_524.0, endSec = 2_563.0)
+
+    private fun cardAt(
+        positionMs: Long,
+        mode: NextEpisodeThresholdMode,
+        skipIntervals: List<SkipInterval> = listOf(shortTailOutro)
+    ) = shouldShow(
+        positionMs = positionMs,
+        durationMs = 2_574_000L,
+        skipIntervals = skipIntervals,
+        mode = mode,
+        percent = 99f,
+        minutesBeforeEnd = 1f
+    )
+
     @Test
-    fun `a short heuristic tail after an outro shows the card at the user's threshold`() {
-        // One minute before the end of a 2550 s file is 2490 s.
-        assertFalse(shouldShowWithOutro(positionMs = 2_489_000L, durationMs = 2_550_000L))
-        assertTrue(shouldShowWithOutro(positionMs = 2_540_000L, durationMs = 2_550_000L))
+    fun `a short heuristic tail shows the card once the outro ends`() {
+        for (mode in NextEpisodeThresholdMode.entries) {
+            assertFalse(cardAt(positionMs = 2_562_999L, mode = mode))
+            assertTrue(cardAt(positionMs = 2_563_000L, mode = mode))
+            assertTrue(cardAt(positionMs = 2_574_000L, mode = mode))
+        }
+    }
+
+    @Test
+    fun `a short heuristic tail follows the latest outro`() {
+        val intervals = listOf(outro(startSec = 2_500.0, endSec = 2_520.0), shortTailOutro)
+        for (mode in NextEpisodeThresholdMode.entries) {
+            assertFalse(cardAt(2_562_999L, mode, intervals))
+            assertTrue(cardAt(2_563_000L, mode, intervals))
+        }
+    }
+
+    @Test
+    fun `a long heuristic tail shows the card at the threshold`() {
+        // Outro ends 154 s before the end, outside a 1 minute window.
+        val intervals = listOf(outro(startSec = 2_400.0, endSec = 2_420.0))
+        val mode = NextEpisodeThresholdMode.MINUTES_BEFORE_END
+        assertFalse(cardAt(2_513_999L, mode, intervals))
+        assertTrue(cardAt(2_514_000L, mode, intervals))
+    }
+
+    @Test
+    fun `an explicit post-credits scene still holds the card until the scene ends`() {
+        val scene = SkipInterval(
+            startTime = 2_563.0, endTime = 2_571.0, type = "post-credits", provider = "introdb"
+        )
+        for (mode in NextEpisodeThresholdMode.entries) {
+            assertFalse(cardAt(2_570_999L, mode, listOf(shortTailOutro, scene)))
+            assertTrue(cardAt(2_571_000L, mode, listOf(shortTailOutro, scene)))
+        }
     }
 
     private fun awayFromEnd(positionMs: Long, durationMs: Long) =
@@ -335,54 +310,6 @@ class PlayerNextEpisodeRulesTest {
     @Test
     fun `an unknown duration is not away from the end`() {
         assertFalse(awayFromEnd(positionMs = 0L, durationMs = 0L))
-    }
-
-    private fun mixStep(inWindow: Boolean = true, counting: Boolean = true, previous: Long = 100_000L, now: Long) =
-        PlayerNextEpisodeRules.mixCardStep(inWindow, counting, previous, now)
-
-    @Test
-    fun `a mix card keeps counting while playback moves forward or jitters`() {
-        assertEquals(PlayerNextEpisodeRules.MixCardStep.KEEP, mixStep(now = 100_500L))
-        assertEquals(PlayerNextEpisodeRules.MixCardStep.KEEP, mixStep(now = 99_000L))
-    }
-
-    @Test
-    fun `rewinding inside the window stops the mix count but keeps the card`() {
-        assertEquals(PlayerNextEpisodeRules.MixCardStep.STOP_COUNTING, mixStep(now = 90_000L))
-    }
-
-    @Test
-    fun `a card with no count stays when rewinding inside the window`() {
-        assertEquals(PlayerNextEpisodeRules.MixCardStep.KEEP, mixStep(counting = false, now = 90_000L))
-    }
-
-    @Test
-    fun `leaving the window hides the mix card`() {
-        assertEquals(PlayerNextEpisodeRules.MixCardStep.HIDE, mixStep(inWindow = false, now = 10_000L))
-        assertEquals(PlayerNextEpisodeRules.MixCardStep.HIDE, mixStep(inWindow = false, counting = false, now = 10_000L))
-    }
-
-    @Test
-    fun `the mix countdown takes eight seconds of playing time`() = runTest {
-        val shown = mutableListOf<Int>()
-        PlayerNextEpisodeRules.countMixDown(8, running = { true }, onSecond = shown::add)
-        assertEquals((8 downTo 1).toList(), shown)
-        assertEquals(8_000L, testScheduler.currentTime)
-    }
-
-    @Test
-    fun `a pause holds the mix countdown until play resumes`() = runTest {
-        var playing = true
-        val shown = mutableListOf<Int>()
-        val job = launch { PlayerNextEpisodeRules.countMixDown(2, running = { playing }, onSecond = shown::add) }
-        advanceTimeBy(1_100L)
-        playing = false
-        advanceTimeBy(60_000L)
-        assertEquals(listOf(2, 1), shown)
-        assertTrue(job.isActive)
-        playing = true
-        advanceTimeBy(1_100L)
-        assertFalse(job.isActive)
     }
 
     @Test

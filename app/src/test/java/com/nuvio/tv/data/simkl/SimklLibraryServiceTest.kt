@@ -85,7 +85,6 @@ class SimklLibraryServiceTest {
         )
         val syncRepository = mockk<SimklSyncRepository> {
             every { projection } returns MutableStateFlow(SimklSnapshotProjection.create(snapshot))
-            every { state } returns MutableStateFlow(SimklSyncState(hasLoaded = true, snapshot = snapshot))
             every { refreshAsync(any()) } just Runs
         }
         val authStorage = mockk<SimklAuthStorage> {

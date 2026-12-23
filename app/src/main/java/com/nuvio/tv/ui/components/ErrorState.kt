@@ -1,6 +1,5 @@
 package com.nuvio.tv.ui.components
 
-import com.nuvio.tv.ui.v2.components.ArcOwnButton
 import com.nuvio.tv.ui.theme.NuvioPrimitives
 import com.nuvio.tv.ui.theme.NuvioTheme
 
@@ -52,13 +51,15 @@ fun ErrorState(
             textAlign = TextAlign.Center
         )
         Spacer(modifier = Modifier.height(NuvioTheme.spacing.lg))
-        ArcOwnButton(
+        Button(
             onClick = onRetry,
-            rest = NuvioTheme.colors.BackgroundCard,
-            ink = NuvioTheme.colors.TextPrimary,
-            focusedRest = NuvioTheme.colors.FocusBackground,
-            focusedInk = NuvioTheme.colors.Primary,
-            shape = RoundedCornerShape(NuvioTheme.radii.md)
+            colors = ButtonDefaults.colors(
+                containerColor = NuvioTheme.colors.BackgroundCard,
+                contentColor = NuvioTheme.colors.TextPrimary,
+                focusedContainerColor = NuvioTheme.colors.FocusBackground,
+                focusedContentColor = NuvioTheme.colors.Primary
+            ),
+            shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md))
         ) {
             Text(stringResource(R.string.action_retry))
         }
@@ -186,7 +187,7 @@ private fun buildErrorStatePresentation(
     message: String,
     strings: ErrorStateStrings
 ): ErrorStatePresentation {
-    val (trimmed, idLine) = splitIdLine(message.trimEnd())
+    val trimmed = message.trim()
     if (trimmed.isBlank()) {
         return ErrorStatePresentation(
             text = withPossibleFix(strings.genericIssue, strings.retrySoonFix, strings),
@@ -198,10 +199,8 @@ private fun buildErrorStatePresentation(
         .takeIf { it.isNotBlank() && it.length < trimmed.length }
     val reason = trimmed.substringAfter(':', missingDelimiterValue = trimmed).trim()
 
-    fun withId(issue: String): String = if (idLine == null) issue else issue + "\n\n" + idLine
-
     fun messageWithFix(issue: String, fix: String): String {
-        return withPossibleFix(withId(issue), fix, strings)
+        return withPossibleFix(issue, fix, strings)
     }
 
     val displayMessage = when {
@@ -273,7 +272,7 @@ private fun buildErrorStatePresentation(
             )
         }
 
-        else -> withId(trimmed)
+        else -> trimmed
     }
 
     val boldRanges = linkedSetOf<IntRange>()
@@ -289,7 +288,6 @@ private fun buildErrorStatePresentation(
     displayMessage.indexOf(':')
         .takeIf {
             it > 0 &&
-                displayMessage.indexOf("\n\n").let { end -> end < 0 || it < end } &&
                 !displayMessage.startsWith(strings.triedMetaAddonsPrefix, ignoreCase = true) &&
                 !displayMessage.startsWith(strings.noSupportedMetadataPrefix, ignoreCase = true)
         }
@@ -303,13 +301,6 @@ private fun buildErrorStatePresentation(
         text = displayMessage,
         boldRanges = boldRanges.toList()
     )
-}
-
-/** Detail errors end with "ID: <id>"; kept apart so the id is neither read as an addon name nor reworded. */
-internal fun splitIdLine(message: String): Pair<String, String?> {
-    val index = message.lastIndexOf("\n\nID: ")
-    if (index < 0) return message.trim() to null
-    return message.substring(0, index).trim() to message.substring(index + 2).trim()
 }
 
 private fun withPossibleFix(issue: String, fix: String, strings: ErrorStateStrings): String {

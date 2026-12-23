@@ -67,21 +67,6 @@ class TraktHistoryService @Inject constructor(
             Log.w(TAG, "markAsWatched: no Trakt ids for ${progress.contentId}")
             return
         }
-        val pending = ids.toSyncIds()?.let { syncIds -> historyAdded(initial, TraktSyncMedia(syncIds, title, year)) }
-        val token = showPending(pending)
-        try {
-            markAsWatchedOnTrakt(initial, ids, title, year)
-        } finally {
-            dropPending(token)
-        }
-    }
-
-    private suspend fun markAsWatchedOnTrakt(
-        initial: WatchProgress,
-        ids: TraktIdsDto,
-        title: String?,
-        year: Int?
-    ) {
         val response = authService.executeAuthorizedWriteRequest { auth ->
             traktApi.addHistory(auth, historyAddRequest(initial, ids, title, year))
         } ?: throw IllegalStateException(appContext.getString(R.string.trakt_error_request_failed))
@@ -96,39 +81,18 @@ class TraktHistoryService @Inject constructor(
         }
 
         val media = TraktSyncMedia(ids.toSyncIds() ?: return, title, year)
-        commitAndRefresh(historyAdded(initial, media))
-    }
-
-    private fun historyAdded(progress: WatchProgress, media: TraktSyncMedia): TraktMutationReceipt.HistoryAdded {
-        val watchedAtMs = progress.lastWatched.takeIf { it > 0L } ?: System.currentTimeMillis()
-        return if (progress.isSeriesEpisode()) {
+        val receipt = if (initial.isSeriesEpisode()) {
             TraktMutationReceipt.HistoryAdded(
-                shows = listOf(TraktReceiptShow(media, listOf(progress.season!! to progress.episode!!))),
-                watchedAtMs = watchedAtMs
+                shows = listOf(TraktReceiptShow(media, listOf(initial.season!! to initial.episode!!))),
+                watchedAtMs = initial.lastWatched.takeIf { it > 0L } ?: System.currentTimeMillis()
             )
         } else {
-            TraktMutationReceipt.HistoryAdded(movies = listOf(media), watchedAtMs = watchedAtMs)
+            TraktMutationReceipt.HistoryAdded(
+                movies = listOf(media),
+                watchedAtMs = initial.lastWatched.takeIf { it > 0L } ?: System.currentTimeMillis()
+            )
         }
-    }
-
-    private fun historyRemoved(ids: TraktIdsDto, season: Int?, episode: Int?): TraktMutationReceipt.HistoryRemoved? {
-        val syncIds = ids.toSyncIds() ?: return null
-        return if (season == null || episode == null) {
-            TraktMutationReceipt.HistoryRemoved(movies = listOf(syncIds))
-        } else {
-            TraktMutationReceipt.HistoryRemoved(shows = listOf(TraktReceiptShow(TraktSyncMedia(syncIds), listOf(season to episode))))
-        }
-    }
-
-    /** The tick shows while Trakt is asked and goes again with [dropPending] whether the write worked or not. */
-    private suspend fun showPending(receipt: TraktMutationReceipt?): Long? {
-        if (receipt == null) return null
-        return syncRepository.showPending(receipt)
-    }
-
-    private suspend fun dropPending(token: Long?) {
-        if (token == null) return
-        syncRepository.dropPending(token)
+        commitAndRefresh(receipt)
     }
 
     suspend fun markSeasonWatchedBatch(progressList: List<WatchProgress>) {
@@ -141,33 +105,17 @@ class TraktHistoryService @Inject constructor(
         }
         val watchedAtMs = System.currentTimeMillis()
         val title = first.name.takeIf(String::isNotBlank)
-        val episodes = progressList.mapNotNull { item ->
+        val resolved = progressList.mapNotNull { item ->
             val season = item.season ?: return@mapNotNull null
             val episode = item.episode ?: return@mapNotNull null
             traktEpisode(item.contentId, item.contentType, item.videoId, season, episode, item.episodeTitle)
         }.distinct()
-        if (episodes.isEmpty()) {
+        if (resolved.isEmpty()) {
             syncRepository.refreshAsync(TrackingRefreshIntent.INVALIDATED)
             return
         }
-        val pending = ids.toSyncIds()?.let { syncIds ->
-            TraktMutationReceipt.HistoryAdded(shows = listOf(TraktReceiptShow(TraktSyncMedia(syncIds, title), episodes)), watchedAtMs = watchedAtMs)
-        }
-        val token = showPending(pending)
-        try {
-            markSeasonWatchedOnTrakt(progressList, ids, title, episodes, watchedAtMs)
-        } finally {
-            dropPending(token)
-        }
-    }
-
-    private suspend fun markSeasonWatchedOnTrakt(
-        progressList: List<WatchProgress>,
-        ids: TraktIdsDto,
-        title: String?,
-        episodes: List<Pair<Int, Int>>,
-        watchedAtMs: Long
-    ) {
+        val episodes = if (progressList.size > 1) withoutWatchedEpisodes(ids, resolved) else resolved
+        if (episodes.isEmpty()) return
         val response = authService.executeAuthorizedWriteRequest { auth ->
             traktApi.addHistory(auth, showHistoryAddRequest(ids, title, episodes, watchedAtMs))
         }
@@ -196,22 +144,6 @@ class TraktHistoryService @Inject constructor(
             syncRepository.refreshAsync(TrackingRefreshIntent.INVALIDATED)
             return
         }
-        val pending = historyRemoved(ids, season, episode)
-        val token = showPending(pending)
-        try {
-            removeFromHistoryOnTrakt(contentId, videoId, season, episode, ids)
-        } finally {
-            dropPending(token)
-        }
-    }
-
-    private suspend fun removeFromHistoryOnTrakt(
-        contentId: String,
-        videoId: String?,
-        season: Int?,
-        episode: Int?,
-        ids: TraktIdsDto
-    ) {
         val syncIds = ids.toSyncIds() ?: return
         if (season == null || episode == null) {
             val response = authService.executeAuthorizedWriteRequest { auth ->
@@ -250,18 +182,6 @@ class TraktHistoryService @Inject constructor(
         val targets = episodes.mapNotNull { (season, episode) ->
             traktEpisode(contentId, "series", null, season, episode)
         }.distinct()
-        val pending = ids.toSyncIds()?.takeIf { targets.isNotEmpty() }?.let { syncIds ->
-            TraktMutationReceipt.HistoryRemoved(shows = listOf(TraktReceiptShow(TraktSyncMedia(syncIds), targets)))
-        }
-        val token = showPending(pending)
-        try {
-            removeSeasonFromHistoryOnTrakt(ids, targets)
-        } finally {
-            dropPending(token)
-        }
-    }
-
-    private suspend fun removeSeasonFromHistoryOnTrakt(ids: TraktIdsDto, targets: List<Pair<Int, Int>>) {
         val response = targets.takeIf { it.isNotEmpty() }?.let {
             authService.executeAuthorizedWriteRequest { auth ->
                 traktApi.removeHistory(auth, showHistoryRemoveRequest(ids, targets))
@@ -279,9 +199,17 @@ class TraktHistoryService @Inject constructor(
     }
 
     suspend fun removePlayback(contentId: String, season: Int?, episode: Int?) {
-        syncRepository.ensureLoaded()
+        syncRepository.refresh(TrackingRefreshIntent.INVALIDATED)
         val target = toTraktIds(parseContentIds(contentId)).toSyncIds() ?: return
         val canonical = traktCanonicalContentId(contentId)
+        val contentType = if (season != null) {
+            "series"
+        } else {
+            syncRepository.projection.value.progress
+                .firstOrNull { traktCanonicalContentId(it.contentId) == canonical }
+                ?.contentType
+        }
+        val isMovie = contentType?.equals("movie", ignoreCase = true)
         val traktEpisode = if (season != null && episode != null) {
             episodeMappingService.resolveEpisodeMapping(
                 contentId = contentId,
@@ -293,28 +221,12 @@ class TraktHistoryService @Inject constructor(
         } else {
             null
         }
-        fun matchingPlayback(): List<TraktSyncPlayback> {
-            val contentType = if (season != null) {
-                "series"
-            } else {
-                syncRepository.projection.value.progress
-                    .firstOrNull { traktCanonicalContentId(it.contentId) == canonical }
-                    ?.contentType
-            }
-            val isMovie = contentType?.equals("movie", ignoreCase = true)
-            return syncRepository.state.value.snapshot.playback.filter { item ->
-                val movieMatch = isMovie != false && item.movie?.ids?.matchesTarget(target, typeKnown = isMovie != null) == true
-                val showMatch = isMovie != true &&
-                    item.show?.ids?.matchesTarget(target, typeKnown = isMovie != null) == true &&
-                    item.episode.matchesEpisode(season, episode, traktEpisode)
-                movieMatch || showMatch
-            }
-        }
-        // Only a session Trakt has not listed yet (a local receipt) needs a sync first to learn its id.
-        var matches = matchingPlayback()
-        if (matches.isEmpty() || matches.any { it.id <= 0L }) {
-            syncRepository.refresh(TrackingRefreshIntent.INVALIDATED)
-            matches = matchingPlayback()
+        val matches = syncRepository.state.value.snapshot.playback.filter { item ->
+            val movieMatch = isMovie != false && item.movie?.ids?.matchesTarget(target, typeKnown = isMovie != null) == true
+            val showMatch = isMovie != true &&
+                item.show?.ids?.matchesTarget(target, typeKnown = isMovie != null) == true &&
+                item.episode.matchesEpisode(season, episode, traktEpisode)
+            movieMatch || showMatch
         }
         val removed = linkedSetOf<Long>()
         matches.forEach { item ->
@@ -323,6 +235,17 @@ class TraktHistoryService @Inject constructor(
             if (response?.isSuccessful == true || response?.code() == 404) removed += item.id
         }
         if (removed.isNotEmpty()) commitAndRefresh(TraktMutationReceipt.PlaybackRemoved(removed))
+    }
+
+    private suspend fun withoutWatchedEpisodes(ids: TraktIdsDto, episodes: List<Pair<Int, Int>>): List<Pair<Int, Int>> {
+        val syncIds = ids.toSyncIds() ?: return episodes
+        syncRepository.refresh(TrackingRefreshIntent.AUTOMATIC)
+        val snapshot = syncRepository.state.value.snapshot
+        val show = snapshot.watchedShows.filter { it.media.ids.matches(syncIds) }.singleOrNull() ?: return episodes
+        val paused = snapshot.playback
+            .filter { it.show?.ids?.matches(syncIds) == true }
+            .mapNotNullTo(mutableSetOf()) { item -> item.episode?.let { it.season to it.number } }
+        return episodes.filter { episode -> episode in paused || !show.hasWatched(episode.first, episode.second) }
     }
 
     private suspend fun commitAndRefresh(receipt: TraktMutationReceipt) {

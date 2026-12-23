@@ -73,6 +73,13 @@ data class TraktSyncShow(
             episode.plays > 0 &&
             (resetAtMs == null || (episode.lastWatchedAtMs ?: 0L) > resetAtMs)
     }
+
+    fun hasWatched(season: Int, number: Int): Boolean = episodes.any { episode ->
+        episode.season == season &&
+            episode.number == number &&
+            episode.plays > 0 &&
+            (resetAtMs == null || (episode.lastWatchedAtMs ?: 0L) > resetAtMs)
+    }
 }
 
 @Serializable
@@ -120,7 +127,6 @@ data class TraktSyncSnapshot(
     val ratings: List<TraktSyncRating>? = null,
     val lastSyncedAtEpochMs: Long? = null,
     val lastCheckedAtEpochMs: Long? = null,
-    val account: String? = null,
     val storageRevision: String? = null
 )
 

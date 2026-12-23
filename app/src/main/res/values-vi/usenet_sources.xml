@@ -1,5 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="usenet_indexer_advanced_description">Khớp tiêu đề, danh mục, thời gian chờ và tác nhân người dùng</string>
+    <string name="usenet_reject_conflicting_ids">Từ chối ID xung đột</string>
+    <string name="usenet_reject_conflicting_ids_hint">Ẩn kết quả tìm kiếm tiêu đề khi một ID IMDb, TMDB hoặc TVDB được báo cáo không khớp với ID đã biết từ cùng một danh mục.</string>
+    <string name="usenet_strict_title_matching">Ẩn kết quả khớp tiêu đề không rõ ràng</string>
+    <string name="usenet_strict_title_matching_hint">Đối với tìm theo tiêu đề, ẩn kết quả có thêm từ trong tiêu đề trừ khi khớp với một tiêu đề đã biết hoặc ID IMDb, TMDB, TVDB. Tùy chọn này có thể ẩn bản phát hành hợp lệ.</string>
+    <string name="usenet_search_mode">Chế độ tìm kiếm</string>
+    <string name="usenet_search_auto">Tự động</string>
+    <string name="usenet_search_forced_query">Truy vấn bắt buộc</string>
+    <string name="usenet_search_both">Cả hai</string>
+    <string name="usenet_search_mode_hint">Tự động sẽ thử tìm bằng ID trước, nếu không thấy sẽ chuyển sang tìm theo tiêu đề. Truy vấn bắt buộc sẽ tìm theo tiêu đề. Cả hai sẽ kết hợp hai cách tìm kiếm và hiển thị mỗi bản phát hành một lần cho trình chỉ mục này.</string>
     <string name="usenet_sources_title">Nguồn Usenet tích hợp sẵn</string>
     <string name="usenet_builtin_enabled">Tìm kiếm trên trình chỉ mục tích hợp sẵn</string>
     <string name="usenet_builtin_description">Tìm NZB và phát trực tiếp bằng các nhà cung cấp của bạn. Thông tin xác thực được lưu trên thiết bị và trong hồ sơ này.</string>
@@ -24,7 +34,7 @@
     <string name="usenet_addon_name_template">Mẫu nhãn kết quả</string>
     <string name="usenet_addon_name_insert_variable">Chèn biến</string>
     <string name="usenet_addon_name_preview">Xem trước mẫu: %1$s</string>
-    <string name="usenet_indexer_variable_custom_name">Tên bạn đã nhập trong ứng dụng</string>
+    <string name="usenet_indexer_variable_custom_name">Tên bạn đã nhập trong Nuvio</string>
     <string name="usenet_indexer_variable_name">Tên do trình chỉ mục hoặc NZBHydra2 báo cáo</string>
     <string name="usenet_indexer_variable_aggregator">NZBHydra2 khi kết quả được lấy từ đây</string>
     <string name="usenet_indexer_variable_host">Tên máy chủ của trình chỉ mục hoặc trình tổng hợp</string>
@@ -98,7 +108,9 @@
     <string name="usenet_indexer_fallback_description">Tắt: mọi trình chỉ mục đều được tìm kiếm. Bật: các trình chỉ mục ưu tiên thấp hơn chỉ được tìm kiếm khi các trình chỉ mục ưu tiên cao hơn không tìm thấy kết quả, giúp tiết kiệm lượt gọi API.</string>
     <string name="usenet_hide_duplicates">Ẩn bản phát hành trùng lặp</string>
     <string name="usenet_show_release_names">Hiển thị tên bản phát hành</string>
-    <string name="usenet_show_release_names_description">Hiển thị tên bản phát hành của từng kết quả phía trên phần chi tiết. Khi ẩn, nhóm phát hành sẽ nằm ở cuối phần chi tiết.</string>
+    <string name="usenet_show_release_names_description">Hiển thị tên bản phát hành của từng kết quả phía trên chi tiết. Khi ẩn, nhóm phát hành được hiển thị ở cuối chi tiết.</string>
+    <string name="usenet_stream_formatter">Sử dụng định dạng Debrid</string>
+    <string name="usenet_stream_formatter_description">Hiển thị từng kết quả theo các mẫu trong Dịch vụ liên kết → Định dạng, giống như nguồn Debrid, thay vì chi tiết thông thường.</string>
     <string name="usenet_hide_duplicates_description">Hiển thị mỗi bản phát hành một lần. Ưu tiên bản khớp ngôn ngữ, sau đó đến trình chỉ mục có ưu tiên cao nhất.</string>
     <string name="usenet_provider_test">Kiểm tra nhà cung cấp</string>
     <string name="usenet_provider_test_running">Đang kết nối với nhà cung cấp…</string>
@@ -168,7 +180,7 @@
     <string name="usenet_search_user_agent">Tác nhân người dùng cho tìm kiếm/API</string>
     <string name="usenet_search_user_agent_description">Cách Nuvio tự định danh khi tìm kiếm trên trình chỉ mục, kiểm tra tính năng và thử kết nối. Chỉ thay đổi nếu trình chỉ mục yêu cầu giá trị khác.</string>
     <string name="usenet_download_user_agent">Tác nhân người dùng tải xuống NZB</string>
-    <string name="usenet_download_user_agent_description">Cách Nuvio tự định danh khi tải xuống NZB (lượt lấy). Tác nhân người dùng riêng của tiện ích sẽ được ưu tiên hơn. Chỉ thay đổi nếu trình chỉ mục yêu cầu giá trị khác.</string>
+    <string name="usenet_download_user_agent_description">Cách Nuvio tự định danh khi tải xuống NZB (lượt lấy). Tác nhân người dùng riêng của trình chỉ mục hoặc tiện ích sẽ được ưu tiên hơn. Chỉ thay đổi nếu trình chỉ mục yêu cầu giá trị khác.</string>
     <string name="usenet_user_agent_default">%1$s (mặc định)</string>
     <string name="usenet_user_agent_invalid">Sử dụng văn bản thuần trên một dòng, tối đa 256 ký tự.</string>
     <string name="usenet_user_agent_reset">Đặt lại mặc định</string>
@@ -278,17 +290,4 @@
     <string name="usenet_sort_ties">Sắp xếp kết quả ngang hạng còn lại</string>
     <string name="usenet_sort_oldest">Cũ nhất trước</string>
     <string name="usenet_filter_category">Danh mục</string>
-    <string name="usenet_sources_unreadable">Không thể đọc các nhà cung cấp và trình chỉ mục Usenet đã lưu trên thiết bị này. Hãy nhập lại.</string>
-    <string name="usenet_stream_formatter">Dùng định dạng Debrid</string>
-    <string name="usenet_stream_formatter_description">Hiển thị mỗi kết quả bằng các mẫu trong Dịch vụ liên kết → Định dạng, giống nguồn Debrid, thay cho thông tin thường dùng.</string>
-    <string name="usenet_indexer_advanced_description">Khớp tiêu đề, danh mục, thời gian chờ và tác nhân người dùng</string>
-    <string name="usenet_reject_conflicting_ids">Từ chối ID xung đột</string>
-    <string name="usenet_reject_conflicting_ids_hint">Ẩn kết quả tìm kiếm tiêu đề khi một ID IMDb, TMDB hoặc TVDB được báo cáo không khớp với ID đã biết từ cùng một danh mục.</string>
-    <string name="usenet_strict_title_matching">Ẩn kết quả khớp tiêu đề không rõ ràng</string>
-    <string name="usenet_strict_title_matching_hint">Đối với tìm theo tiêu đề, ẩn kết quả có thêm từ trong tiêu đề trừ khi khớp với một tiêu đề đã biết hoặc ID IMDb, TMDB, TVDB. Tùy chọn này có thể ẩn bản phát hành hợp lệ.</string>
-    <string name="usenet_search_mode">Chế độ tìm kiếm</string>
-    <string name="usenet_search_auto">Tự động</string>
-    <string name="usenet_search_forced_query">Truy vấn bắt buộc</string>
-    <string name="usenet_search_both">Cả hai</string>
-    <string name="usenet_search_mode_hint">Tự động sẽ thử tìm bằng ID trước, nếu không thấy sẽ chuyển sang tìm theo tiêu đề. Truy vấn bắt buộc sẽ tìm theo tiêu đề. Cả hai sẽ kết hợp hai cách tìm kiếm và hiển thị mỗi bản phát hành một lần cho trình chỉ mục này.</string>
 </resources>

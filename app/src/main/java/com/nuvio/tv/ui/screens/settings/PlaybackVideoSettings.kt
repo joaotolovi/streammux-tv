@@ -2,7 +2,6 @@
 
 package com.nuvio.tv.ui.screens.settings
 
-import com.nuvio.tv.ui.v2.components.arcSurfaceColor
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -23,7 +22,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -41,17 +39,12 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.nuvio.tv.R
 import com.nuvio.tv.core.player.DisplayCapabilities
-import com.nuvio.tv.core.player.amlfel.AmlDvOutput
-import com.nuvio.tv.core.player.amlfel.AmlFelSupport
 import com.nuvio.tv.data.local.Dv7HandlingMode
 import com.nuvio.tv.data.local.FrameRateMatchingMode
 import com.nuvio.tv.data.local.MpvHardwareDecodeMode
-import com.nuvio.tv.data.local.MpvDirectDecodeMode
 import com.nuvio.tv.data.local.PlayerPreference
 import com.nuvio.tv.data.local.PlayerSettings
 import com.nuvio.tv.ui.theme.NuvioTheme
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 @Composable
 internal fun PlaybackVideoSection(
@@ -66,18 +59,8 @@ internal fun PlaybackVideoSection(
     val frameRateFocusRequester = remember { FocusRequester() }
     val resolutionSwitchingSupported = !displayCapabilities.apiSupported ||
         displayCapabilities.supportsResolutionSwitching
-    val showAfrWarning = (settings.frameRateMatchingMode != FrameRateMatchingMode.OFF &&
-        displayCapabilities.apiSupported &&
-        !displayCapabilities.supportsFrameRateSwitching) ||
+    val showAfrWarning = settings.frameRateMatchingMode != FrameRateMatchingMode.OFF ||
         (settings.resolutionMatchingEnabled && !resolutionSwitchingSupported)
-
-    SettingsToggleRow(
-        title = stringResource(R.string.playback_dim_hdr_overlays),
-        subtitle = stringResource(R.string.playback_dim_hdr_overlays_sub),
-        checked = settings.dimHdrOverlays,
-        onToggle = { onUpdate { setDimHdrOverlays(!settings.dimHdrOverlays) } },
-        enabled = enabled
-    )
 
     SettingsSectionLabel(text = stringResource(R.string.playback_auto_frame_rate))
     SettingsActionRow(
@@ -106,40 +89,6 @@ internal fun PlaybackVideoSection(
         titleTrailingIconTint = NuvioTheme.colors.Warning,
         enabled = enabled
     )
-    if (otherSizesRowShown(settings, displayCapabilities)) {
-        SettingsToggleRow(
-            title = stringResource(R.string.playback_afr_other_sizes),
-            subtitle = stringResource(R.string.playback_afr_other_sizes_sub),
-            checked = settings.afrAllowOtherSizes,
-            onToggle = { onUpdate { setAfrAllowOtherSizes(!settings.afrAllowOtherSizes) } },
-            enabled = enabled
-        )
-    }
-    if (settings.frameRateMatchingMode != FrameRateMatchingMode.OFF && displayCapabilities.offersSeamlessRates) {
-        SettingsToggleRow(
-            title = stringResource(R.string.playback_afr_seamless_switch),
-            subtitle = stringResource(R.string.playback_afr_seamless_switch_sub),
-            checked = settings.afrAllowSeamlessSwitch,
-            onToggle = { onUpdate { setAfrAllowSeamlessSwitch(!settings.afrAllowSeamlessSwitch) } },
-            enabled = enabled
-        )
-    }
-    if (settings.frameRateMatchingMode != FrameRateMatchingMode.OFF) {
-        SettingsActionRow(
-            title = stringResource(R.string.playback_afr_settle_delay),
-            subtitle = stringResource(R.string.playback_afr_settle_delay_sub),
-            value = afrSettleDelayLabel(settings.afrSettleDelaySeconds),
-            enabled = enabled,
-            onClick = { onOpenDialog(PlaybackDialog.AFR_SETTLE_DELAY) }
-        )
-        SettingsToggleRow(
-            title = stringResource(R.string.playback_afr_allow_low_rates),
-            subtitle = stringResource(R.string.playback_afr_allow_low_rates_sub),
-            checked = settings.afrAllowLowRates,
-            onToggle = { onUpdate { setAfrAllowLowRates(!settings.afrAllowLowRates) } },
-            enabled = enabled
-        )
-    }
     AfrCapabilityWarningCard(
         snapshot = displayCapabilities,
         afrModeOn = settings.frameRateMatchingMode != FrameRateMatchingMode.OFF,
@@ -156,28 +105,24 @@ internal fun PlaybackVideoSection(
         SettingsActionRow(
             title = stringResource(R.string.dv7_handling_title),
             subtitle = null,
-            value = dv7HandlingModeLabel(dv7ModeShown(settings.dv7HandlingMode, rememberNativeFelUsable())),
+            value = dv7HandlingModeLabel(settings.dv7HandlingMode),
             enabled = enabled,
             onClick = { onOpenDialog(PlaybackDialog.DV7_HANDLING_MODE) }
         )
-        if (rememberDvOutputRowShown()) {
-            SettingsActionRow(
-                title = stringResource(R.string.dv_output_title),
-                subtitle = stringResource(R.string.dv_output_sub),
-                value = stringResource(if (settings.dvOutputBoxHdr10) R.string.dv_output_box else R.string.dv_output_tv_short),
-                enabled = enabled,
-                onClick = { onOpenDialog(PlaybackDialog.DV_OUTPUT) }
-            )
-        }
-        if (dv81Conversion) {
-            SettingsToggleRow(
-                title = stringResource(R.string.audio_dv5_to_dv81_title),
-                subtitle = stringResource(R.string.audio_dv5_to_dv81_sub),
-                checked = settings.dv5ToDv81Enabled,
-                onToggle = { onUpdate { setDv5ToDv81Enabled(!settings.dv5ToDv81Enabled) } },
-                enabled = enabled
-            )
-        }
+        SettingsToggleRow(
+            title = stringResource(R.string.audio_dv7_preserve_mapping_title),
+            subtitle = stringResource(R.string.audio_dv7_preserve_mapping_sub),
+            checked = settings.dv7ToDv81PreserveMappingEnabled && dv81Conversion,
+            onToggle = { onUpdate { setDv7ToDv81PreserveMappingEnabled(!settings.dv7ToDv81PreserveMappingEnabled) } },
+            enabled = enabled && dv81Conversion
+        )
+        SettingsToggleRow(
+            title = stringResource(R.string.audio_dv5_to_dv81_title),
+            subtitle = stringResource(R.string.audio_dv5_to_dv81_sub),
+            checked = settings.dv5ToDv81Enabled && dv81Conversion,
+            onToggle = { onUpdate { setDv5ToDv81Enabled(!settings.dv5ToDv81Enabled) } },
+            enabled = enabled && dv81Conversion
+        )
         SettingsToggleRow(
             title = stringResource(R.string.audio_zero_dovi_l5_title),
             subtitle = stringResource(R.string.audio_zero_dovi_l5_sub),
@@ -193,23 +138,12 @@ internal fun PlaybackVideoSection(
             enabled = enabled
         )
         SettingsToggleRow(
-            title = stringResource(R.string.audio_inject_hdr10_sei_title),
-            subtitle = stringResource(R.string.audio_inject_hdr10_sei_sub),
-            checked = settings.injectHdr10MetadataOnStrip,
-            onToggle = { onUpdate { setInjectHdr10MetadataOnStrip(!settings.injectHdr10MetadataOnStrip) } },
-            enabled = enabled && (
-                settings.dv7HandlingMode == Dv7HandlingMode.STRIP_DV ||
-                    settings.dv7HandlingMode == Dv7HandlingMode.HDR10_BASE_LAYER
-                )
-        )
-        SettingsToggleRow(
             title = stringResource(R.string.playback_true_black_letterbox),
             subtitle = stringResource(R.string.playback_true_black_letterbox_sub),
             checked = transparentLetterbox,
             onToggle = { onUpdate { setTransparentLetterbox(!transparentLetterbox) } },
             enabled = enabled
         )
-
     }
 
     if (settings.usesMpvEngine) {
@@ -220,13 +154,6 @@ internal fun PlaybackVideoSection(
             value = mpvHardwareDecodeModeLabel(settings.mpvHardwareDecodeMode),
             enabled = enabled,
             onClick = { onOpenDialog(PlaybackDialog.MPV_HARDWARE_DECODE_MODE) }
-        )
-        SettingsActionRow(
-            title = stringResource(R.string.mpv_direct_decode_title),
-            subtitle = stringResource(R.string.mpv_direct_decode_subtitle),
-            value = mpvDirectDecodeModeLabel(settings.mpvDirectDecodeMode),
-            enabled = enabled,
-            onClick = { onOpenDialog(PlaybackDialog.MPV_DIRECT_DECODE_MODE) }
         )
         SettingsToggleRow(
             title = stringResource(R.string.audio_mpv_hi10p_gnext_sw_title),
@@ -240,26 +167,15 @@ internal fun PlaybackVideoSection(
     }
 }
 
-/** Only where it can do something: frame rate matching on, resolution matching off, more than one size listed. */
-internal fun otherSizesRowShown(settings: PlayerSettings, display: DisplayCapabilities.Snapshot): Boolean =
-    settings.frameRateMatchingMode != FrameRateMatchingMode.OFF &&
-        !settings.resolutionMatchingEnabled &&
-        display.apiSupported &&
-        display.supportsResolutionSwitching
-
-// The section opens with the last reading instead of Unknown, so its rows do not change size a frame later.
-private var lastDisplayCapabilities = DisplayCapabilities.Snapshot.Unknown
-
 @Composable
 private fun rememberDisplayCapabilities(): DisplayCapabilities.Snapshot {
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
-    var snapshot by remember { mutableStateOf(lastDisplayCapabilities) }
+    var snapshot by remember { mutableStateOf(DisplayCapabilities.Snapshot.Unknown) }
     LaunchedEffect(activity) {
         if (activity != null) {
             snapshot = DisplayCapabilities.detect(activity)
-            if (snapshot != lastDisplayCapabilities) DisplayCapabilities.logSummary(snapshot)
-            lastDisplayCapabilities = snapshot
+            DisplayCapabilities.logSummary(snapshot)
         } else {
             android.util.Log.w("DisplayCapabilities", "Settings: could not resolve host Activity from LocalContext")
         }
@@ -271,33 +187,6 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
     else -> null
-}
-
-/** Native FEL only works on the AM9 FEL kernel. Elsewhere a saved choice plays as Auto, so it shows as Auto and stays saved. */
-internal fun dv7ModeShown(saved: Dv7HandlingMode, nativeFelUsable: Boolean?): Dv7HandlingMode =
-    if (saved == Dv7HandlingMode.NATIVE_FEL && nativeFelUsable == false) Dv7HandlingMode.AUTO else saved
-
-internal fun dv7ModeChoices(nativeFelUsable: Boolean?): List<Dv7HandlingMode> =
-    Dv7HandlingMode.entries.filter { it != Dv7HandlingMode.NATIVE_FEL || nativeFelUsable == true }
-
-@Composable
-private fun rememberDvOutputRowShown(): Boolean {
-    val context = LocalContext.current
-    val available by produceState(initialValue = AmlDvOutput.availableCached()) {
-        if (value == null) value = withContext(Dispatchers.IO) { AmlDvOutput.isAvailable() }
-    }
-    val tvTakesDv by produceState<Boolean?>(initialValue = null, available) {
-        if (available == true) value = withContext(Dispatchers.IO) { AmlDvOutput.tvTakesDolbyVision(context) }
-    }
-    return AmlDvOutput.rowShown(available, tvTakesDv)
-}
-
-@Composable
-private fun rememberNativeFelUsable(): Boolean? {
-    val usable by produceState(initialValue = AmlFelSupport.nativeFelUsableCached()) {
-        if (value == null) value = withContext(Dispatchers.IO) { AmlFelSupport.nativeFelUsableOnce() }
-    }
-    return usable
 }
 
 @Composable
@@ -314,7 +203,6 @@ private fun dv7HandlingModeLabel(mode: Dv7HandlingMode): String = when (mode) {
     Dv7HandlingMode.DV81_LIBDOVI -> stringResource(R.string.dv7_mode_dv81_libdovi)
     Dv7HandlingMode.STRIP_DV -> stringResource(R.string.dv7_mode_strip_dv)
     Dv7HandlingMode.OFF -> stringResource(R.string.dv7_mode_off)
-    Dv7HandlingMode.NATIVE_FEL -> stringResource(R.string.dv7_mode_native_fel)
 }
 
 @Composable
@@ -324,13 +212,6 @@ private fun mpvHardwareDecodeModeLabel(mode: MpvHardwareDecodeMode): String = wh
     MpvHardwareDecodeMode.HARDWARE_COPY -> stringResource(R.string.audio_mpv_hwdec_hardware_copy)
     MpvHardwareDecodeMode.HARDWARE_DIRECT -> stringResource(R.string.audio_mpv_hwdec_hardware_direct)
     MpvHardwareDecodeMode.DISABLED -> stringResource(R.string.audio_mpv_hwdec_disabled)
-}
-
-@Composable
-private fun mpvDirectDecodeModeLabel(mode: MpvDirectDecodeMode): String = when (mode) {
-    MpvDirectDecodeMode.AUTOMATIC -> stringResource(R.string.mpv_direct_decode_automatic)
-    MpvDirectDecodeMode.ALWAYS -> stringResource(R.string.mpv_direct_decode_always)
-    MpvDirectDecodeMode.OFF -> stringResource(R.string.mpv_direct_decode_off)
 }
 
 @Composable
@@ -370,7 +251,7 @@ private fun AfrCapabilityWarningCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(SettingsSecondaryCardRadius))
-            .background(arcSurfaceColor(NuvioTheme.colors.BackgroundCard), RoundedCornerShape(SettingsSecondaryCardRadius))
+            .background(NuvioTheme.colors.BackgroundCard)
             .border(
                 width = NuvioTheme.spacing.hairline,
                 color = warningTone.copy(alpha = 0.55f),
@@ -428,27 +309,10 @@ internal fun VideoSettingsDialogs(
             },
             onDismiss = onDismiss
         )
-        PlaybackDialog.AFR_SETTLE_DELAY -> AfrSettleDelayDialog(
-            selectedSeconds = settings.afrSettleDelaySeconds,
-            onSelected = { seconds ->
-                onUpdate { setAfrSettleDelaySeconds(seconds) }
-                onDismiss()
-            },
-            onDismiss = onDismiss
-        )
         PlaybackDialog.DV7_HANDLING_MODE -> Dv7HandlingModeDialog(
             selectedMode = settings.dv7HandlingMode,
-            nativeFelUsable = rememberNativeFelUsable(),
             onModeSelected = { mode ->
                 onUpdate { setDv7HandlingMode(mode) }
-                onDismiss()
-            },
-            onDismiss = onDismiss
-        )
-        PlaybackDialog.DV_OUTPUT -> DvOutputDialog(
-            boxHdr10 = settings.dvOutputBoxHdr10,
-            onSelected = { box ->
-                onUpdate { setDvOutputBoxHdr10(box) }
                 onDismiss()
             },
             onDismiss = onDismiss
@@ -457,14 +321,6 @@ internal fun VideoSettingsDialogs(
             selectedMode = settings.mpvHardwareDecodeMode,
             onModeSelected = { mode ->
                 onUpdate { setMpvHardwareDecodeMode(mode) }
-                onDismiss()
-            },
-            onDismiss = onDismiss
-        )
-        PlaybackDialog.MPV_DIRECT_DECODE_MODE -> MpvDirectDecodeModeDialog(
-            selectedMode = settings.mpvDirectDecodeMode,
-            onModeSelected = { mode ->
-                onUpdate { setMpvDirectDecodeMode(mode) }
                 onDismiss()
             },
             onDismiss = onDismiss
@@ -508,45 +364,12 @@ private fun FrameRateMatchingDialog(
     )
 }
 
-private val AFR_SETTLE_DELAY_CHOICES = listOf(0, 3, 4, 5, 6, 8, 10)
-
-@Composable
-private fun afrSettleDelayLabel(seconds: Int): String =
-    if (seconds <= 0) stringResource(R.string.playback_afr_settle_delay_auto)
-    else stringResource(R.string.playback_afr_settle_delay_seconds, seconds)
-
-@Composable
-private fun AfrSettleDelayDialog(
-    selectedSeconds: Int,
-    onSelected: (Int) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val options = AFR_SETTLE_DELAY_CHOICES.map { seconds ->
-        SettingsPickerOption(
-            seconds,
-            afrSettleDelayLabel(seconds),
-            if (seconds == 0) stringResource(R.string.playback_afr_settle_delay_auto_sub) else null
-        )
-    }
-    SettingsSingleChoiceDialog(
-        title = stringResource(R.string.playback_afr_settle_delay),
-        options = options,
-        selectedValue = if (selectedSeconds in AFR_SETTLE_DELAY_CHOICES) selectedSeconds else 0,
-        onOptionSelected = onSelected,
-        onDismiss = onDismiss,
-        width = 460.dp,
-        maxHeight = 420.dp
-    )
-}
-
 @Composable
 private fun Dv7HandlingModeDialog(
     selectedMode: Dv7HandlingMode,
-    nativeFelUsable: Boolean?,
     onModeSelected: (Dv7HandlingMode) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val choices = dv7ModeChoices(nativeFelUsable)
     val options = listOf(
         SettingsPickerOption(
             Dv7HandlingMode.AUTO,
@@ -572,50 +395,15 @@ private fun Dv7HandlingModeDialog(
             Dv7HandlingMode.OFF,
             stringResource(R.string.dv7_mode_off),
             stringResource(R.string.dv7_mode_off_desc)
-        ),
-        SettingsPickerOption(
-            Dv7HandlingMode.NATIVE_FEL,
-            stringResource(R.string.dv7_mode_native_fel),
-            stringResource(R.string.dv7_mode_native_fel_desc)
         )
-    ).filter { it.value in choices }
+    )
 
     SettingsSingleChoiceDialog(
         title = stringResource(R.string.dv7_handling_title),
         subtitle = stringResource(R.string.dv7_handling_dialog_subtitle),
         options = options,
-        selectedValue = dv7ModeShown(selectedMode, nativeFelUsable),
+        selectedValue = selectedMode,
         onOptionSelected = onModeSelected,
-        onDismiss = onDismiss,
-        width = 460.dp,
-        maxHeight = 360.dp
-    )
-}
-
-@Composable
-private fun DvOutputDialog(
-    boxHdr10: Boolean,
-    onSelected: (Boolean) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val options = listOf(
-        SettingsPickerOption(
-            false,
-            stringResource(R.string.dv_output_tv),
-            stringResource(R.string.dv_output_tv_desc)
-        ),
-        SettingsPickerOption(
-            true,
-            stringResource(R.string.dv_output_box),
-            stringResource(R.string.dv_output_box_desc),
-            warning = stringResource(R.string.dv_output_box_warning)
-        )
-    )
-    SettingsSingleChoiceDialog(
-        title = stringResource(R.string.dv_output_title),
-        options = options,
-        selectedValue = boxHdr10,
-        onOptionSelected = onSelected,
         onDismiss = onDismiss,
         width = 460.dp,
         maxHeight = 360.dp
@@ -659,42 +447,6 @@ private fun MpvHardwareDecodeModeDialog(
     SettingsSingleChoiceDialog(
         title = stringResource(R.string.audio_mpv_hwdec_title),
         subtitle = stringResource(R.string.audio_mpv_hwdec_dialog_subtitle),
-        options = options,
-        selectedValue = selectedMode,
-        onOptionSelected = onModeSelected,
-        onDismiss = onDismiss,
-        width = 460.dp,
-        maxHeight = 360.dp
-    )
-}
-
-@Composable
-private fun MpvDirectDecodeModeDialog(
-    selectedMode: MpvDirectDecodeMode,
-    onModeSelected: (MpvDirectDecodeMode) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val options = listOf(
-        SettingsPickerOption(
-            MpvDirectDecodeMode.AUTOMATIC,
-            stringResource(R.string.mpv_direct_decode_automatic),
-            stringResource(R.string.mpv_direct_decode_automatic_desc)
-        ),
-        SettingsPickerOption(
-            MpvDirectDecodeMode.ALWAYS,
-            stringResource(R.string.mpv_direct_decode_always),
-            stringResource(R.string.mpv_direct_decode_always_desc)
-        ),
-        SettingsPickerOption(
-            MpvDirectDecodeMode.OFF,
-            stringResource(R.string.mpv_direct_decode_off),
-            stringResource(R.string.mpv_direct_decode_off_desc)
-        )
-    )
-
-    SettingsSingleChoiceDialog(
-        title = stringResource(R.string.mpv_direct_decode_title),
-        subtitle = stringResource(R.string.mpv_direct_decode_dialog_subtitle),
         options = options,
         selectedValue = selectedMode,
         onOptionSelected = onModeSelected,

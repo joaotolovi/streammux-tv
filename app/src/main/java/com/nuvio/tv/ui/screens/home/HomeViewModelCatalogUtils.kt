@@ -5,64 +5,44 @@ import com.nuvio.tv.domain.model.catalogRowLegacyKey
 import com.nuvio.tv.domain.model.Addon
 import com.nuvio.tv.domain.model.CatalogDescriptor
 import com.nuvio.tv.domain.model.CatalogRow
+import com.nuvio.tv.domain.model.HomeLayout
 import com.nuvio.tv.domain.model.MetaPreview
 import com.nuvio.tv.domain.model.stableKey
-import kotlinx.coroutines.Dispatchers
+import com.nuvio.tv.domain.model.isHomeRequestEligible
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.withContext
 
 internal fun HomeViewModel.catalogKey(addonId: String, type: String, catalogId: String): String {
     return catalogRowLegacyKey(addonId, type, catalogId)
 }
 
-internal suspend fun HomeViewModel.buildHomeCatalogLoadSignature(addons: List<Addon>): String {
-    val disabledKeys = disabledHomeCatalogKeys
-    val ratingLimited = isRatingLimited()
-    return withContext(Dispatchers.Default) { homeCatalogLoadSignature(addons, disabledKeys, ratingLimited) }
-}
-
-/**
- * A fixed-size fingerprint of everything a Home catalogue load depends on. The order of add-ons, catalogues and
- * hidden keys does not change it.
- */
-internal fun homeCatalogLoadSignature(
-    addons: List<Addon>,
-    disabledKeys: Collection<String>,
-    ratingLimited: Boolean = false
-): String {
-    val digest = java.security.MessageDigest.getInstance("SHA-256")
-    fun hash(text: String): String = String(digest.digest(text.toByteArray(Charsets.UTF_8)), Charsets.ISO_8859_1)
-    val catalogHashes = ArrayList<String>(addons.sumOf { it.catalogs.size })
-    addons.forEach { addon ->
-        val addonPart = listOf(
-            addon.id,
-            addon.baseUrl,
-            addon.version,
-            addon.configVersion?.toString().orEmpty(),
-            addon.manifestLanguage.orEmpty(),
-            addon.rawTypes.joinToString("|"),
-            addon.resources.joinToString("|") { resource ->
+internal fun HomeViewModel.buildHomeCatalogLoadSignature(addons: List<Addon>): String {
+    val addonCatalogSignature = addons
+        .flatMap { addon ->
+            addon.catalogs.map { catalog ->
+                val extraSignature = catalog.extra.joinToString(";") { extra ->
+                    listOf(
+                        extra.name,
+                        extra.isRequired.toString(),
+                        extra.options.orEmpty().joinToString("|"),
+                        extra.defaultValue.orEmpty(),
+                        extra.optionsLimit?.toString().orEmpty()
+                    ).joinToString(":")
+                }
                 listOf(
-                    resource.name,
-                    resource.types.joinToString("/"),
-                    resource.idPrefixes.orEmpty().joinToString("/")
-                ).joinToString(":")
-            },
-            addon.idPrefixes.joinToString("|")
-        ).joinToString("|")
-        addon.catalogs.forEach { catalog ->
-            val extraSignature = catalog.extra.joinToString(";") { extra ->
-                listOf(
-                    extra.name,
-                    extra.isRequired.toString(),
-                    extra.options.orEmpty().joinToString("|"),
-                    extra.defaultValue.orEmpty(),
-                    extra.optionsLimit?.toString().orEmpty()
-                ).joinToString(":")
-            }
-            catalogHashes += hash(
-                listOf(
-                    addonPart,
+                    addon.id,
+                    addon.baseUrl,
+                    addon.version,
+                    addon.configVersion?.toString().orEmpty(),
+                    addon.manifestLanguage.orEmpty(),
+                    addon.rawTypes.joinToString("|"),
+                    addon.resources.joinToString("|") { resource ->
+                        listOf(
+                            resource.name,
+                            resource.types.joinToString("/"),
+                            resource.idPrefixes.orEmpty().joinToString("/")
+                        ).joinToString(":")
+                    },
+                    addon.idPrefixes.joinToString("|"),
                     catalog.apiType,
                     catalog.id,
                     catalog.name,
@@ -73,18 +53,15 @@ internal fun homeCatalogLoadSignature(
                     catalog.extraRequired.joinToString("|"),
                     extraSignature
                 ).joinToString("|")
-            )
+            }
         }
-    }
-    catalogHashes.sort()
-    catalogHashes.forEach { digest.update(it.toByteArray(Charsets.ISO_8859_1)) }
-    digest.update("::".toByteArray(Charsets.US_ASCII))
-    disabledKeys.sorted().forEach { key ->
-        digest.update(key.toByteArray(Charsets.UTF_8))
-        digest.update(','.code.toByte())
-    }
-    if (ratingLimited) digest.update("::limited".toByteArray(Charsets.US_ASCII))
-    return java.math.BigInteger(1, digest.digest()).toString(16)
+        .sorted()
+        .joinToString(separator = ",")
+    val disabledSignature = disabledHomeCatalogKeys
+        .asSequence()
+        .sorted()
+        .joinToString(separator = ",")
+    return "$addonCatalogSignature::$disabledSignature"
 }
 
 internal fun HomeViewModel.registerCatalogLoadJob(job: Job) {
@@ -252,7 +229,6 @@ internal fun HomeViewModel.removeTruncatedRowCacheEntry(key: String) {
 }
 
 internal fun HomeViewModel.rebuildCatalogOrder(addons: List<Addon>) {
-    val homeCatalogOrderKeys = builtInCatalogs.withDefaultFirst(homeCatalogOrderKeys)
     val defaultOrder = buildDefaultCatalogOrder(addons)
     val collectionKeys = collectionsCache.map { "collection_${it.id}" }
     val allAvailable = (defaultOrder + collectionKeys).toSet()
@@ -269,7 +245,40 @@ internal fun HomeViewModel.rebuildCatalogOrder(addons: List<Addon>) {
         val collectionKeysSet = collectionKeys.toSet()
 
         if (savedValid.isNotEmpty()) {
-            val result = mergeFollowingAddonOrder(savedValid, defaultOrder, collectionKeys, collectionKeysSet)
+            val result = mutableListOf<String>()
+            var addonPointer = 0
+
+            for (savedKey in savedValid) {
+                if (savedKey in collectionKeysSet) {
+                    result.add(savedKey)
+                } else {
+                    // Addon catalog - advance manifest pointer to include all up to this one
+                    val targetIdx = defaultOrder.indexOf(savedKey)
+                    if (targetIdx >= 0) {
+                        while (addonPointer <= targetIdx) {
+                            val ak = defaultOrder[addonPointer]
+                            if (ak !in result) {
+                                result.add(ak)
+                            }
+                            addonPointer++
+                        }
+                    }
+                }
+            }
+            // Append remaining addon keys
+            while (addonPointer < defaultOrder.size) {
+                val ak = defaultOrder[addonPointer]
+                if (ak !in result) {
+                    result.add(ak)
+                }
+                addonPointer++
+            }
+            // Append any collections not in saved order
+            for (ck in collectionKeys) {
+                if (ck !in result) {
+                    result.add(ck)
+                }
+            }
 
             // Normalize: push collections that ended up mid-addon-block to the block boundary
             val addonKeyToOwner = buildAddonKeyOwnerMap(addons)
@@ -305,58 +314,8 @@ internal fun HomeViewModel.rebuildCatalogOrder(addons: List<Addon>) {
     }
 }
 
-/**
- * Follow add-on order: add-on catalogs keep manifest order, collections sit where the saved order put them.
- * Sets and an index keep it linear, so set-ups with thousands of catalogues stay quick on the screen thread.
- */
-internal fun mergeFollowingAddonOrder(
-    savedValid: List<String>,
-    defaultOrder: List<String>,
-    collectionKeys: List<String>,
-    collectionKeysSet: Set<String> = collectionKeys.toSet()
-): List<String> {
-    val result = mutableListOf<String>()
-    val inResult = HashSet<String>()
-    val defaultIndex = HashMap<String, Int>(defaultOrder.size * 2)
-    defaultOrder.forEachIndexed { index, key -> defaultIndex.putIfAbsent(key, index) }
-    var addonPointer = 0
-
-    for (savedKey in savedValid) {
-        if (savedKey in collectionKeysSet) {
-            if (inResult.add(savedKey)) result.add(savedKey)
-        } else {
-            // Addon catalog - advance manifest pointer to include all up to this one
-            val targetIdx = defaultIndex[savedKey] ?: -1
-            if (targetIdx >= 0) {
-                while (addonPointer <= targetIdx) {
-                    val ak = defaultOrder[addonPointer]
-                    if (inResult.add(ak)) {
-                        result.add(ak)
-                    }
-                    addonPointer++
-                }
-            }
-        }
-    }
-    // Append remaining addon keys
-    while (addonPointer < defaultOrder.size) {
-        val ak = defaultOrder[addonPointer]
-        if (inResult.add(ak)) {
-            result.add(ak)
-        }
-        addonPointer++
-    }
-    // Append any collections not in saved order
-    for (ck in collectionKeys) {
-        if (inResult.add(ck)) {
-            result.add(ck)
-        }
-    }
-    return result
-}
-
 private fun HomeViewModel.buildDefaultCatalogOrder(addons: List<Addon>): List<String> {
-    val orderedKeys = LinkedHashSet<String>()
+    val orderedKeys = mutableListOf<String>()
     addons.forEach { addon ->
         addon.catalogs
             .filterNot {
@@ -374,10 +333,12 @@ private fun HomeViewModel.buildDefaultCatalogOrder(addons: List<Addon>): List<St
                     type = catalog.apiType,
                     catalogId = catalog.id
                 )
-                orderedKeys.add(key)
+                if (key !in orderedKeys) {
+                    orderedKeys.add(key)
+                }
             }
     }
-    return orderedKeys.toList()
+    return orderedKeys
 }
 
 internal fun HomeViewModel.isCatalogDisabled(
@@ -455,7 +416,9 @@ internal fun collectHomeCatalogsToLoad(
             addon.catalogs
                 .filter { catalog ->
                     val key = catalogRowLegacyKey(addonId = addon.id, type = catalog.apiType, catalogId = catalog.id)
-                    key in heroCatalogKeys && key !in alreadyLoadingKeys && !catalog.isSearchOnlyCatalog()
+                    key in heroCatalogKeys &&
+                        key !in alreadyLoadingKeys &&
+                        catalog.isHomeRequestEligible()
                 }
                 .map { catalog -> addon to catalog }
         }
@@ -466,9 +429,34 @@ internal fun collectHomeCatalogsToLoad(
     return catalogsToLoad to heroOnlyCatalogs
 }
 
+internal fun splitEagerHomeCatalogs(
+    catalogsToLoad: List<Pair<Addon, CatalogDescriptor>>,
+    heroCatalogKeys: Set<String>,
+    homeLayout: HomeLayout,
+    eagerCount: Int = HOME_EAGER_CATALOG_COUNT,
+    gridEagerLimit: Int? = null
+): Pair<List<Pair<Addon, CatalogDescriptor>>, List<Pair<Addon, CatalogDescriptor>>> {
+    return if (homeLayout == HomeLayout.GRID) {
+        if (gridEagerLimit != null) {
+            catalogsToLoad.take(gridEagerLimit) to catalogsToLoad.drop(gridEagerLimit)
+        } else {
+            catalogsToLoad to emptyList()
+        }
+    } else {
+        catalogsToLoad.withIndex()
+            .partition { (index, entry) ->
+                val (addon, catalog) = entry
+                index < eagerCount ||
+                    catalogRowLegacyKey(addonId = addon.id, type = catalog.apiType, catalogId = catalog.id) in heroCatalogKeys
+            }
+            .let { (eager, lazy) -> eager.map { it.value } to lazy.map { it.value } }
+    }
+}
+
 internal fun CatalogDescriptor.shouldShowOnHome(): Boolean {
     if (isSearchOnlyCatalog()) return false
-    return !hasExplicitShowInHome || showInHome
+    if (hasExplicitShowInHome) return showInHome
+    return isHomeRequestEligible()
 }
 
 internal fun MetaPreview.hasHeroArtwork(): Boolean {
@@ -544,12 +532,3 @@ private fun findOwnerAfter(order: List<String>, index: Int, owners: Map<String, 
     }
     return null
 }
-
-/** The app and navigation frames that asked for a Home view model, for telling a second one apart in a log. */
-internal fun homeViewModelCaller(frames: Array<StackTraceElement> = Throwable().stackTrace): String =
-    frames.asSequence()
-        .filter { f -> f.className.let { it.startsWith("com.nuvio.") || it.startsWith("androidx.navigation.") } }
-        .filterNot { it.className.startsWith("com.nuvio.tv.ui.screens.home.HomeViewModel") }
-        .take(6)
-        .joinToString(" < ") { "${it.className.substringAfterLast('.')}.${it.methodName}:${it.lineNumber}" }
-        .ifEmpty { "unknown" }

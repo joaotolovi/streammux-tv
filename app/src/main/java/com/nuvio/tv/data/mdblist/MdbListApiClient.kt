@@ -20,9 +20,8 @@ class MdbListApiClient(
         path: String,
         body: String,
         scope: MdbListAuthScope = store.scope(),
-        query: Map<String, String> = emptyMap(),
-        retrySafe: Boolean = false
-    ): MdbListHttpResponse = execute(MdbListHttpMethod.POST, path, query, body, scope, retrySafe = retrySafe)
+        query: Map<String, String> = emptyMap()
+    ): MdbListHttpResponse = execute(MdbListHttpMethod.POST, path, query, body, scope)
 
     suspend fun put(
         path: String,
@@ -54,8 +53,7 @@ class MdbListApiClient(
         query: Map<String, String>,
         body: String,
         scope: MdbListAuthScope,
-        acceptedStatuses: Set<Int> = emptySet(),
-        retrySafe: Boolean = method == MdbListHttpMethod.GET
+        acceptedStatuses: Set<Int> = emptySet()
     ): MdbListHttpResponse {
         var authorization = auth.authorization(scope)
         repeat(2) { attempt ->
@@ -66,13 +64,15 @@ class MdbListApiClient(
                     query = query,
                     body = body,
                     accessToken = authorization.tokens.accessToken,
-                    limitKey = limitKey(scope),
-                    retrySafe = retrySafe
+                    limitKey = limitKey(scope)
                 ),
                 checkScope = { store.checkScope(scope) }
             )
             if (response.status == 401) {
-                if (attempt == 1) throw MdbListApiException(response.status, response.errorCode())
+                if (attempt == 1) {
+                    store.clearAuth(scope, MdbListAuthError.AUTHORIZATION_REVOKED, authorization.tokens.accessToken)
+                    throw MdbListAuthException(MdbListAuthError.AUTHORIZATION_REVOKED)
+                }
                 authorization = auth.authorization(scope, authorization.tokens.accessToken)
             } else {
                 if (response.status !in 200..299 && response.status !in acceptedStatuses) {

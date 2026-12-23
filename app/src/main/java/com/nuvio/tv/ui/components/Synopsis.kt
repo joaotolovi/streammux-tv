@@ -34,9 +34,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
-import com.nuvio.tv.ui.v2.appearance.LocalV2Appearance
-import com.nuvio.tv.ui.v2.components.nuvioGlass
-import com.nuvio.tv.ui.v2.components.GlassRole
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -58,6 +55,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -72,9 +70,6 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.exp
 import com.nuvio.tv.ui.screens.ambient.AmbientDialogEffect
-import com.nuvio.tv.ui.v2.components.arcControlFocusContent
-import com.nuvio.tv.ui.v2.components.arcControlFocusFill
-import com.nuvio.tv.ui.v2.components.arcPage
 
 @Composable
 fun SynopsisDescription(
@@ -137,8 +132,12 @@ fun SynopsisDescription(
                             if (it.isFocused) onFocused()
                         }
                         .background(
-                            color = if (isFocused) arcControlFocusFill(Color.White.copy(alpha = 0.10f)) else Color.Transparent,
-                            shape = RoundedCornerShape(NuvioTheme.radii.sm)
+                            color = if (isFocused) {
+                                Color.White.copy(alpha = 0.10f)
+                            } else {
+                                Color.Transparent
+                            },
+                            shape = RoundedCornerShape(8.dp)
                         )
                         .then(
                             if (upFocusRequester != null || downFocusRequester != null) {
@@ -165,7 +164,7 @@ fun SynopsisDescription(
             Text(
                 text = description,
                 style = textStyle,
-                color = if (isFocused) arcControlFocusContent(NuvioTheme.colors.TextPrimary) else NuvioTheme.colors.TextPrimary,
+                color = NuvioTheme.colors.TextPrimary,
                 maxLines = maxLines,
                 overflow = TextOverflow.Ellipsis
             )
@@ -174,7 +173,7 @@ fun SynopsisDescription(
                     text = stringResource(R.string.hero_synopsis_read_more),
                     style = MaterialTheme.typography.labelMedium,
                     color = if (isFocused) {
-                        arcControlFocusContent(NuvioTheme.colors.TextPrimary)
+                        NuvioTheme.colors.TextPrimary
                     } else {
                         NuvioTheme.extendedColors.textSecondary
                     },
@@ -241,11 +240,15 @@ fun SynopsisOverlay(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .then(if (LocalV2Appearance.current != null) {
-                    Modifier.nuvioGlass(GlassRole.MODAL)
-                } else {
-                    Modifier.arcPage(Brush.linearGradient(listOf(Color(0xFF070707), Color(0xFF101010), Color(0xFF151515))))
-                })
+                .background(
+                    Brush.linearGradient(
+                        colors = listOf(
+                            Color(0xFF070707),
+                            Color(0xFF101010),
+                            Color(0xFF151515)
+                        )
+                    )
+                )
                 .padding(horizontal = NuvioTheme.spacing.xxxl, vertical = NuvioTheme.spacing.xl)
         ) {
             Column(
@@ -277,7 +280,7 @@ fun SynopsisOverlay(
                                     .coerceAtMost(trackHeight)
                                 val thumbTop = trackInset + (trackHeight - thumbHeight) *
                                     (scrollState.value.toFloat() / maxScroll)
-                                val scrollbarX = size.width - 6.dp.toPx()
+                                val scrollbarX = if (layoutDirection == LayoutDirection.Rtl) 6.dp.toPx() else size.width - 6.dp.toPx()
 
                                 drawLine(
                                     color = Color.White.copy(alpha = 0.07f),

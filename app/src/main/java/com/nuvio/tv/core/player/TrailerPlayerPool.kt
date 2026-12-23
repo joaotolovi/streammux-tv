@@ -3,6 +3,7 @@ package com.nuvio.tv.core.player
 import android.content.Context
 import android.text.Layout
 import android.util.Log
+import androidx.compose.ui.geometry.Rect
 import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.text.Cue
@@ -30,10 +31,13 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
@@ -54,7 +58,6 @@ import kotlinx.coroutines.launch
 class TrailerPlayerPool @Inject constructor(
     @ApplicationContext private val context: Context,
     private val playerSettingsDataStore: PlayerSettingsDataStore,
-    private val trailerMediaCache: com.nuvio.tv.data.trailer.TrailerMediaCache,
     private val trailerSettingsDataStore: TrailerSettingsDataStore,
     private val youTubeExtractor: InAppYouTubeExtractor
 ) {
@@ -65,16 +68,19 @@ class TrailerPlayerPool @Inject constructor(
         // rather than Media3's default (~144 MB for video + audio). Low-RAM sticks get the smallest.
         private const val LOW_RAM_TRAILER_BUFFER_MB = 48
         private const val TRAILER_BUFFER_MB = 100
-
-        /** How long a carried trailer keeps playing unseen while the details page opens. */
-        const val CARRY_WINDOW_MS = 5_000L
+        private const val HANDOFF_TIMEOUT_MS = 5_000L
     }
 
     private var _player: ExoPlayer? = null
-    @Volatile private var owner: Any? = null
+    private var owner: Any? = null
+    private var loadedVideoUrl: String? = null
+    private var ownerLetterboxZoom: Float? = null
+    private var ownerBounds: Rect? = null
+    private var pendingHandoff: TrailerHandoff? = null
+    private var handoffTimeoutJob: Job? = null
+    private val mainScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val yielded = AtomicBoolean(false)
     private val released = AtomicBoolean(false)
-    private val screensaverSuppressed = AtomicBoolean(false)
     private val settingsScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _isTrailerPlaying = MutableStateFlow(false)
     val isTrailerPlaying: StateFlow<Boolean> = _isTrailerPlaying.asStateFlow()
@@ -89,35 +95,24 @@ class TrailerPlayerPool @Inject constructor(
     private var cachedPlayerSettings: PlayerSettings? = null
 
     @Volatile
-    private var cachedSubtitlesEnabled: Boolean = false
-
-    @Volatile
-    private var cachedContinueFromHome: Boolean = false
+    private var cachedAllow4k: Boolean = TrailerVideoPolicy.default4kTrailers(context)
 
     @Volatile
     private var cachedPlayInBackground: Boolean = false
 
-    private val mainHandler by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
-    private val _expiredCarries = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 4)
-
-    /** Items whose carried trailer was not claimed in time; their details page starts its own trailer instead. */
-    val expiredCarries: kotlinx.coroutines.flow.SharedFlow<String> = _expiredCarries
-
-    private val carrySlot = TrailerCarrySlot(
-        windowMs = CARRY_WINDOW_MS,
-        schedule = { delayMs, task ->
-            val run = Runnable { task() }
-            mainHandler.postDelayed(run, delayMs)
-            ({ mainHandler.removeCallbacks(run) })
-        },
-        onExpired = { itemId ->
-            if (owner == null) stop()
-            _expiredCarries.tryEmit(itemId)
-        }
-    )
+    // Height cap currently applied to the player's track selection; reset when the player is rebuilt.
+    private var appliedMaxHeight: Int? = null
 
     // Kept current so a player rebuilt after [yield] picks up buffer changes made since launch.
     init {
+        settingsScope.launch {
+            runCatching {
+                trailerSettingsDataStore.settings.collect {
+                    cachedAllow4k = it.allow4k
+                    cachedPlayInBackground = it.playInBackground
+                }
+            }
+        }
         settingsScope.launch {
             runCatching {
                 playerSettingsDataStore.nuvioPerformanceModeEnabled.collect { cachedForceNative = it }
@@ -131,24 +126,16 @@ class TrailerPlayerPool @Inject constructor(
                 }
             }
         }
-        settingsScope.launch {
-            runCatching {
-                trailerSettingsDataStore.settings.collect {
-                    cachedSubtitlesEnabled = it.subtitlesEnabled
-                    cachedContinueFromHome = it.continueFromHome
-                    cachedPlayInBackground = it.playInBackground
-                }
-            }
-        }
     }
 
     /**
-     * The caption track to sideload for [streamUrl], or null when trailer subtitles are off,
-     * the trailer has no captions, or none match the preferred languages.
+     * Resolves the subtitle track to sideload for [streamUrl], or null when trailer
+     * subtitles are off, the trailer has no captions, or none of them match.
      */
-    fun subtitleFor(streamUrl: String): TrailerSubtitleTrack? {
-        if (!cachedSubtitlesEnabled) return null
-        val style = cachedPlayerSettings?.subtitleStyle ?: return null
+    suspend fun subtitleFor(streamUrl: String): TrailerSubtitleTrack? {
+        val settings = trailerSettingsDataStore.settings.first()
+        if (!settings.subtitlesEnabled) return null
+        val style = playerSettingsDataStore.playerSettings.first().subtitleStyle
         return pickTrailerSubtitle(
             youTubeExtractor.captionTracks(streamUrl),
             style.preferredLanguage,
@@ -158,109 +145,32 @@ class TrailerPlayerPool @Inject constructor(
 
     /**
      * Returns the shared trailer ExoPlayer, creating it lazily if needed.
-     * Returns null if [release] was called (process shutdown) or while the OLED
-     * screensaver has suppressed trailer playback via [setScreensaverSuppressed].
+     * Returns null only if [release] was called (process shutdown).
      */
-    fun acquire(owner: Any): ExoPlayer? {
+    fun acquire(): ExoPlayer? {
         if (released.get()) return null
-        if (screensaverSuppressed.get()) return null
         if (yielded.get()) {
             // Reclaim was not called yet but someone wants the player — rebuild.
             reclaim()
         }
-        deferredStop.cancel()
-        return (_player ?: createPlayer().also { _player = it }).also {
-            it.setVideoChangeFrameRateStrategy(FrameRateHintPolicy.trailerStrategy(cachedPlayerSettings?.frameRateMatchingMode))
-            this.owner = owner
-            carrySlot.onAcquired()
-            val pool = java.lang.ref.WeakReference(this)
-            com.nuvio.tv.core.atmosphere.sound.AtmosSoundGate.hold(this, stillHolding = {
-                pool.get()?.let { it.owner != null || it.carrySlot.carry != null } == true
-            })
+        val player = _player ?: createPlayer().also {
+            _player = it
+            appliedMaxHeight = null
         }
+        applyVideoSizeCap(player)
+        return player
     }
 
-    fun isOwner(owner: Any): Boolean = this.owner === owner
-
-    suspend fun preload(source: com.nuvio.tv.data.trailer.TrailerPlaybackSource) {
-        if (!released.get() && !yielded.get() && !screensaverSuppressed.get()) trailerMediaCache.preload(source)
-    }
-
-    /** An outgoing screen must not stop a newer screen's preview during a transition. */
-    fun stop(owner: Any) {
-        if (!isOwner(owner)) return
-        this.owner = null
-        if (carrySlot.keepsPlaying()) return
-        stop()
-    }
-
-    /** The link the owner has prepared (null after it failed), so a carry can tell the player still holds it. */
-    @androidx.annotation.MainThread
-    fun noteLoaded(owner: Any, url: String?) {
-        if (isOwner(owner)) carrySlot.onLoaded(url)
-    }
-
-    /**
-     * Main thread. The Home trailer for [itemId] keeps playing, unseen, while its details page opens, when the viewer
-     * has the switch on and the player is playing that very link. False when nothing is carried.
-     */
-    @androidx.annotation.MainThread
-    fun offerCarry(itemId: String, videoUrl: String?, audioUrl: String?): Boolean {
-        val player = _player
-        if (!TrailerCarryRules.offers(
-                switchOn = cachedContinueFromHome,
-                videoUrl = videoUrl,
-                loadedUrl = carrySlot.loadedUrl,
-                hasPlayer = player != null,
-                playWhenReady = player?.playWhenReady == true,
-                ended = player?.playbackState == Player.STATE_ENDED,
-                hasMedia = player?.currentMediaItem != null,
-                failed = player?.playerError != null
-            )
-        ) return false
-        carrySlot.offer(TrailerCarry(itemId, videoUrl!!, audioUrl, cachedPlayInBackground, volume = player!!.volume))
-        Log.d(TAG, "Carrying the Home trailer into details")
-        return true
-    }
-
-    @androidx.annotation.MainThread
-    fun carryFor(itemId: String): TrailerCarry? = carrySlot.carry?.takeIf { it.itemId == itemId }
-
-    /** The carried trailer when [owner] takes it as it is playing, with no new load; null otherwise. */
-    @androidx.annotation.MainThread
-    fun claimCarry(owner: Any, videoUrl: String): TrailerCarry? =
-        if (isOwner(owner)) carrySlot.claim(videoUrl) else null
-
-    /** Home's volume for a carried trailer that is still waiting for its new screen. */
-    @androidx.annotation.MainThread
-    fun pendingCarryVolume(videoUrl: String): Float? = carrySlot.pendingFor(videoUrl)?.volume
-
-    /** The details page will not use the carried trailer after all. */
-    @androidx.annotation.MainThread
-    fun dropCarry(itemId: String) {
-        if (carrySlot.drop(itemId) && owner == null) stop()
-    }
-
-    private val deferredStop by lazy {
-        val handler = android.os.Handler(android.os.Looper.getMainLooper())
-        DeferredStop(
-            whenIdle = { run -> android.os.Looper.myQueue().addIdleHandler { run.run(); false } },
-            after = { delayMs, run -> handler.postDelayed(run, delayMs) }
-        )
-    }
-
-    /**
-     * Pauses at once, so the trailer stops on screen in the same frame. Stopping and clearing the
-     * player waits on its playback thread, so that part runs when the main thread is next idle
-     * (or after a short cap), not inside the first frame of the move. A new [acquire] cancels it.
-     */
-    fun stopWhenIdle(owner: Any) {
-        if (!isOwner(owner)) return
-        this.owner = null
-        if (carrySlot.keepsPlaying()) return
-        _player?.let { player -> runCatching { player.playWhenReady = false } }
-        _isTrailerPlaying.value = false
-        deferredStop.schedule { if (this.owner == null) stop() }
+    // Caps HLS variants; adaptive YouTube streams are already capped by the extractor.
+    private fun applyVideoSizeCap(player: ExoPlayer) {
+        val maxHeight = TrailerVideoPolicy.maxTrailerVideoHeight(cachedAllow4k)
+        if (appliedMaxHeight == maxHeight) return
+        val maxWidth = if (maxHeight == Int.MAX_VALUE) Int.MAX_VALUE else maxHeight * 16 / 9
+        player.trackSelectionParameters = player.trackSelectionParameters
+            .buildUpon()
+            .setMaxVideoSize(maxWidth, maxHeight)
+            .build()
+        appliedMaxHeight = maxHeight
     }
 
     /**
@@ -268,8 +178,9 @@ class TrailerPlayerPool @Inject constructor(
      * Call this when the trailer is no longer visible (poster lost focus, screen change).
      */
     fun stop() {
-        com.nuvio.tv.core.atmosphere.sound.AtmosSoundGate.drop(this)
-        carrySlot.reset()
+        clearHandoff()
+        owner = null
+        loadedVideoUrl = null
         _player?.let { player ->
             runCatching {
                 player.playWhenReady = false
@@ -280,13 +191,92 @@ class TrailerPlayerPool @Inject constructor(
         _isTrailerPlaying.value = false
     }
 
-    /**
-     * While suppressed, [acquire] returns null so every trailer start silently no-ops.
-     * Set by the OLED screensaver on engage (together with [stop]) and cleared on wake.
-     * Trailers resume on their next natural trigger (focus change or hero rotation).
-     */
-    fun setScreensaverSuppressed(suppressed: Boolean) {
-        screensaverSuppressed.set(suppressed)
+    fun stopIfOwner(token: Any) {
+        if (pendingHandoff != null) return
+        if (owner === token) stop()
+    }
+
+    fun isOwnerOrFree(token: Any): Boolean = owner == null || owner === token
+
+    fun onMediaLoaded(token: Any, videoUrl: String) {
+        owner = token
+        loadedVideoUrl = videoUrl
+        ownerLetterboxZoom = null
+        ownerBounds = null
+    }
+
+    fun isLoadedBy(token: Any, videoUrl: String): Boolean = owner === token && loadedVideoUrl == videoUrl
+
+    fun onMediaCleared(token: Any) {
+        if (owner !== token) return
+        loadedVideoUrl = null
+        ownerBounds = null
+        ownerLetterboxZoom = null
+    }
+
+    fun onOwnerBounds(token: Any, bounds: Rect) {
+        if (owner === token) ownerBounds = bounds
+    }
+
+    fun onLetterboxZoomChanged(token: Any, zoom: Float) {
+        if (owner === token) ownerLetterboxZoom = zoom
+    }
+
+    fun beginHandoff(
+        itemId: String,
+        videoUrl: String,
+        audioUrl: String?,
+        youtubeKey: String?
+    ): Boolean {
+        val player = _player ?: return false
+        if (loadedVideoUrl != videoUrl) return false
+        if (!player.playWhenReady || player.playbackState == Player.STATE_ENDED || player.currentMediaItem == null) {
+            return false
+        }
+        pendingHandoff = TrailerHandoff(
+            itemId = itemId,
+            videoUrl = videoUrl,
+            audioUrl = audioUrl,
+            youtubeKey = youtubeKey,
+            playInBackground = cachedPlayInBackground,
+            letterboxZoom = ownerLetterboxZoom,
+            sourceBounds = ownerBounds
+        )
+        handoffTimeoutJob?.cancel()
+        handoffTimeoutJob = mainScope.launch {
+            delay(HANDOFF_TIMEOUT_MS)
+            if (pendingHandoff != null) stop()
+        }
+        return true
+    }
+
+    fun peekHandoff(itemId: String): TrailerHandoff? = pendingHandoff?.takeIf { it.itemId == itemId }
+
+    fun pendingHandoffFor(videoUrl: String?): TrailerHandoff? =
+        pendingHandoff?.takeIf { videoUrl != null && it.videoUrl == videoUrl && loadedVideoUrl == videoUrl }
+
+    fun claimHandoff(token: Any, videoUrl: String): TrailerHandoff? {
+        val handoff = pendingHandoffFor(videoUrl) ?: return null
+        clearHandoff()
+        owner = token
+        ownerLetterboxZoom = handoff.letterboxZoom
+        ownerBounds = null
+        return handoff
+    }
+
+    fun cancelHandoff(itemId: String) {
+        if (pendingHandoff?.itemId == itemId) stop()
+    }
+
+    fun isHandoffPending(): Boolean = pendingHandoff != null
+
+    val playInBackgroundPreference: Boolean
+        get() = cachedPlayInBackground
+
+    private fun clearHandoff() {
+        pendingHandoff = null
+        handoffTimeoutJob?.cancel()
+        handoffTimeoutJob = null
     }
 
     /**
@@ -294,12 +284,12 @@ class TrailerPlayerPool @Inject constructor(
      * The ExoPlayer instance is released here; [reclaim] will create a fresh one.
      */
     fun yield() {
-        owner = null
-        carrySlot.reset()
-        com.nuvio.tv.core.atmosphere.sound.AtmosSoundGate.drop(this)
         if (yielded.compareAndSet(false, true)) {
             Log.d(TAG, "Yielding trailer player for detail playback")
             _isTrailerPlaying.value = false
+            clearHandoff()
+            owner = null
+            loadedVideoUrl = null
             _player?.let { player ->
                 runCatching { player.stop() }
                 runCatching { player.clearMediaItems() }
@@ -324,9 +314,6 @@ class TrailerPlayerPool @Inject constructor(
      * Permanently releases the player. Called on process death / Application.onTerminate.
      */
     fun release() {
-        owner = null
-        carrySlot.reset()
-        com.nuvio.tv.core.atmosphere.sound.AtmosSoundGate.drop(this)
         if (released.compareAndSet(false, true)) {
             _isTrailerPlaying.value = false
             _player?.let { player ->
@@ -348,10 +335,10 @@ class TrailerPlayerPool @Inject constructor(
         )
         val loadControlBuilder = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                /* minBufferMs = */ 15_000,
-                /* maxBufferMs = */ 30_000,
-                /* bufferForPlaybackMs = */ 1_500,
-                /* bufferForPlaybackAfterRebufferMs = */ 3_000
+                /* minBufferMs = */ 30_000,
+                /* maxBufferMs = */ 120_000,
+                /* bufferForPlaybackMs = */ 5_000,
+                /* bufferForPlaybackAfterRebufferMs = */ 10_000
             )
             .setTargetBufferBytes(targetBufferMb * 1024 * 1024)
             // The byte cap must hold even before minBufferMs is reached, or a high-bitrate
@@ -377,16 +364,6 @@ class TrailerPlayerPool @Inject constructor(
             )
         }
         val renderersFactory = object : DefaultRenderersFactory(context) {
-            private var waitingFactory: androidx.media3.exoplayer.mediacodec.MediaCodecAdapter.Factory? = null
-
-            // A trailer opened just after a film closed waits for the film's decoder to be released.
-            override fun getCodecAdapterFactory(): androidx.media3.exoplayer.mediacodec.MediaCodecAdapter.Factory =
-                waitingFactory ?: LeavingScreenCodecAdapterFactory(
-                    super.getCodecAdapterFactory(),
-                    VideoCodecClose(),
-                    who = "trailer"
-                ).also { waitingFactory = it }
-
             override fun buildTextRenderers(
                 context: Context,
                 output: TextOutput,
@@ -396,7 +373,7 @@ class TrailerPlayerPool @Inject constructor(
             ) {
                 super.buildTextRenderers(
                     context,
-                    SdhFilteringTextOutput(CenteredTextOutput(output)) { cachedPlayerSettings?.subtitleStyle?.effectiveStripSdh == true },
+                    SdhFilteringTextOutput(CenteredTextOutput(output)) { cachedPlayerSettings?.subtitleStyle?.stripSdh == true },
                     outputLooper,
                     extensionRendererMode,
                     out
@@ -404,7 +381,6 @@ class TrailerPlayerPool @Inject constructor(
             }
         }
         return ExoPlayer.Builder(context, renderersFactory)
-            .setMediaSourceFactory(androidx.media3.exoplayer.source.DefaultMediaSourceFactory(trailerMediaCache.playbackFactory()))
             .setLoadControl(loadControl)
             .setTrackSelector(trackSelector)
             .setBandwidthMeter(
@@ -412,11 +388,10 @@ class TrailerPlayerPool @Inject constructor(
                     .setInitialBitrateEstimate(50_000_000L) // 50 Mbps – force highest HLS variant from start
                     .build()
             )
-            .setVideoChangeFrameRateStrategy(FrameRateHintPolicy.trailerStrategy(cachedPlayerSettings?.frameRateMatchingMode))
+            .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS)
             .build()
             .apply {
                 repeatMode = Player.REPEAT_MODE_OFF
-                addAnalyticsListener(com.nuvio.tv.core.report.ArcVideoDecoders.watch(this, "trailer"))
                 addListener(object : Player.Listener {
                     override fun onIsPlayingChanged(isPlaying: Boolean) {
                         _isTrailerPlaying.value = isPlaying
@@ -462,3 +437,13 @@ private class CenteredTextOutput(private val delegate: TextOutput) : TextOutput 
         .setTextAlignment(Layout.Alignment.ALIGN_CENTER)
         .build()
 }
+
+data class TrailerHandoff(
+    val itemId: String,
+    val videoUrl: String,
+    val audioUrl: String?,
+    val youtubeKey: String?,
+    val playInBackground: Boolean,
+    val letterboxZoom: Float?,
+    val sourceBounds: Rect?
+)

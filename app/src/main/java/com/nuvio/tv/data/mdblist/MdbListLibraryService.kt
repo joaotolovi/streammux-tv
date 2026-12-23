@@ -48,11 +48,8 @@ class MdbListLibraryService(
     private var cachedProjection: CachedProjection? = null
 
     // Every membership observer (each detail screen observes two) and the library items share one
-    // projection per snapshot and pending writes, built off the main thread: it walks every item of
-    // every visible list.
-    private val projection = combine(snapshots, writer.pendingWrites) { library, _ ->
-        projectionOf(library, writer.pendingWrites(runCatching { sync.currentScope() }.getOrNull()))
-    }.flowOn(projectionDispatcher)
+    // projection per snapshot, built off the main thread: it walks every item of every visible list.
+    private val projection = snapshots.map(::projectionOf).flowOn(projectionDispatcher)
 
     /** Every list that can be hidden, with whether it is shown in the library, for MDBList settings. */
     val listOptions = allSnapshots.map { it?.listOptions().orEmpty() }.distinctUntilChanged()
@@ -69,19 +66,15 @@ class MdbListLibraryService(
         LibraryMembershipLookup { id, type -> projection.isSaved(id, type) }
     }.onStart { refreshAsync() }
 
-    private fun projectionOf(
-        library: MdbListLibrarySnapshot?,
-        writes: List<MdbListMembershipWrite>
-    ): MdbListLibraryProjection {
+    private fun projectionOf(library: MdbListLibrarySnapshot?): MdbListLibraryProjection {
         if (library == null) {
             cachedProjection = null
-            return MdbListLibraryProjection(MdbListLibrarySnapshot().withWrites(writes).visible())
+            return MdbListLibraryProjection(MdbListLibrarySnapshot())
         }
-        cachedProjection?.takeIf { it.library === library && it.writes == writes }?.let { return it.projection }
+        cachedProjection?.takeIf { it.library === library }?.let { return it.projection }
         return synchronized(projectionLock) {
-            cachedProjection?.takeIf { it.library === library && it.writes == writes }?.projection
-                ?: MdbListLibraryProjection(library.withWrites(writes).visible())
-                    .also { cachedProjection = CachedProjection(library, writes, it) }
+            cachedProjection?.takeIf { it.library === library }?.projection
+                ?: MdbListLibraryProjection(library.visible()).also { cachedProjection = CachedProjection(library, it) }
         }
     }
 
@@ -89,40 +82,19 @@ class MdbListLibraryService(
         val scope = sync.currentScope()
         refresh(TrackingRefreshIntent.AUTOMATIC)
         if (sync.currentScope() != scope) throw CancellationException("MDBList account changed")
-        val library = writer.currentLibrary() ?: throw loadState.value.error ?: MdbListDecodingException()
-        return library.membership(input)
-    }
-
-    /**
-     * Membership for the Add to library button: the cached library as it is shown, so the press acts
-     * at once. Without a cached library only the watchlist is read.
-     */
-    suspend fun getDefaultMembershipSnapshot(input: LibraryEntryInput): ListMembershipSnapshot {
-        writer.currentLibrary()?.let { return it.membership(input) }
-        val scope = sync.currentScope()
-        val watchlist = MdbListLibraryRemote(api, scope).items(MDBLIST_WATCHLIST_KEY)
-        if (sync.currentScope() != scope) throw CancellationException("MDBList account changed")
-        return MdbListLibrarySnapshot(itemsByList = mapOf(MDBLIST_WATCHLIST_KEY to watchlist))
-            .withWrites(writer.pendingWrites(scope))
-            .membership(input)
-    }
-
-    /** Writes first; the cached library is updated and refreshed in the background afterwards. */
-    suspend fun applyMembershipChanges(input: LibraryEntryInput, changes: ListMembershipChanges) {
-        val scope = sync.currentScope()
-        writer.applyMembershipChanges(scope, input, changes, coroutineScope) {
-            refresh(TrackingRefreshIntent.AUTOMATIC)
-            writer.commitPending(scope)
-        }
-    }
-
-    private fun MdbListLibrarySnapshot.membership(input: LibraryEntryInput): ListMembershipSnapshot {
+        val library = sync.currentSnapshot()?.library ?: throw loadState.value.error ?: MdbListDecodingException()
         val target = runCatching { input.mdbListLibraryItem() }.getOrNull()
-        return ListMembershipSnapshot(visibleTabs().associate { tab ->
-            tab.key to itemsByList[tab.key].orEmpty().any { item ->
+        return ListMembershipSnapshot(library.visibleTabs().associate { tab ->
+            tab.key to library.itemsByList[tab.key].orEmpty().any { item ->
                 target?.matches(item) == true || item.type == mdbListLibraryType(input.itemType) && input.itemId in item.media.ids.aliases()
             }
         })
+    }
+
+    suspend fun applyMembershipChanges(input: LibraryEntryInput, changes: ListMembershipChanges) {
+        val scope = sync.currentScope()
+        refresh(TrackingRefreshIntent.AUTOMATIC)
+        writer.applyMembershipChanges(scope, input, changes)
     }
 
     suspend fun setListVisible(key: String, visible: Boolean) {
@@ -201,7 +173,6 @@ class MdbListLibraryService(
 
     private class CachedProjection(
         val library: MdbListLibrarySnapshot,
-        val writes: List<MdbListMembershipWrite>,
         val projection: MdbListLibraryProjection
     )
 

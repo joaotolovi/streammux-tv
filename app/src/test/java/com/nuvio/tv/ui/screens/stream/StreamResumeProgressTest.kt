@@ -27,11 +27,6 @@ class StreamResumeProgressTest {
         assertNull(streamResumeProgress(progress.copy(position = 0L), false))
     }
 
-    @Test fun `a short start is shown because the player resumes from it`() {
-        val film = progress.copy(position = 119_000L, duration = 8_700_680L)
-        assertEquals(film, streamResumeProgress(film, false))
-    }
-
     @Test fun `completed local content is hidden`() {
         assertNull(streamResumeProgress(progress.copy(position = 3_240_000L), false))
     }

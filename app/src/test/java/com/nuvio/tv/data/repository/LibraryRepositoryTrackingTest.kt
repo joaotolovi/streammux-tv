@@ -198,38 +198,6 @@ class LibraryRepositoryTrackingTest {
     }
 
     @Test
-    fun `a title only in a read-only list is not shown as in the library`() = runTest {
-        val source = MutableStateFlow(LibrarySourceMode.MDBLIST)
-        val watchlist = tab("mdblist:watchlist", TrackingProviderId.MDBLIST)
-        val readOnly = FakeLibraryProvider(
-            TrackingProviderId.MDBLIST, watchlist,
-            observed = setOf("mdblist:dynamic:5"), readOnlyKeys = setOf("mdblist:dynamic:5")
-        )
-        assertFalse(repository(source, setOf(readOnly)).isInLibrary("tt1", "series").first())
-
-        val ownList = FakeLibraryProvider(
-            TrackingProviderId.MDBLIST, watchlist,
-            observed = setOf("mdblist:dynamic:5", "mdblist:list:7"), readOnlyKeys = setOf("mdblist:dynamic:5")
-        )
-        assertTrue(repository(source, setOf(ownList)).isInLibrary("tt1", "series").first())
-    }
-
-    @Test
-    fun `default toggle reports whether it added or removed the title`() = runTest {
-        val source = MutableStateFlow(LibrarySourceMode.MDBLIST)
-        val watchlist = tab("mdblist:watchlist", TrackingProviderId.MDBLIST)
-        val item = LibraryEntryInput("tt1", "series", "Series")
-
-        val notInWatchlist = FakeLibraryProvider(
-            TrackingProviderId.MDBLIST, watchlist, membership = mapOf(watchlist.key to false, "mdblist:list:7" to true)
-        )
-        assertEquals(true, repository(source, setOf(notInWatchlist)).toggleDefault(item).added)
-
-        val inWatchlist = FakeLibraryProvider(TrackingProviderId.MDBLIST, watchlist, membership = mapOf(watchlist.key to true))
-        assertEquals(false, repository(source, setOf(inWatchlist)).toggleDefault(item).added)
-    }
-
-    @Test
     fun `local quick add stores the status from watch history`() = runTest {
         val libraryPreferences = mockk<LibraryPreferences>(relaxed = true)
         val repository = repository(
@@ -279,11 +247,10 @@ class LibraryRepositoryTrackingTest {
             metaRepository = mockk<MetaRepository>(relaxed = true),
             trackingProviders = TrackingLibraryProviderRegistry(providers),
             profileManager = mockk<ProfileManager> { every { activeProfileId } returns MutableStateFlow(1) },
-            genreFill = mockk<LibraryGenreFill> { every { fill(any()) } answers { firstArg() } },
             addonEventDispatcher = mockk(relaxed = true),
             watchProgressPreferences = mockk { every { observeAllProgress(1) } returns flowOf(progress) },
             watchedItemsPreferences = mockk { coEvery { getAllItems(1) } returns emptyList() },
-            watchedSeriesStateHolder = mockk { every { fullyWatchedSeriesIds } returns MutableStateFlow(emptySet()) }
+            watchedSeriesStateHolder = mockk { every { confirmedSeriesIds } returns MutableStateFlow(emptySet()) }
         )
     }
 
@@ -299,9 +266,7 @@ class LibraryRepositoryTrackingTest {
         private val tab: LibraryListTab,
         private val membership: Map<String, Boolean> = emptyMap(),
         private val removalConfirmation: TrackingMembershipRemovalConfirmation? = null,
-        override val listManager: TrackingListManager? = null,
-        private val observed: Set<String> = emptySet(),
-        private val readOnlyKeys: Set<String> = emptySet()
+        override val listManager: TrackingListManager? = null
     ) : TrackingLibraryProvider {
         val refreshIntents = mutableListOf<TrackingRefreshIntent>()
         var applyCalls = 0
@@ -314,10 +279,8 @@ class LibraryRepositoryTrackingTest {
 
         override fun recognizesListKey(key: String): Boolean = key == tab.key || key.startsWith("${providerId.storageId}:")
 
-        override fun countsAsInLibrary(listKey: String): Boolean = listKey !in readOnlyKeys
-
         override fun observeMembership(itemId: String, itemType: String): Flow<Set<String>> =
-            flowOf(observed)
+            flowOf(emptySet())
 
         override fun toggledDefaultMembership(
             currentMembership: Map<String, Boolean>

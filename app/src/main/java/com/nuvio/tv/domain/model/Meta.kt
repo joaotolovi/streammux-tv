@@ -1,9 +1,9 @@
 package com.nuvio.tv.domain.model
 
 import androidx.compose.runtime.Immutable
-import com.nuvio.tv.core.util.isEpisodeFlaggedUnavailable
 import com.nuvio.tv.core.util.isEpisodeReleaseAired
-import java.time.Clock
+import com.nuvio.tv.core.util.parseEpisodeReleaseInstant
+import java.time.Instant
 
 @Immutable
 data class Meta(
@@ -57,13 +57,29 @@ data class Meta(
     val backdropUrl: String?
         get() = background ?: landscapePoster ?: poster
 
+    @Volatile
+    private var watchableEpisodesMemo: WatchableEpisodesMemo? = null
+
     /**
      * Returns the list of watchable episodes — non-special (season > 0),
      * excluding entire seasons where the first episode is not yet available
      * (either via the `available` flag or because its release date is in the future).
      */
-    fun watchableEpisodes(): List<Video> = videos.watchableEpisodes()
+    fun watchableEpisodes(): List<Video> {
+        val now = Instant.now()
+        watchableEpisodesMemo?.takeIf { now.isBefore(it.validUntil) }?.let { return it.episodes }
+        val episodes = videos.watchableEpisodes()
+        val validUntil = videos
+            .mapNotNull { parseEpisodeReleaseInstant(it.released) }
+            .filter { it.isAfter(now) }
+            .minOrNull()
+            ?: Instant.MAX
+        watchableEpisodesMemo = WatchableEpisodesMemo(episodes, validUntil)
+        return episodes
+    }
 }
+
+private class WatchableEpisodesMemo(val episodes: List<Video>, val validUntil: Instant)
 
 /**
  * Whether this title is marked watched as a whole, like a movie, instead of per episode: movies
@@ -77,28 +93,22 @@ fun Meta.isSeriesWithWatchableEpisodes(): Boolean =
     isSeriesLikeType(apiType) &&
         watchableEpisodes().isNotEmpty()
 
-/** [releaseAired] is null when the release is unknown, false while it is still ahead. */
-fun List<Video>.watchableEpisodes(
-    clock: Clock = Clock.systemDefaultZone(),
-    releaseAired: (String?) -> Boolean? = { isEpisodeReleaseAired(it, clock) }
-): List<Video> {
+fun List<Video>.watchableEpisodes(): List<Video> {
     val candidates = filter {
         it.season != null && it.episode != null && (it.season ?: 0) > 0
     }
-    val heldBack = candidates.map {
-        releaseAired(it.released) == false || isEpisodeFlaggedUnavailable(it.id, it.available, it.released, clock)
-    }
-    val unavailableSeasons = candidates.indices.groupBy { candidates[it].season }
-        .filter { (_, indices) ->
-            val first = indices.minByOrNull { candidates[it].episode ?: Int.MAX_VALUE }
+    fun isFutureRelease(raw: String?): Boolean = isEpisodeReleaseAired(raw) == false
+    val unavailableSeasons = candidates.groupBy { it.season }
+        .filter { (_, eps) ->
+            val first = eps.minByOrNull { it.episode ?: Int.MAX_VALUE }
                 ?: return@filter false
-            heldBack[first]
+            if (first.available == false) return@filter true
+            isFutureRelease(first.released)
         }.keys
-    return candidates.filterIndexed { index, video -> video.season !in unavailableSeasons && !heldBack[index] }
+    return candidates
+        .filter { it.season !in unavailableSeasons }
+        .filter { it.available != false && !isFutureRelease(it.released) }
 }
-
-/** The episode's unavailable flag, ignored once an add-on episode has aired. */
-fun Video.isFlaggedUnavailable(): Boolean = isEpisodeFlaggedUnavailable(id, available, released)
 
 /**
  * Resolves the original content language as an ISO 639-1 code.
@@ -252,7 +262,8 @@ data class MetaTrailer(
     val ytId: String? = null,
     val lang: String? = null,
     val url: String? = null,
-    val thumbnail: String? = null
+    val thumbnail: String? = null,
+    val description: String? = null
 ) {
     val playbackKey: String?
         get() = ytId?.trim()?.takeIf(String::isNotBlank) ?: url?.trim()?.takeIf(String::isNotBlank)

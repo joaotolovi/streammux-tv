@@ -1,10 +1,12 @@
 package com.nuvio.tv.data.local
 
+import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
-import androidx.datastore.preferences.core.stringPreferencesKey
+import com.nuvio.tv.core.player.TrailerVideoPolicy
 import com.nuvio.tv.core.profile.ProfileManager
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
@@ -13,6 +15,7 @@ import javax.inject.Singleton
 
 @Singleton
 class TrailerSettingsDataStore @Inject constructor(
+    @ApplicationContext context: Context,
     private val factory: ProfileDataStoreFactory,
     private val profileManager: ProfileManager
 ) {
@@ -20,27 +23,27 @@ class TrailerSettingsDataStore @Inject constructor(
         private const val FEATURE = "trailer_settings"
     }
 
+    private val default4kTrailers = TrailerVideoPolicy.default4kTrailers(context)
+
     private fun store(profileId: Int = profileManager.activeProfileId.value) =
         factory.get(profileId, FEATURE)
 
     private val enabledKey = booleanPreferencesKey("trailer_enabled")
     private val delaySecondsKey = intPreferencesKey("trailer_delay_seconds")
-    private val sourceKey = stringPreferencesKey("trailer_source")
     private val playInBackgroundKey = booleanPreferencesKey("trailer_play_in_background")
     private val pauseOnScrollKey = booleanPreferencesKey("trailer_pause_on_scroll")
+    private val allow4kKey = booleanPreferencesKey("trailer_allow_4k")
     private val subtitlesEnabledKey = booleanPreferencesKey("trailer_subtitles_enabled")
-    private val continueFromHomeKey = booleanPreferencesKey("trailer_continue_from_home")
 
     val settings: Flow<TrailerSettings> = profileManager.activeProfileId.flatMapLatest { pid ->
         factory.get(pid, FEATURE).data.map { prefs ->
             TrailerSettings(
-                enabled = prefs[enabledKey] ?: false,
+                enabled = prefs[enabledKey] ?: true,
                 delaySeconds = prefs[delaySecondsKey] ?: 7,
-                source = TrailerSource.fromKey(prefs[sourceKey]),
                 playInBackground = prefs[playInBackgroundKey] ?: false,
                 pauseOnScroll = prefs[pauseOnScrollKey] ?: true,
-                subtitlesEnabled = prefs[subtitlesEnabledKey] ?: false,
-                continueFromHome = prefs[continueFromHomeKey] ?: false
+                allow4k = prefs[allow4kKey] ?: default4kTrailers,
+                subtitlesEnabled = prefs[subtitlesEnabledKey] ?: false
             )
         }
     }
@@ -53,10 +56,6 @@ class TrailerSettingsDataStore @Inject constructor(
         store().edit { it[delaySecondsKey] = seconds }
     }
 
-    suspend fun setSource(source: TrailerSource) {
-        store().edit { it[sourceKey] = source.name }
-    }
-
     suspend fun setPlayInBackground(enabled: Boolean) {
         store().edit { it[playInBackgroundKey] = enabled }
     }
@@ -65,34 +64,20 @@ class TrailerSettingsDataStore @Inject constructor(
         store().edit { it[pauseOnScrollKey] = enabled }
     }
 
-    suspend fun setSubtitlesEnabled(enabled: Boolean) {
-        store().edit { it[subtitlesEnabledKey] = enabled }
+    suspend fun setAllow4k(enabled: Boolean) {
+        store().edit { it[allow4kKey] = enabled }
     }
 
-    suspend fun setContinueFromHome(enabled: Boolean) {
-        store().edit { it[continueFromHomeKey] = enabled }
+    suspend fun setSubtitlesEnabled(enabled: Boolean) {
+        store().edit { it[subtitlesEnabledKey] = enabled }
     }
 }
 
 data class TrailerSettings(
-    val enabled: Boolean = false,
+    val enabled: Boolean = true,
     val delaySeconds: Int = 7,
-    val source: TrailerSource = TrailerSource.YOUTUBE,
     val playInBackground: Boolean = false,
     val pauseOnScroll: Boolean = true,
-    val subtitlesEnabled: Boolean = false,
-    /** A Home trailer playing when its title is opened goes on playing on the details page. */
-    val continueFromHome: Boolean = false
+    val allow4k: Boolean = true,
+    val subtitlesEnabled: Boolean = false
 )
-
-/** Which source resolves hero/detail trailers. YOUTUBE is the default; IMDB is opt-in. */
-enum class TrailerSource {
-    YOUTUBE,
-    IMDB;
-
-    companion object {
-        fun fromKey(raw: String?): TrailerSource =
-            values().firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: YOUTUBE
-    }
-}
-

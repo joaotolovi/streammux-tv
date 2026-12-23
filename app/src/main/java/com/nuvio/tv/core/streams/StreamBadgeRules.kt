@@ -4,7 +4,6 @@ import com.nuvio.tv.domain.model.Stream
 import com.nuvio.tv.domain.model.StreamBadge
 import java.util.regex.Pattern
 import java.util.regex.Matcher
-import java.util.concurrent.atomic.AtomicReference
 import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
@@ -201,16 +200,6 @@ internal object StreamBadgeRulesParser {
 internal object StreamBadgeMatcher {
     private const val MAX_BINGE_GROUP_LENGTH = 1024
     private val WHITESPACE_PATTERN = Regex("\\s+")
-    private val lastCompiled = AtomicReference<Pair<StreamBadgeRules, List<CompiledStreamBadgeFilter>>?>(null)
-
-    fun compileCached(rules: StreamBadgeRules): List<CompiledStreamBadgeFilter> {
-        lastCompiled.get()?.let { (source, compiled) ->
-            if (source == rules) return compiled
-        }
-        val compiled = compile(rules)
-        lastCompiled.set(rules to compiled)
-        return compiled
-    }
 
     fun compile(rules: StreamBadgeRules): List<CompiledStreamBadgeFilter> {
         if (!rules.hasImport) return emptyList()
@@ -286,7 +275,7 @@ internal object StreamBadgeMatcher {
                 if (key !in matched) matched[key] = filter.badge
             }
         }
-        return mostExactDts(matched.values.toList())
+        return matched.values.toList()
     }
 
     /**
@@ -321,24 +310,8 @@ internal object StreamBadgeMatcher {
                 if (key !in matched) matched[key] = filter.badge
             }
         }
-        return mostExactDts(matched.values.toList())
+        return matched.values.toList()
     }
-
-    /** A pack's DTS rule may also match inside "DTS-HD MA": next to a more exact DTS badge it is left out. */
-    internal fun mostExactDts(badges: List<StreamBadge>): List<StreamBadge> {
-        if (badges.size < 2) return badges
-        fun key(b: StreamBadge) = b.name.lowercase().filter { it.isLetterOrDigit() }
-        val keys = badges.map(::key)
-        val ma = keys.any { it.startsWith("dtsx") || it.contains("dtshdma") || it.contains("masteraudio") || it == "dtsma" }
-        val hd = keys.any { it.startsWith("dtshd") || it.startsWith("dtsx") }
-        if (!ma && !hd) return badges
-        return badges.filterNot { b ->
-            val k = key(b)
-            k in PLAIN_DTS || (ma && k == "dtshd")
-        }
-    }
-
-    private val PLAIN_DTS = setOf("dts", "dtsaudio", "dtsdigitalsurround")
 
     fun matchedBadgesPooled(
         stream: Stream,
@@ -378,7 +351,7 @@ internal object StreamBadgeMatcher {
         }
 
         return when {
-            matched != null -> mostExactDts(matched!!.values.toList())
+            matched != null -> matched!!.values.toList()
             firstMatch != null -> listOf(firstMatch!!)
             else -> emptyList()
         }
@@ -454,11 +427,9 @@ internal object StreamBadgeMatcher {
             parsed?.channels?.joinToString(" "),
             parsed?.hdr?.joinToString(" "),
             parsed?.group,
-            stream.addonName,
-            stream.serverAudioChannels
+            stream.addonName
         )
             .map { it.replace(WHITESPACE_PATTERN, " ").trim() }
-            .withServerChannels(stream.serverAudioChannels)
             .filter { it.isNotBlank() }
             .distinct()
 
@@ -468,20 +439,6 @@ internal object StreamBadgeMatcher {
             candidates + candidates.joinToString(" ")
         }
     }
-
-    /** On a media server's row the channels the server reports replace any the file name or other text claims. */
-    private fun List<String>.withServerChannels(layout: String?): List<String> {
-        if (layout.isNullOrBlank()) return this
-        return map { serverChannelTokens(it, layout) }
-    }
-
-    internal fun serverChannelTokens(text: String, layout: String): String =
-        RELEASE_CHANNELS.replace(text) { layout }
-
-    // DV profile numbers ("DV P8.1", "Profile 8.1") are not channels.
-    private val RELEASE_CHANNELS = Regex(
-        """(?<!\d)(?<!\d[.])(?<![^a-zA-Z][pP])(?<!^[pP])(?<!(?i:profile)[ ._])[1-9][ ._][01](?:[ ._][0-9](?![0-9]))?(?![0-9])|(?<![0-9a-zA-Z])[1-9](?i:ch)\b|\b(?i:stereo|mono)\b"""
-    )
 }
 
 class CompiledStreamBadgeFilter(

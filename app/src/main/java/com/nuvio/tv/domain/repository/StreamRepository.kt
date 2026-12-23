@@ -7,25 +7,8 @@ import com.nuvio.tv.domain.model.Stream
 import kotlinx.coroutines.flow.Flow
 
 interface StreamRepository {
-    /** Opt-in pre-Play search. Implementations must keep work owned by the collector. */
-    fun getStreamsForPrefetch(
-        type: String, videoId: String, season: Int?, episode: Int?
-    ): Flow<NetworkResult<List<AddonStreams>>> = kotlinx.coroutines.flow.emptyFlow()
-
     /** Suspends local plugin work while playback owns the device, then resumes the same search. */
     fun setLocalPluginSearchPaused(paused: Boolean)
-
-    /** Drops finished source searches already past their reuse limit; returns how many went. */
-    fun dropStaleSearches(): Int = 0
-
-    /** Ends next-episode plugin searches, which run through a playback pause, once their episode has started or playback ends. */
-    fun stopNextEpisodePluginSearches() {}
-
-    /** Every add-on and server of the running search has answered; only local plugins are still out (or paused). */
-    fun sourcesAnsweredExceptPlugins(type: String, videoId: String, season: Int?, episode: Int?): Boolean = false
-
-    /** A built-in Usenet search for this title ended at or after [sinceElapsedMs] (elapsed realtime) and none is running. */
-    fun builtInUsenetAnswered(type: String, videoId: String, season: Int?, episode: Int?, sinceElapsedMs: Long): Boolean = true
 
     /**
      * Fetches streams from all installed addons for a given video ID

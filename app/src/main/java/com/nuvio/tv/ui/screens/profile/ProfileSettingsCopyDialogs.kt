@@ -6,11 +6,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -21,8 +19,6 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -35,11 +31,7 @@ import androidx.tv.material3.Text
 import com.nuvio.tv.R
 import com.nuvio.tv.domain.model.UserProfile
 import com.nuvio.tv.ui.components.NuvioDialog
-import com.nuvio.tv.ui.components.originalLookTab
 import com.nuvio.tv.ui.theme.NuvioTheme
-import com.nuvio.tv.ui.v2.components.ArcLook
-import com.nuvio.tv.ui.v2.components.arcControlFocusContent
-import com.nuvio.tv.ui.v2.components.arcLook
 
 @Composable
 internal fun ProfileSettingsSourceDialog(
@@ -71,15 +63,13 @@ internal fun ProfileSettingsSourceDialog(
         onDismiss = onDismiss,
         title = stringResource(R.string.profile_copy_settings_setup_title),
         subtitle = stringResource(R.string.profile_copy_settings_setup_subtitle),
-        width = 520.dp,
-        solidWithoutBlur = true
+        width = 520.dp
     ) {
         LazyColumn(
-            contentPadding = PaddingValues(vertical = NuvioTheme.spacing.sm),
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(
-                    max = NuvioTheme.spacing.lg + NuvioTheme.sizes.buttons.defaultHeight * 2 +
+                    max = NuvioTheme.sizes.buttons.defaultHeight * 2 +
                         NuvioTheme.spacing.sm
                 ),
             state = listState,
@@ -185,8 +175,7 @@ internal fun CopyProfileSettingsDialog(
         onDismiss = { if (!isCopying) onDismiss() },
         title = stringResource(R.string.profile_copy_settings_title, targetProfile.name),
         subtitle = stringResource(R.string.profile_copy_settings_subtitle),
-        width = 560.dp,
-        solidWithoutBlur = true
+        width = 560.dp
     ) {
         Text(
             text = stringResource(R.string.profile_copy_settings_from),
@@ -194,11 +183,10 @@ internal fun CopyProfileSettingsDialog(
             fontWeight = FontWeight.SemiBold
         )
         LazyColumn(
-            contentPadding = PaddingValues(vertical = NuvioTheme.spacing.sm),
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(
-                    max = NuvioTheme.spacing.lg + NuvioTheme.sizes.buttons.defaultHeight * 2 +
+                    max = NuvioTheme.sizes.buttons.defaultHeight * 2 +
                         NuvioTheme.spacing.sm
                 ),
             verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.sm)
@@ -279,46 +267,6 @@ private fun SourceProfileButton(
     enabled: Boolean = true,
     onClick: () -> Unit
 ) {
-    if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) {
-        com.nuvio.tv.ui.v2.components.NuvioActionPill(
-            onClick = onClick,
-            modifier = modifier.fillMaxWidth(),
-            enabled = enabled,
-            containerColor = if (selected) NuvioTheme.colors.Secondary.copy(alpha = 0.24f) else null
-        ) {
-            Text(
-                text = text,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        return
-    }
-    if (arcLook() != ArcLook.STANDARD) {
-        var focused by remember { mutableStateOf(false) }
-        Button(
-            onClick = onClick,
-            enabled = enabled,
-            modifier = modifier.fillMaxWidth()
-                .onFocusChanged { focused = it.isFocused }
-                .originalLookTab(focused, selected, CircleShape, NuvioTheme.colors.BackgroundCard),
-            shape = ButtonDefaults.shape(CircleShape),
-            colors = ButtonDefaults.colors(
-                containerColor = Color.Transparent,
-                focusedContainerColor = Color.Transparent,
-                disabledContainerColor = Color.Transparent,
-                contentColor = NuvioTheme.colors.TextPrimary,
-                focusedContentColor = arcControlFocusContent(NuvioTheme.colors.TextPrimary)
-            )
-        ) {
-            Text(
-                text = text,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        return
-    }
     Button(
         onClick = onClick,
         enabled = enabled,

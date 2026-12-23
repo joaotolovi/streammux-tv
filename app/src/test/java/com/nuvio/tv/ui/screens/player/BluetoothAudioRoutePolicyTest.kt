@@ -17,9 +17,6 @@ import java.nio.ByteBuffer
 /**
  * Bluetooth media policy mirrors Media3 1.8.0 AudioCapabilities:
  * when the route is Bluetooth, encoded passthrough is rejected and PCM decode is forced.
- *
- * PlaybackSpeedAwareAudioSink's first constructor parameter is named delegate;
- * the named arguments below use that name.
  */
 class BluetoothAudioRoutePolicyTest {
 
@@ -260,51 +257,6 @@ class BluetoothAudioRoutePolicyTest {
 
         val shouldKeepPlaying = playWhenReady && !userPausedManually
         assertFalse(shouldKeepPlaying)
-    }
-
-    @Test
-    fun `surround AAC steps away from MediaCodec only while it is converted to Dolby Digital`() {
-        val sink = PlaybackSpeedAwareAudioSink(
-            sink = AlwaysSupportedDelegateSink(),
-            initialForcePcm = false,
-            forcePcmForBluetooth = false
-        )
-        val surroundAac = mime(MimeTypes.AUDIO_AAC).buildUpon()
-            .setCodecs("mp4a.40.2")
-            .setInitializationData(listOf(byteArrayOf(0x11, 0xB0.toByte())))
-            .build()
-        val stereoAac = surroundAac.buildUpon().setChannelCount(2).build()
-        assertFalse(sink.isSurroundTranscodedToAc3(surroundAac))
-        sink.setAc3TranscodeMimes(setOf(MimeTypes.AUDIO_AAC))
-        assertTrue(sink.isSurroundTranscodedToAc3(surroundAac))
-        assertFalse(sink.isSurroundTranscodedToAc3(stereoAac))
-        assertFalse(sink.isSurroundTranscodedToAc3(surroundAac.buildUpon().setChannelCount(Format.NO_VALUE).build()))
-        assertFalse(sink.isSurroundTranscodedToAc3(surroundAac.buildUpon().setCryptoType(C.CRYPTO_TYPE_FRAMEWORK).build()))
-        assertFalse(sink.isSurroundTranscodedToAc3(surroundAac.buildUpon().setCodecs("mp4a.40.42").build()))
-        assertFalse(sink.isSurroundTranscodedToAc3(surroundAac.buildUpon().setInitializationData(emptyList()).build()))
-        assertFalse(sink.isSurroundTranscodedToAc3(mime(MimeTypes.AUDIO_E_AC3)))
-        sink.setAc3TranscodeMimes(emptySet())
-        assertFalse(sink.isSurroundTranscodedToAc3(surroundAac))
-    }
-
-    @Test
-    fun `surround FLAC and Opus step away from MediaCodec only while they are converted to Dolby Digital`() {
-        val sink = PlaybackSpeedAwareAudioSink(
-            sink = AlwaysSupportedDelegateSink(),
-            initialForcePcm = false,
-            forcePcmForBluetooth = false
-        )
-        val header = listOf(byteArrayOf(0x10, 0x00))
-        val flac = mime(MimeTypes.AUDIO_FLAC).buildUpon().setInitializationData(header).build()
-        val opus = mime(MimeTypes.AUDIO_OPUS).buildUpon().setInitializationData(header).build()
-        assertFalse(sink.isSurroundTranscodedToAc3(flac))
-        assertFalse(sink.isSurroundTranscodedToAc3(opus))
-        sink.setAc3TranscodeMimes(setOf(MimeTypes.AUDIO_AAC, MimeTypes.AUDIO_FLAC, MimeTypes.AUDIO_OPUS))
-        assertTrue(sink.isSurroundTranscodedToAc3(flac))
-        assertTrue(sink.isSurroundTranscodedToAc3(opus))
-        assertFalse(sink.isSurroundTranscodedToAc3(flac.buildUpon().setChannelCount(2).build()))
-        assertFalse(sink.isSurroundTranscodedToAc3(opus.buildUpon().setChannelCount(2).build()))
-        assertFalse(sink.isSurroundTranscodedToAc3(mime(MimeTypes.AUDIO_VORBIS).buildUpon().setInitializationData(header).build()))
     }
 
     private fun mime(sampleMimeType: String): Format {

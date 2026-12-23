@@ -67,12 +67,8 @@ class SimklSyncRepositoryStorageTest {
         var saveSnapshotCalls = 0
         var savePlaybackCalls = 0
         var clearPlaybackCalls = 0
-        var loadCalls = 0
 
-        override suspend fun load(profileId: Int): String? {
-            loadCalls++
-            return snapshots[profileId]
-        }
+        override suspend fun load(profileId: Int): String? = snapshots[profileId]
 
         override suspend fun save(profileId: Int, payload: String) {
             saveSnapshotCalls++
@@ -160,8 +156,6 @@ class SimklSyncRepositoryStorageTest {
     ) {
         val auth = mockk<SimklAuthStorage> {
             every { state } returns MutableStateFlow(SimklAuthState(isAuthenticated = true))
-            every { currentScope() } returns SimklAuthScope(profileId = 1, generation = 0L)
-            every { isCurrent(any()) } returns true
         }
         val settings = mockk<TraktSettingsDataStore> {
             every { simklRewatchMode } returns MutableStateFlow(SimklRewatchMode.OFF)
@@ -435,51 +429,6 @@ class SimklSyncRepositoryStorageTest {
         assertNull(syncStore.value[snapshotKey])
     }
 
-    @Test
-    fun `a check that finds nothing new keeps the library on disk and remembers the check`() = runTest {
-        val storage = FakeSimklSyncStorage()
-        val activeProfile = MutableStateFlow(1)
-        val profileManager = mockk<ProfileManager> { every { activeProfileId } returns activeProfile }
-        val engine = mockk<SimklSyncEngine>()
-        io.mockk.coEvery { engine.synchronize(any()) } answers {
-            firstArg<SimklSyncSnapshot>().copy(watermark = "w2", lastCheckedAtEpochMs = 123L)
-        }
-        val authStorage = mockk<SimklAuthStorage>(relaxed = true) {
-            every { state } returns MutableStateFlow(SimklAuthState(isAuthenticated = true))
-            every { currentScope() } returns SimklAuthScope(profileId = 1, generation = 0L)
-            every { isCurrent(any()) } returns true
-        }
-        val entries = (1..300).map { i ->
-            SimklLibraryEntry(
-                mediaType = SimklMediaType.MOVIES,
-                movie = SimklMedia(title = "Movie $i", ids = mapOf("imdb" to JsonPrimitive("tt$i")))
-            )
-        }
-        storage.snapshots[1] = json.encodeToString(
-            SimklSyncSnapshot(isInitialized = true, watermark = "w1", entries = entries, storageRevision = "r1")
-        )
-        val library = storage.snapshots[1]
-        fun repository() = SimklSyncRepository(
-            engine = engine,
-            storage = storage,
-            authRepository = mockk(relaxed = true),
-            authStorage = authStorage,
-            profileManager = profileManager,
-            settingsDataStore = settingsStore()
-        )
-        repository().also { it.refresh(com.nuvio.tv.core.tracking.TrackingRefreshIntent.USER_INITIATED) }
-
-        assertEquals(0, storage.saveSnapshotCalls)
-        assertEquals(library, storage.snapshots[1])
-
-        val restarted = repository()
-        restarted.ensureLoaded()
-        val loaded = restarted.state.value.snapshot
-        assertEquals(300, loaded.entries.size)
-        assertEquals("w2", loaded.watermark)
-        assertEquals(123L, loaded.lastCheckedAtEpochMs)
-    }
-
     private class RecordingPreferencesDataStore(
         private val name: String,
         initial: Preferences = emptyPreferences(),
@@ -517,110 +466,5 @@ class SimklSyncRepositoryStorageTest {
         } catch (_: IOException) {
             Unit
         }
-    }
-
-    @Test
-    fun `signed out, the saved Simkl history is not read, and it is once signed in`() = runTest {
-        val storage = FakeSimklSyncStorage()
-        storage.snapshots[1] = json.encodeToString(SimklSyncSnapshot(isInitialized = true, watermark = "w1"))
-        val activeProfile = MutableStateFlow(1)
-        val profileManager = mockk<ProfileManager> { every { activeProfileId } returns activeProfile }
-        val authState = MutableStateFlow(SimklAuthState(isAuthenticated = false))
-        val authStorage = mockk<SimklAuthStorage>(relaxed = true) {
-            every { state } returns authState
-            every { currentScope() } returns SimklAuthScope(profileId = 1, generation = 0L)
-        }
-        val repository = SimklSyncRepository(
-            engine = mockk(relaxed = true),
-            storage = storage,
-            authRepository = mockk(relaxed = true),
-            authStorage = authStorage,
-            profileManager = profileManager,
-            settingsDataStore = settingsStore()
-        )
-
-        repository.ensureLoaded()
-        assertEquals(0, storage.loadCalls)
-        assertEquals(null, repository.state.value.snapshot.watermark)
-
-        authState.value = SimklAuthState(isAuthenticated = true)
-        repository.ensureLoaded()
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-            kotlinx.coroutines.withTimeout(5_000) {
-                while (repository.state.value.snapshot.watermark != "w1") kotlinx.coroutines.delay(10)
-            }
-        }
-        assertTrue(storage.loadCalls >= 1)
-    }
-
-    @Test
-    fun `before the sign-in state belongs to the profile the history is read as before`() = runTest {
-        val storage = FakeSimklSyncStorage()
-        storage.snapshots[2] = json.encodeToString(SimklSyncSnapshot(isInitialized = true, watermark = "w2"))
-        val activeProfile = MutableStateFlow(2)
-        val profileManager = mockk<ProfileManager> { every { activeProfileId } returns activeProfile }
-        val authStorage = mockk<SimklAuthStorage>(relaxed = true) {
-            every { state } returns MutableStateFlow(SimklAuthState(isAuthenticated = false))
-            every { currentScope() } returns SimklAuthScope(profileId = 1, generation = 0L)
-        }
-        val repository = SimklSyncRepository(
-            engine = mockk(relaxed = true),
-            storage = storage,
-            authRepository = mockk(relaxed = true),
-            authStorage = authStorage,
-            profileManager = profileManager,
-            settingsDataStore = settingsStore()
-        )
-
-        repository.ensureLoaded()
-
-        assertEquals("w2", repository.state.value.snapshot.watermark)
-    }
-
-    @Test
-    fun `a sync right after a profile switch waits for that profile's sign-in and never saves another account's history`() = runTest {
-        val storage = FakeSimklSyncStorage()
-        storage.snapshots[2] = json.encodeToString(SimklSyncSnapshot(isInitialized = true, watermark = "mine"))
-        val activeProfile = MutableStateFlow(2)
-        val profileManager = mockk<ProfileManager> { every { activeProfileId } returns activeProfile }
-        var scope = SimklAuthScope(profileId = 1, generation = 0L)
-        val authStorage = mockk<SimklAuthStorage>(relaxed = true) {
-            every { state } returns MutableStateFlow(SimklAuthState(isAuthenticated = true))
-            every { currentScope() } answers { scope }
-            every { isCurrent(any()) } answers { firstArg<SimklAuthScope>() == scope }
-        }
-        val engine = mockk<SimklSyncEngine>()
-        io.mockk.coEvery { engine.synchronize(any()) } answers {
-            firstArg<SimklSyncSnapshot>().copy(watermark = "other account", lastCheckedAtEpochMs = 1L)
-        }
-        val repository = SimklSyncRepository(
-            engine = engine,
-            storage = storage,
-            authRepository = mockk(relaxed = true),
-            authStorage = authStorage,
-            profileManager = profileManager,
-            settingsDataStore = settingsStore()
-        )
-        repository.ensureLoaded()
-
-        repository.refresh(com.nuvio.tv.core.tracking.TrackingRefreshIntent.USER_INITIATED)
-        io.mockk.coVerify(exactly = 0) { engine.synchronize(any()) }
-        assertEquals(0, storage.saveSnapshotCalls + storage.savePlaybackCalls)
-
-        io.mockk.coEvery { engine.synchronize(any()) } answers {
-            scope = SimklAuthScope(profileId = 1, generation = 1L)
-            firstArg<SimklSyncSnapshot>().copy(watermark = "other account", lastCheckedAtEpochMs = 1L)
-        }
-        scope = SimklAuthScope(profileId = 2, generation = 0L)
-        repository.refresh(com.nuvio.tv.core.tracking.TrackingRefreshIntent.USER_INITIATED)
-        assertEquals(0, storage.saveSnapshotCalls + storage.savePlaybackCalls)
-        assertEquals("mine", repository.state.value.snapshot.watermark)
-
-        io.mockk.coEvery { engine.synchronize(any()) } answers {
-            firstArg<SimklSyncSnapshot>().copy(watermark = "w3", lastCheckedAtEpochMs = 2L)
-        }
-        scope = SimklAuthScope(profileId = 2, generation = 0L)
-        repository.refresh(com.nuvio.tv.core.tracking.TrackingRefreshIntent.USER_INITIATED)
-        assertEquals("w3", repository.state.value.snapshot.watermark)
     }
 }

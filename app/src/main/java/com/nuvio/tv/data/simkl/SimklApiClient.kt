@@ -21,9 +21,6 @@ enum class SimklHttpMethod {
 enum class SimklRetryPolicy {
     TRANSIENT_FAILURES,
     SYNC_WRITE,
-
-    /** A write someone is waiting on: one retry, so a dead network is reported in seconds. */
-    INTERACTIVE,
     NEVER
 }
 
@@ -115,11 +112,7 @@ class SimklApiClient(
                 null
             }
             val token = requestAuthorization?.accessToken
-            val maxAttempts = when (request.retryPolicy) {
-                SimklRetryPolicy.NEVER -> 1
-                SimklRetryPolicy.INTERACTIVE -> INTERACTIVE_ATTEMPTS
-                else -> MAX_ATTEMPTS
-            }
+            val maxAttempts = if (request.retryPolicy == SimklRetryPolicy.NEVER) 1 else MAX_ATTEMPTS
             var syncWriteLockRetried = false
             repeat(maxAttempts) { attempt ->
                 val response = try {
@@ -153,8 +146,7 @@ class SimklApiClient(
                     )
                 }
                 if (
-                    (request.retryPolicy == SimklRetryPolicy.SYNC_WRITE ||
-                        request.retryPolicy == SimklRetryPolicy.INTERACTIVE) &&
+                    request.retryPolicy == SimklRetryPolicy.SYNC_WRITE &&
                     response.status == 400 &&
                     !syncWriteLockRetried &&
                     response.errorCode(json) == "rate_limit" &&
@@ -236,7 +228,6 @@ class SimklApiClient(
         const val GET_INTERVAL_MS = 100L
         const val POST_INTERVAL_MS = 1_000L
         const val MAX_ATTEMPTS = 5
-        const val INTERACTIVE_ATTEMPTS = 2
         const val SYNC_WRITE_LOCK_RETRY_DELAY_MS = 3_000L
         const val RETRY_JITTER_BOUND_MS = 1_000L
     }

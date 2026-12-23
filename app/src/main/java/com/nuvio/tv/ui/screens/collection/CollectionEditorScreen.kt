@@ -1,7 +1,5 @@
 package com.nuvio.tv.ui.screens.collection
 
-import com.nuvio.tv.ui.v2.components.ArcOwnCard
-import com.nuvio.tv.ui.v2.components.ArcOwnButton
 import com.nuvio.tv.ui.theme.NuvioTheme
 
 import androidx.activity.compose.BackHandler
@@ -194,18 +192,6 @@ fun CollectionEditorScreen(
         return
     }
 
-    uiState.genreFolders?.let { genreFolders ->
-        BackHandler { viewModel.hideGenreFolders() }
-        GenreFoldersContent(
-            state = genreFolders,
-            onSelectLibrary = viewModel::selectGenreFolderLibrary,
-            onSelectSort = viewModel::selectGenreFolderSort,
-            onToggleGenre = viewModel::toggleGenreFolderGenre,
-            onCreate = viewModel::createGenreFolders
-        )
-        return
-    }
-
     if (uiState.showFolderEditor) {
         FolderEditorContent(
             viewModel = viewModel,
@@ -300,7 +286,7 @@ fun CollectionEditorScreen(
                 )
                 Spacer(modifier = Modifier.height(NuvioTheme.spacing.lg))
 
-                ArcOwnCard(
+                Card(
                     onClick = { viewModel.setPinToTop(!uiState.pinToTop) },
                     modifier = Modifier
                         .fillMaxWidth()
@@ -309,17 +295,19 @@ fun CollectionEditorScreen(
                             role = Role.Switch
                             toggleableState = if (uiState.pinToTop) ToggleableState.On else ToggleableState.Off
                         },
-                    rest = NuvioTheme.colors.BackgroundCard,
-                    focusedRest = NuvioTheme.colors.FocusBackground,
+                    colors = CardDefaults.colors(
+                        containerColor = NuvioTheme.colors.BackgroundCard,
+                        focusedContainerColor = NuvioTheme.colors.FocusBackground
+                    ),
                     border = CardDefaults.border(
                         focusedBorder = Border(
                             border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
                             shape = RoundedCornerShape(NuvioTheme.radii.md)
                         )
                     ),
-                    shape = RoundedCornerShape(NuvioTheme.radii.md),
-                    scale = 1.02f
-                ) { focusedInk ->
+                    shape = CardDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)),
+                    scale = CardDefaults.scale(focusedScale = 1.02f)
+                ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -331,13 +319,13 @@ fun CollectionEditorScreen(
                             Text(
                                 text = stringResource(R.string.collections_editor_pin_above),
                                 style = MaterialTheme.typography.titleMedium.copy(textDirection = TextDirection.Content),
-                                color = focusedInk ?: NuvioTheme.colors.TextPrimary,
+                                color = NuvioTheme.colors.TextPrimary,
                             )
                             Spacer(modifier = Modifier.height(NuvioTheme.spacing.xs))
                             Text(
                                 text = stringResource(R.string.collections_editor_pin_above_desc),
                                 style = MaterialTheme.typography.bodySmall,
-                                color = focusedInk ?: NuvioTheme.colors.TextSecondary
+                                color = NuvioTheme.colors.TextSecondary
                             )
                         }
                         Spacer(modifier = Modifier.width(NuvioTheme.spacing.md))
@@ -355,7 +343,7 @@ fun CollectionEditorScreen(
                 }
                 Spacer(modifier = Modifier.height(NuvioTheme.spacing.lg))
 
-                ArcOwnCard(
+                Card(
                     onClick = { viewModel.setFocusGlowEnabled(!uiState.focusGlowEnabled) },
                     modifier = Modifier
                         .fillMaxWidth()
@@ -364,17 +352,19 @@ fun CollectionEditorScreen(
                             role = Role.Switch
                             toggleableState = if (uiState.focusGlowEnabled) ToggleableState.On else ToggleableState.Off
                         },
-                    rest = NuvioTheme.colors.BackgroundCard,
-                    focusedRest = NuvioTheme.colors.FocusBackground,
+                    colors = CardDefaults.colors(
+                        containerColor = NuvioTheme.colors.BackgroundCard,
+                        focusedContainerColor = NuvioTheme.colors.FocusBackground
+                    ),
                     border = CardDefaults.border(
                         focusedBorder = Border(
                             border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
                             shape = RoundedCornerShape(NuvioTheme.radii.md)
                         )
                     ),
-                    shape = RoundedCornerShape(NuvioTheme.radii.md),
-                    scale = 1.02f
-                ) { focusedInk ->
+                    shape = CardDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)),
+                    scale = CardDefaults.scale(focusedScale = 1.02f)
+                ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -386,13 +376,13 @@ fun CollectionEditorScreen(
                             Text(
                                 text = stringResource(R.string.collections_editor_focus_glow),
                                 style = MaterialTheme.typography.titleMedium.copy(textDirection = TextDirection.Content),
-                                color = focusedInk ?: NuvioTheme.colors.TextPrimary,
+                                color = NuvioTheme.colors.TextPrimary,
                             )
                             Spacer(modifier = Modifier.height(NuvioTheme.spacing.xs))
                             Text(
                                 text = stringResource(R.string.collections_editor_focus_glow_desc),
                                 style = MaterialTheme.typography.bodySmall,
-                                color = focusedInk ?: NuvioTheme.colors.TextSecondary
+                                color = NuvioTheme.colors.TextSecondary
                             )
                         }
                         Spacer(modifier = Modifier.width(NuvioTheme.spacing.md))
@@ -472,7 +462,7 @@ fun CollectionEditorScreen(
                 Spacer(modifier = Modifier.height(NuvioTheme.spacing.md))
 
             if (uiState.viewMode == FolderViewMode.TABBED_GRID) {
-                    ArcOwnCard(
+                    Card(
                         onClick = { viewModel.setShowAllTab(!uiState.showAllTab) },
                         modifier = Modifier
                             .fillMaxWidth()
@@ -487,17 +477,19 @@ fun CollectionEditorScreen(
                                 role = Role.Switch
                                 toggleableState = if (uiState.showAllTab) ToggleableState.On else ToggleableState.Off
                             },
-                        rest = NuvioTheme.colors.BackgroundCard,
-                        focusedRest = NuvioTheme.colors.FocusBackground,
+                        colors = CardDefaults.colors(
+                            containerColor = NuvioTheme.colors.BackgroundCard,
+                            focusedContainerColor = NuvioTheme.colors.FocusBackground
+                        ),
                         border = CardDefaults.border(
                             focusedBorder = Border(
                                 border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
                                 shape = RoundedCornerShape(NuvioTheme.radii.md)
                             )
                         ),
-                        shape = RoundedCornerShape(NuvioTheme.radii.md),
-                        scale = 1.02f
-                    ) { focusedInk ->
+                        shape = CardDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)),
+                        scale = CardDefaults.scale(focusedScale = 1.02f)
+                    ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -509,13 +501,13 @@ fun CollectionEditorScreen(
                                 Text(
                                     text = stringResource(R.string.collections_editor_show_all_tab),
                                     style = MaterialTheme.typography.titleMedium.copy(textDirection = TextDirection.Content),
-                                    color = focusedInk ?: NuvioTheme.colors.TextPrimary,
+                                    color = NuvioTheme.colors.TextPrimary,
                                 )
                                 Spacer(modifier = Modifier.height(NuvioTheme.spacing.xs))
                                 Text(
                                     text = stringResource(R.string.collections_editor_show_all_tab_desc),
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = focusedInk ?: NuvioTheme.colors.TextSecondary
+                                    color = NuvioTheme.colors.TextSecondary
                                 )
                             }
                             Spacer(modifier = Modifier.width(NuvioTheme.spacing.md))
@@ -558,14 +550,12 @@ fun CollectionEditorScreen(
             }
         },
         footer = {
-            val showGenreFolders = genreFolderLibraries(uiState.availableCatalogs).isNotEmpty()
-            Row(
+            Box(
                 modifier = Modifier.padding(
                     start = NuvioTheme.spacing.sm,
                     end = NuvioTheme.spacing.sm,
                     top = if (uiState.folders.isEmpty()) NuvioTheme.spacing.xs else NuvioTheme.spacing.lg
-                ),
-                horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md)
+                )
             ) {
                 NuvioButton(
                     onClick = {
@@ -578,7 +568,7 @@ fun CollectionEditorScreen(
                         .focusRequester(addFolderFocusRequester)
                         .focusProperties {
                             left = FocusRequester.Cancel
-                            if (!showGenreFolders) right = FocusRequester.Cancel
+                            right = FocusRequester.Cancel
                             if (singleFolderEditRequester != null) {
                                 up = singleFolderEditRequester
                             }
@@ -587,24 +577,6 @@ fun CollectionEditorScreen(
                     Icon(imageVector = Icons.Default.Add, contentDescription = null)
                     Spacer(modifier = Modifier.width(NuvioTheme.spacing.sm))
                     Text(stringResource(R.string.collections_editor_add_folder))
-                }
-                if (showGenreFolders) {
-                    NuvioButton(
-                        onClick = {
-                            lastFocusedFolderTarget = "add_folder"
-                            pendingFocusTarget = "add_folder"
-                            viewModel.showGenreFolders()
-                        },
-                        enabled = uiState.movingFolderKey == null,
-                        modifier = Modifier.focusProperties {
-                            right = FocusRequester.Cancel
-                            if (singleFolderEditRequester != null) {
-                                up = singleFolderEditRequester
-                            }
-                        }
-                    ) {
-                        Text(stringResource(R.string.collections_editor_genre_folders))
-                    }
                 }
             }
         },
@@ -819,14 +791,16 @@ private fun FolderListItem(
                         contentDescription = stringResource(R.string.cd_reorder)
                     )
                 }
-                ArcOwnButton(
+                Button(
                     onClick = onEdit,
                     enabled = actionsEnabled && !isMoving,
                     modifier = if (editFocusRequester != null) Modifier.focusRequester(editFocusRequester) else Modifier,
-                    rest = NuvioTheme.colors.BackgroundCard,
-                    ink = NuvioTheme.colors.TextSecondary,
-                    focusedRest = NuvioTheme.colors.FocusBackground,
-                    focusedInk = NuvioTheme.colors.Primary,
+                    colors = ButtonDefaults.colors(
+                        containerColor = NuvioTheme.colors.BackgroundCard,
+                        contentColor = NuvioTheme.colors.TextSecondary,
+                        focusedContainerColor = NuvioTheme.colors.FocusBackground,
+                        focusedContentColor = NuvioTheme.colors.Primary
+                    ),
                     border = ButtonDefaults.border(
                         focusedBorder = Border(
                             border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
@@ -834,18 +808,20 @@ private fun FolderListItem(
                         ),
                         focusedDisabledBorder = tvReorderDisabledFocusBorder(RoundedCornerShape(NuvioTheme.radii.md))
                     ),
-                    shape = RoundedCornerShape(NuvioTheme.radii.md)
+                    shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md))
                 ) {
                     Icon(Icons.Default.Edit, stringResource(R.string.cd_edit))
                 }
-                ArcOwnButton(
+                Button(
                     onClick = onDelete,
                     enabled = actionsEnabled && !isMoving,
                     modifier = if (deleteFocusRequester != null) Modifier.focusRequester(deleteFocusRequester) else Modifier,
-                    rest = NuvioTheme.colors.BackgroundCard,
-                    ink = NuvioTheme.colors.TextSecondary,
-                    focusedRest = NuvioTheme.colors.FocusBackground,
-                    focusedInk = NuvioTheme.colors.Error,
+                    colors = ButtonDefaults.colors(
+                        containerColor = NuvioTheme.colors.BackgroundCard,
+                        contentColor = NuvioTheme.colors.TextSecondary,
+                        focusedContainerColor = NuvioTheme.colors.FocusBackground,
+                        focusedContentColor = NuvioTheme.colors.Error
+                    ),
                     border = ButtonDefaults.border(
                         focusedBorder = Border(
                             border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
@@ -853,7 +829,7 @@ private fun FolderListItem(
                         ),
                         focusedDisabledBorder = tvReorderDisabledFocusBorder(RoundedCornerShape(NuvioTheme.radii.md))
                     ),
-                    shape = RoundedCornerShape(NuvioTheme.radii.md)
+                    shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md))
                 ) {
                     Icon(Icons.Default.Delete, stringResource(R.string.cd_delete))
                 }

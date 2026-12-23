@@ -4,11 +4,9 @@ import android.content.Context
 import android.net.ConnectivityManager
 import com.nuvio.tv.ui.screens.player.audiosync.SpeechModelActions
 import com.nuvio.tv.ui.screens.player.audiosync.SpeechModelState
-import com.nuvio.tv.ui.screens.player.audiosync.SpotConnections
 import com.nuvio.tv.ui.screens.player.audiosync.SubtitleSyncStatus
 import com.nuvio.tv.ui.screens.player.audiosync.SyncLog
 import java.io.File
-import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.atomic.AtomicBoolean
@@ -52,14 +50,6 @@ internal object AsrModel {
 
     private val downloading = AtomicBoolean(false)
 
-    /** A download was asked for and has not ended: a second press must not queue another one. */
-    private val downloadRequested = AtomicBoolean(false)
-    private val cancelRequested = AtomicBoolean(false)
-
-    /** Bytes arrived during the running download before it failed: the host works, the connection broke. */
-    @Volatile
-    private var transferStarted = false
-
     @Volatile
     private var appContext: Context? = null
 
@@ -69,19 +59,7 @@ internal object AsrModel {
         SubtitleSyncStatus.modelActions = object : SpeechModelActions {
             override fun download() {
                 val ctx = appContext ?: return
-                if (!downloadRequested.compareAndSet(false, true)) return
-                cancelRequested.set(false)
-                Thread({
-                    try {
-                        download(ctx)
-                    } finally {
-                        downloadRequested.set(false)
-                    }
-                }, "NuvioAsrModelDownload").apply { isDaemon = true }.start()
-            }
-
-            override fun cancel() {
-                if (downloadRequested.get()) cancelRequested.set(true)
+                Thread({ download(ctx) }, "NuvioAsrModelDownload").apply { isDaemon = true }.start()
             }
 
             override fun delete() {
@@ -106,10 +84,7 @@ internal object AsrModel {
         return onnxDirectory(context).takeIf { AsrModelFiles.isComplete(it, AsrModelFiles.legacy) } ?: ort
     }
 
-    /** The model is on the box and the box has the memory to run it beside a film. */
-    fun isReady(context: Context): Boolean = isDownloaded(context) && SpotConnections.canHoldSpeechModel(context)
-
-    private fun isDownloaded(context: Context): Boolean =
+    fun isReady(context: Context): Boolean =
         AsrModelFiles.isComplete(ortDirectory(context), AsrModelFiles.optimized) ||
             AsrModelFiles.isComplete(onnxDirectory(context), AsrModelFiles.legacy)
 
@@ -121,9 +96,9 @@ internal object AsrModel {
     private fun publish(context: Context, progress: Float = 0f, error: String? = null) {
         SubtitleSyncStatus.publishSpeechModel(
             SpeechModelState(
-                supported = SpotConnections.canHoldSpeechModel(context),
+                supported = true,
                 sizeMb = DOWNLOAD_MB,
-                downloaded = isDownloaded(context),
+                downloaded = isReady(context),
                 downloading = downloading.get(),
                 progress = progress,
                 error = error,
@@ -137,10 +112,6 @@ internal object AsrModel {
      */
     @Synchronized
     fun download(context: Context): Boolean {
-        if (!SpotConnections.canHoldSpeechModel(context)) {
-            publish(context)
-            return false
-        }
         if (isReady(context)) {
             publish(context)
             return true
@@ -151,25 +122,15 @@ internal object AsrModel {
             publish(context)
             val ortHost = ORT_DOWNLOAD
             val ortFailure = if (ortHost != null) {
-                transferStarted = false
-                val failure = downloadAll(context, ortDirectory(context), AsrModelFiles.optimized) { ortHost + it }
+                downloadAll(context, ortDirectory(context), AsrModelFiles.optimized) { ortHost + it }
+                    ?.also { SyncLog.w("optimized speech model unavailable ($it); downloading the upstream ONNX model") }
                     ?: return true
-                if (cancelRequested.get()) return false
-                // The mirror answered and the connection broke on the way: trying again continues
-                // this file. The larger upstream model is only for a mirror that cannot be reached.
-                if (transferStarted) {
-                    error = failure
-                    return false
-                }
-                SyncLog.w("optimized speech model unavailable ($failure); downloading the upstream ONNX model")
-                failure
             } else {
                 null
             }
             val onnxFailure = downloadAll(context, onnxDirectory(context), AsrModelFiles.legacy) {
                 ONNX_DOWNLOAD + ONNX_UPSTREAM_NAMES.getValue(it)
             } ?: return true
-            if (cancelRequested.get()) return false
             error = listOfNotNull(ortFailure, onnxFailure).joinToString("; ")
             return false
         } finally {
@@ -192,11 +153,8 @@ internal object AsrModel {
             val file = File(directory, asset.name)
             if (!file.isFile || file.length() != asset.size) {
                 val onBytes: (Long) -> Unit = { bytes ->
-                    if (cancelRequested.get()) throw IOException("cancelled")
-                    transferStarted = true
                     publish(context, progress = (doneBytes + bytes).toFloat() / totalBytes)
                 }
-                if (cancelRequested.get()) return "cancelled"
                 fetch(url(asset.name), directory, asset, onBytes)?.let { return it }
             }
             doneBytes += asset.size
@@ -210,45 +168,29 @@ internal object AsrModel {
         return try {
             var location = URL(url)
             var redirects = 0
-            // What an interrupted download left of this file is continued instead of fetched again.
-            var resumeFrom = AsrModelFiles.partialBytes(directory, asset)
             // HttpURLConnection does not follow cross-host redirects (GitHub release or Hugging Face -> CDN).
             while (true) {
                 val current = (location.openConnection() as HttpURLConnection).apply {
                     instanceFollowRedirects = false
                     connectTimeout = 15_000
                     readTimeout = 30_000
-                    if (resumeFrom > 0L) {
-                        setRequestProperty("Range", "bytes=$resumeFrom-")
-                        setRequestProperty("Accept-Encoding", "identity")
-                    }
                 }
                 connection = current
-                val code = current.responseCode
-                if (code == 416 && resumeFrom > 0L) {
-                    // The kept part does not fit the file on the host: start it again.
-                    current.disconnect()
-                    AsrModelFiles.discardPartial(directory, asset)
-                    resumeFrom = 0L
-                    continue
-                }
-                if (code !in 300..399) break
+                if (current.responseCode !in 300..399) break
                 if (++redirects > 5) return "too many redirects"
                 val next = current.getHeaderField("Location") ?: return "missing redirect location"
                 location = URL(location, next)
                 current.disconnect()
             }
             val response = checkNotNull(connection)
-            val code = response.responseCode
-            if (code != 200 && code != 206) {
+            if (response.responseCode != 200) {
+                val code = response.responseCode
                 SyncLog.w("model download HTTP $code for $url")
                 return "HTTP $code"
             }
-            // A host that ignores the range sends the whole file.
-            if (code == 200) resumeFrom = 0L
             // Size and SHA-256 are verified on the .part file before it is moved into place.
             response.inputStream.use { input ->
-                AsrModelFiles.saveVerified(input, directory, asset, resumeFrom, onBytes)
+                AsrModelFiles.saveVerified(input, directory, asset, onBytes)
             }
             null
         } catch (failure: Exception) {

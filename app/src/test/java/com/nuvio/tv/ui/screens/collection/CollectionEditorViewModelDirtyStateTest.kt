@@ -1,6 +1,5 @@
 package com.nuvio.tv.ui.screens.collection
 
-import com.nuvio.tv.data.mediaserver.ServerCatalog
 import android.content.Context
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
@@ -92,10 +91,7 @@ class CollectionEditorViewModelDirtyStateTest {
                     addonRepository = addonRepository,
                     tmdbCollectionSourceResolver = mockk<TmdbCollectionSourceResolver>(relaxed = true),
                     traktPublicListSourceResolver = mockk<TraktPublicListSourceResolver>(relaxed = true),
-                    collectionSyncService = sync,
-                    serverCatalog = mockk<ServerCatalog>(relaxed = true) {
-                        every { searchAddons } returns flowOf(emptyList())
-                    }
+                    collectionSyncService = sync
                 ) as T
             }
         })[CollectionEditorViewModel::class.java]
@@ -320,27 +316,6 @@ class CollectionEditorViewModelDirtyStateTest {
             store.updateCollection(match { it.id == "c1" && !it.pinToTop })
         }
         verify(exactly = 1) { harness.sync.triggerPush() }
-    }
-
-    @Test
-    fun `a failed write leaves the editor open with the changes still unsaved`() = runTest {
-        val store = mockk<CollectionsDataStore>(relaxed = true)
-        coEvery { store.updateCollection(any()) } throws IllegalStateException("disk full")
-        val harness = createHarness(
-            existing = Collection(id = "c1", title = "Marvel", folders = listOf(folder("f1"))),
-            store = store
-        )
-        runCurrent()
-
-        harness.vm.setTitle("Marvel films")
-        var completed = false
-        harness.vm.save { completed = true }
-        runCurrent()
-
-        assertFalse(completed)
-        assertFalse(harness.vm.uiState.value.isSaving)
-        assertTrue(harness.vm.uiState.value.hasUnsavedCollectionChanges)
-        verify(exactly = 0) { harness.sync.triggerPush() }
     }
 
     @Test

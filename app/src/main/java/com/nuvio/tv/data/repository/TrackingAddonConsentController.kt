@@ -12,9 +12,7 @@ import kotlinx.coroutines.flow.asStateFlow
 
 data class PendingTrackingAddonInstall(
     val installUrl: String,
-    val addon: Addon,
-    /** False for an ordinary addon a link asked to install: it only needs a yes, not the tracking consent. */
-    val tracking: Boolean = true
+    val addon: Addon
 )
 
 @Singleton
@@ -25,11 +23,11 @@ class TrackingAddonConsentController @Inject constructor(
     val pending: StateFlow<PendingTrackingAddonInstall?> = _pending.asStateFlow()
     private var decision: CompletableDeferred<Boolean>? = null
 
-    fun request(installUrl: String, addon: Addon, tracking: Boolean = true): Deferred<Boolean> {
+    fun request(installUrl: String, addon: Addon): Deferred<Boolean> {
         decision?.complete(false)
         val newDecision = CompletableDeferred<Boolean>()
         decision = newDecision
-        _pending.value = PendingTrackingAddonInstall(installUrl, addon, tracking)
+        _pending.value = PendingTrackingAddonInstall(installUrl, addon)
         return newDecision
     }
 

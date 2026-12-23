@@ -50,23 +50,16 @@ class DebridStreamPresentation @Inject constructor(
         }
         return groups.map { group ->
             val visibleStreams = group.streams
-                .filterNot { stream -> stream.isUnconnectedServiceStream(settings) }
+                .filterNot { stream -> stream.isInactiveResolverStream(settings) }
                 .filterNot { stream -> stream.isUncachedDebridStream() }
             val debridStreams = visibleStreams.filter { stream -> stream.isManagedDebridStream() }
-            if (debridStreams.isEmpty()) {
-                return@map group.copy(streams = visibleStreams, thumbnailCopyStreams = emptyList())
-            }
+            if (debridStreams.isEmpty()) return@map group.copy(streams = visibleStreams)
 
-            val presented = DirectDebridStreamFilter.presentWithCopies(debridStreams, settings)
-            val presentedDebridStreams = presented.shownWithFacts
+            val presentedDebridStreams = DirectDebridStreamFilter.applyPreferencesWithFacts(debridStreams, settings)
                 .map { (stream, facts) -> formatter.format(stream, settings, badgeFilters, facts) }
             val passthroughStreams = visibleStreams.filterNot { stream -> stream.isManagedDebridStream() }
 
-            group.copy(
-                streams = presentedDebridStreams + passthroughStreams,
-                thumbnailCopyStreams = presented.thumbnailCopiesWithFacts
-                    .map { (stream, facts) -> formatter.format(stream, settings, badgeFilters, facts) }
-            )
+            group.copy(streams = presentedDebridStreams + passthroughStreams)
         }
     }
 
@@ -93,9 +86,9 @@ class DebridStreamPresentation @Inject constructor(
             DebridProviders.byId(debridCacheStatus?.providerId)?.supports(DebridProviderCapability.LocalTorrentCacheCheck) == true &&
             debridCacheStatus?.state == StreamDebridCacheState.NOT_CACHED
 
-    private fun Stream.isUnconnectedServiceStream(settings: DebridSettings): Boolean {
+    private fun Stream.isInactiveResolverStream(settings: DebridSettings): Boolean {
         val streamProviderId = DebridProviders.byId(clientResolve?.service)?.id ?: return false
-        if (!isDirectDebrid()) return false
-        return !DebridProviders.isVisible(streamProviderId) || settings.apiKeyFor(streamProviderId).isBlank()
+        val activeProviderId = settings.activeResolverProviderId ?: return false
+        return isDirectDebrid() && streamProviderId != activeProviderId
     }
 }

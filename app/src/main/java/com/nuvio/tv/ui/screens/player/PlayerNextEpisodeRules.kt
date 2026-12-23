@@ -3,38 +3,12 @@ package com.nuvio.tv.ui.screens.player
 import com.nuvio.tv.data.local.NextEpisodeThresholdMode
 import com.nuvio.tv.data.repository.SkipInterval
 import com.nuvio.tv.core.util.isEpisodeReleaseAired
-import com.nuvio.tv.core.util.isServerEpisodeMissing
 import com.nuvio.tv.core.util.parseEpisodeReleaseLocalDate
 import com.nuvio.tv.domain.model.Video
 import java.time.Clock
 import java.time.LocalDate
-import kotlinx.coroutines.delay
 
 object PlayerNextEpisodeRules {
-    enum class MixCardStep { KEEP, STOP_COUNTING, HIDE }
-
-    /** Leaving the window hides the card until playback is back in it; rewinding inside the window only stops the count. */
-    fun mixCardStep(inWindow: Boolean, counting: Boolean, previousPositionMs: Long, positionMs: Long): MixCardStep = when {
-        !inWindow -> MixCardStep.HIDE
-        counting && positionMs < previousPositionMs - MIX_REWIND_TOLERANCE_MS -> MixCardStep.STOP_COUNTING
-        else -> MixCardStep.KEEP
-    }
-
-    /** Only playing time counts, so a pause or a rebuffer holds the number. */
-    suspend fun countMixDown(seconds: Int, running: () -> Boolean, onSecond: (Int) -> Unit) {
-        for (left in seconds downTo 1) {
-            onSecond(left)
-            var played = 0L
-            while (played < 1_000L) {
-                delay(MIX_COUNT_STEP_MS)
-                if (running()) played += MIX_COUNT_STEP_MS
-            }
-        }
-    }
-
-    private const val MIX_REWIND_TOLERANCE_MS = 1_500L
-    private const val MIX_COUNT_STEP_MS = 250L
-
     fun resolveNextEpisode(
         videos: List<Video>,
         currentSeason: Int?,
@@ -47,7 +21,7 @@ object PlayerNextEpisodeRules {
                 .filter { it.episode != null }
                 .sortedWith(compareBy<Video>({ it.season ?: 0 }, { it.episode ?: 0 }))
             val index = sorted.indexOfFirst { it.episode == currentEpisode }
-            return if (index < 0) null else sorted.firstPresentAfter(index)
+            return if (index < 0) null else sorted.getOrNull(index + 1)
         }
 
         val sortedEpisodes = videos
@@ -59,12 +33,8 @@ object PlayerNextEpisodeRules {
         }
         if (currentIndex < 0) return null
 
-        return sortedEpisodes.firstPresentAfter(currentIndex)
+        return sortedEpisodes.getOrNull(currentIndex + 1)
     }
-
-    /** Steps over episodes the user's media server has no file for. */
-    private fun List<Video>.firstPresentAfter(index: Int): Video? =
-        subList(index + 1, size).firstOrNull { !isServerEpisodeMissing(it.id, it.available) }
 
     fun shouldShowNextEpisodeCard(
         positionMs: Long,
@@ -88,7 +58,7 @@ object PlayerNextEpisodeRules {
             if (durationMs <= 0L) return false
 
             // Use the same post-credits detection as the skip-credits button so
-            // the next-episode card never appears over a post-credits scene.
+            // the next-episode card never appears over a known post-credits scene.
             val latestOutro = outroSegments.maxByOrNull { it.endTime }
             val postCreditsScene = latestOutro?.followingPostCreditsScene(skipIntervals, durationMs)
 
@@ -98,12 +68,15 @@ object PlayerNextEpisodeRules {
                 val userTriggerMs = userThresholdPositionMs(
                     durationMs, thresholdMode, thresholdPercent, thresholdMinutesBeforeEnd
                 )
-                // A guessed scene is only the time left after the credits, so the user's threshold decides.
-                return if (postCreditsScene.provider == "heuristic") {
-                    positionMs >= userTriggerMs
+                // A heuristic scene is only a guess: follow the user's threshold, but never
+                // before the outro ends. A known scene holds the card until it ends.
+                val isHeuristic = postCreditsScene.provider == "heuristic"
+                val earliestCardMs = if (isHeuristic) {
+                    (postCreditsScene.startTime * 1_000.0).toLong()
                 } else {
-                    positionMs >= maxOf(sceneEndMs, userTriggerMs)
+                    sceneEndMs
                 }
+                return positionMs >= maxOf(earliestCardMs, userTriggerMs)
             }
 
             val latestOutroEndMs = (outroSegments.maxOf { it.endTime } * 1_000.0).toLong()
@@ -134,8 +107,8 @@ object PlayerNextEpisodeRules {
                     }
                 }
             } else {
-                // Outro ends close to the file end: fire at the start of the last outro.
-                positionMs / 1_000.0 >= outroSegments.maxBy { it.endTime }.startTime
+                // Outro ends close to the file end — fire at earliest outro start.
+                positionMs / 1_000.0 >= outroSegments.minOf { it.startTime }
             }
         }
 

@@ -109,14 +109,13 @@ class PosterOptionsControllerWatchedTest {
         val watchedSeriesStateHolder = mockk<WatchedSeriesStateHolder>(relaxed = true) {
             every { fullyWatchedSeriesIds } returns MutableStateFlow(emptySet())
         }
-        val metaRepository = mockk<MetaRepository>(relaxed = true)
         return PosterOptionsController(
             appContext = mockk<Context>(relaxed = true),
             libraryRepository = libraryRepository,
             watchProgressRepository = watchProgressRepository,
-            metaRepository = metaRepository,
+            metaRepository = mockk<MetaRepository>(relaxed = true),
             watchedSeriesStateHolder = watchedSeriesStateHolder,
-            titleIdentity = PosterTitleIdentity(metaRepository, mockk<TmdbService>(relaxed = true)) { false }
+            tmdbService = mockk<TmdbService>(relaxed = true)
         )
     }
 

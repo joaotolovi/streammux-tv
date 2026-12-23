@@ -1,7 +1,6 @@
 package com.nuvio.tv.core.player
 
 import android.app.Activity
-import com.nuvio.tv.core.logging.redactedUrlForLog
 import android.content.Context
 import android.media.MediaExtractor
 import android.net.Uri
@@ -28,8 +27,6 @@ import java.util.Locale
  * Switches the display refresh rate to match the video frame rate for judder-free playback.
  */
 object FrameRateUtils {
-    /** Follows the "Allow 25 and 30 Hz" setting: 25 and 30 fps keep their own rate instead of 50 and 60 Hz. */
-    @Volatile var allowLowRates: Boolean = false
 
     private const val TAG = "FrameRateUtils"
     private const val SWITCH_TIMEOUT_MS = 4000L
@@ -38,11 +35,10 @@ object FrameRateUtils {
     private const val CINEMA_24_FPS = 24f
     private const val MIN_VALID_VIDEO_FPS = 10f
     private const val MAX_VALID_VIDEO_FPS = 120f
+    private const val TIMESTAMP_REORDER_MARGIN = 16
     private val NEXTLIB_HTTP_SCHEMES = setOf("http", "https")
     private val LIVE_STREAM_EXTENSIONS = listOf(".mpd", ".ism/manifest")
     private const val MKV_EXTENSION = ".mkv"
-    // Off until segments stream to the temp file: today a probe can hold 16 MB or more on the heap at start-up.
-    private const val HLS_FRAME_RATE_PROBE_ENABLED = false
     private const val HLS_PLAYLIST_MAX_BYTES = 4L * 1024 * 1024
     // fMP4 segments go through MediaExtractor timestamp sampling which needs ~50+ samples;
     // at ~16 Mbps that is ~4s of video, so 2.5MB was not enough for high-bitrate streams.
@@ -58,179 +54,20 @@ object FrameRateUtils {
     private const val TS_SYNC_BYTE = 0x47
     private const val SWITCH_POLL_INTERVAL_MS = 60L
     private const val SWITCH_REQUIRED_STABLE_POLLS = 2
-    /** Below this the reported rate is not real content; never switch the panel for it. */
-    private const val MIN_AFR_SWITCH_FPS = 20f
     private const val RESOLUTION_MATCH_MIN_SHORT_SIDE = 720
-    private const val RESOLUTION_FIT_SLACK = 1.02f
-    private const val OTHER_SIZE_SHAPE_SLACK = 0.02f
-    private const val HDR_TYPE_DOLBY_VISION = 1
-    private const val HDR_TYPE_HDR10 = 2
-    private const val HDR_TYPE_HLG = 3
-    private const val SINGLE_RATE_TEST_PROPERTY = "debug.arc.afr.singlerate"
     private val CLEAN_REFRESH_MULTIPLES = listOf(3f, 4f, 5f, 6f)
     private const val REFRESH_ERROR_SLACK = 0.0001f
-    private const val TIMESTAMP_REORDER_MARGIN = 16
 
     data class DisplayModeSwitchResult(
         val appliedMode: Display.Mode
     )
 
-    private var originalMode: DisplayModeSpec? = null
-
-    /** The mode Arc last asked for the film on screen; null when nothing was asked or the original mode is back. */
-    @Volatile var lastRequest: AfrRequest? = null
-        private set
+    private var originalModeId: Int? = null
 
     private const val FRAME_RATE_CACHE_SIZE = 64
     private val frameRateCache = object : LinkedHashMap<String, FrameRateDetection>(FRAME_RATE_CACHE_SIZE, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, FrameRateDetection>?): Boolean {
             return size > FRAME_RATE_CACHE_SIZE
-        }
-    }
-
-    // Disk persistence for the fps cache, so a cold start can switch the
-    // display mode before prepare instead of mid-prepare.
-    //  - Inert until initFrameRateCachePersistence is called (unit tests
-    //    never call it).
-    //  - Only SHA-256(key) is written; keys can embed header tokens.
-    //  - Entries expire after 30 days: a stale entry cannot be corrected
-    //    within a play.
-    //  - Writes are debounced 2 s onto one daemon thread, temp file + rename.
-    private const val PERSIST_CAP = 256
-    private const val PERSIST_TTL_MS = 30L * 24 * 60 * 60 * 1000
-    private const val PERSIST_FLUSH_DELAY_MS = 2000L
-    private const val PERSIST_FILE_NAME = "afr_fps_cache_v1.txt"
-
-    private class PersistedDetection(
-        val detection: FrameRateDetection,
-        val storedAtMs: Long
-    )
-
-    @Volatile private var persistFile: java.io.File? = null
-    private val persistFlushPending = java.util.concurrent.atomic.AtomicBoolean(false)
-    private val persistExecutor: java.util.concurrent.ScheduledExecutorService by lazy {
-        java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r ->
-            Thread(r, "AfrCachePersist").apply { isDaemon = true }
-        }
-    }
-
-    // SHA-256(cache key) -> detection + store time. Guarded by the
-    // frameRateCache lock so reader promotion, writer insertion and flush
-    // snapshots cannot interleave.
-    private val persistedCache = object : LinkedHashMap<String, PersistedDetection>(PERSIST_CAP, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, PersistedDetection>?): Boolean {
-            return size > PERSIST_CAP
-        }
-    }
-
-    /** Idempotent; call once from Application.onCreate. Loads off-thread. */
-    fun initFrameRateCachePersistence(context: android.content.Context) {
-        if (persistFile != null) return
-        val file = java.io.File(context.filesDir, PERSIST_FILE_NAME)
-        persistFile = file
-        persistExecutor.execute { loadPersistedCache(file) }
-    }
-
-    private fun hashKey(key: String): String {
-        val digest = java.security.MessageDigest.getInstance("SHA-256")
-        val bytes = digest.digest(key.toByteArray(Charsets.UTF_8))
-        val sb = StringBuilder(bytes.size * 2)
-        for (b in bytes) {
-            val v = b.toInt() and 0xFF
-            if (v < 0x10) sb.append('0')
-            sb.append(Integer.toHexString(v))
-        }
-        return sb.toString()
-    }
-
-    private fun loadPersistedCache(file: java.io.File) {
-        val now = System.currentTimeMillis()
-        val loaded = ArrayList<Pair<String, PersistedDetection>>()
-        try {
-            if (!file.exists()) return
-            file.bufferedReader().useLines { lines ->
-                lines.forEach { line ->
-                    val (hash, storedAt, detection) = parsePersistedLine(line) ?: return@forEach
-                    if (now - storedAt > PERSIST_TTL_MS) return@forEach
-                    loaded.add(hash to PersistedDetection(detection, storedAt))
-                }
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "AFR fps cache load failed (starting empty): ${e.message}")
-            return
-        }
-        if (loaded.isEmpty()) return
-        synchronized(frameRateCache) {
-            loaded.forEach { (hash, entry) ->
-                if (!persistedCache.containsKey(hash)) persistedCache[hash] = entry
-            }
-        }
-        Log.i(TAG, "AFR fps cache hydrated: ${loaded.size} persisted detection(s)")
-    }
-
-    /**
-     * One cache line; the interlaced mark is a 7th field and the film's dynamic range an 8th, each written only
-     * when known. Older builds skip an 8-field line.
-     */
-    internal fun persistedLine(hash: String, storedAtMs: Long, detection: FrameRateDetection): String = buildString {
-        append(hash).append('|')
-        append(storedAtMs).append('|')
-        append(detection.raw).append('|')
-        append(detection.snapped).append('|')
-        append(detection.videoWidth?.toString() ?: "").append('|')
-        append(detection.videoHeight?.toString() ?: "")
-        val range = detection.dynamicRange
-        if (detection.interlaced || range != FilmDynamicRange.UNKNOWN) append(if (detection.interlaced) "|i" else "|")
-        if (range != FilmDynamicRange.UNKNOWN) append('|').append(range.name)
-    }
-
-    internal fun parsePersistedLine(line: String): Triple<String, Long, FrameRateDetection>? {
-        val parts = line.split('|')
-        if (parts.size !in 6..8) return null
-        val storedAt = parts[1].toLongOrNull() ?: return null
-        val raw = parts[2].toFloatOrNull() ?: return null
-        val snapped = parts[3].toFloatOrNull() ?: return null
-        val detection = FrameRateDetection(
-            raw = raw,
-            snapped = snapped,
-            videoWidth = parts[4].toIntOrNull(),
-            videoHeight = parts[5].toIntOrNull(),
-            interlaced = parts.getOrNull(6) == "i",
-            dynamicRange = parts.getOrNull(7)
-                ?.let { name -> FilmDynamicRange.entries.firstOrNull { it.name == name } }
-                ?: FilmDynamicRange.UNKNOWN
-        )
-        return Triple(parts[0], storedAt, detection)
-    }
-
-    private fun schedulePersistFlush() {
-        if (persistFile == null) return
-        if (!persistFlushPending.compareAndSet(false, true)) return
-        persistExecutor.schedule({
-            persistFlushPending.set(false)
-            flushPersistedCache()
-        }, PERSIST_FLUSH_DELAY_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
-    }
-
-    private fun flushPersistedCache() {
-        val file = persistFile ?: return
-        val snapshot: List<Pair<String, PersistedDetection>> = synchronized(frameRateCache) {
-            persistedCache.entries.map { it.key to it.value }
-        }
-        try {
-            val tmp = java.io.File(file.parentFile, file.name + ".tmp")
-            tmp.bufferedWriter().use { w ->
-                snapshot.forEach { (hash, e) ->
-                    w.append(persistedLine(hash, e.storedAtMs, e.detection))
-                    w.newLine()
-                }
-            }
-            if (!tmp.renameTo(file)) {
-                file.delete()
-                tmp.renameTo(file)
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "AFR fps cache flush failed: ${e.message}")
         }
     }
 
@@ -281,16 +118,9 @@ object FrameRateUtils {
     }
 
     internal fun buildCacheKey(url: String, headers: Map<String, String>, filename: String?): String {
-        // A per-play session id (Plex sends a fresh X-Plex-Session-Identifier on every start) names the
-        // playback, not the file, so it must not split one title into a new entry each time.
-        val sanitized = sanitizeHeaders(headers).filterKeys { !isPlaySessionHeader(it) }
-        // The resolved CDN host rotates per debrid resolve (one title can land on
-        // several edges), so a key with the host would miss whenever a fresh
-        // resolve landed on a different edge.
-        // The filename identifies the content; the host is transport. Reader and
-        // writer both come through here, so the two sides cannot disagree.
+        val sanitized = sanitizeHeaders(headers)
         val baseKey = if (!filename.isNullOrBlank()) {
-            "file://$filename"
+            "file://${parseUriHost(url)}/$filename"
         } else {
             url.substringBefore('?')
         }
@@ -310,145 +140,43 @@ object FrameRateUtils {
         }
     }
 
-    private fun isPlaySessionHeader(name: String): Boolean =
-        name.contains("session", ignoreCase = true)
-
     fun getCachedFrameRate(url: String, headers: Map<String, String>, filename: String? = null): FrameRateDetection? {
         val key = buildCacheKey(url, headers, filename)
-        synchronized(frameRateCache) {
-            val inMemory = frameRateCache[key]
-            if (inMemory != null) return inMemory
-            if (persistedCache.isEmpty()) return null
-            val hash = hashKey(key)
-            val persisted = persistedCache[hash] ?: return null
-            if (System.currentTimeMillis() - persisted.storedAtMs > PERSIST_TTL_MS) {
-                persistedCache.remove(hash)
-                return null
-            }
-            // Promote so LRU ordering and later writes behave exactly as a
-            // same-process detection would.
-            frameRateCache[key] = persisted.detection
-            Log.i(TAG, "AFR fps cache: served from persisted entry")
-            return persisted.detection
+        return synchronized(frameRateCache) {
+            frameRateCache[key]
         }
     }
 
     fun cacheFrameRate(url: String, headers: Map<String, String>, detection: FrameRateDetection, filename: String? = null) {
         val key = buildCacheKey(url, headers, filename)
         synchronized(frameRateCache) {
-            val saved = frameRateCache[key] ?: persistedCache[hashKey(key)]?.detection
-            val stored = keepInterlaced(saved, detection)
-            frameRateCache[key] = stored
-            if (persistFile != null) {
-                persistedCache[hashKey(key)] = PersistedDetection(stored, System.currentTimeMillis())
-            }
+            frameRateCache[key] = detection
         }
-        schedulePersistFlush()
     }
 
     /** Test-only: wipe the in-memory FPS cache between unit tests. */
     internal fun clearFrameRateCache() {
         synchronized(frameRateCache) {
             frameRateCache.clear()
-            persistedCache.clear()
         }
     }
-
-    /** A probe that cannot see interlacing does not erase what the track format already found for the same rate. */
-    internal fun keepInterlaced(saved: FrameRateDetection?, detection: FrameRateDetection): FrameRateDetection {
-        val kept = if (!detection.interlaced && saved?.interlaced == true && saved.snapped == detection.snapped) {
-            detection.copy(interlaced = true)
-        } else {
-            detection
-        }
-        return if (kept.dynamicRange == FilmDynamicRange.UNKNOWN && saved != null &&
-            saved.dynamicRange != FilmDynamicRange.UNKNOWN && saved.snapped == detection.snapped
-        ) {
-            kept.copy(dynamicRange = saved.dynamicRange)
-        } else {
-            kept
-        }
-    }
-
-    /** The saved or seeded rate took the frame rate where this interlaced track needs its field rate. */
-    internal fun seedMissedFieldRate(trackInterlaced: Boolean, seedInterlaced: Boolean, snappedTrack: Float): Boolean =
-        trackInterlaced && !seedInterlaced && allowLowRates && prefersDoubleRate(snappedTrack)
 
     data class FrameRateDetection(
         val raw: Float,
         val snapped: Float,
         val videoWidth: Int? = null,
         val videoHeight: Int? = null,
-        val interlaced: Boolean = false,
-        val dynamicRange: FilmDynamicRange = FilmDynamicRange.UNKNOWN
+        val interlaced: Boolean = false
     )
 
     internal data class DisplayModeSpec(
         val modeId: Int,
         val width: Int,
         val height: Int,
-        val refreshRate: Float,
-        val alternativeRefreshRates: List<Float> = emptyList(),
-        /** HDR types this mode carries; null before Android 14, which lists them for the whole display only. */
-        val hdrTypes: List<Int>? = null
+        val refreshRate: Float
     )
 
-    private fun Display.Mode.toSpec() = DisplayModeSpec(
-        modeId,
-        physicalWidth,
-        physicalHeight,
-        refreshRate,
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) alternativeRefreshRates.toList() else emptyList(),
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) supportedHdrTypes.toList() else null
-    )
-
-    enum class FilmDynamicRange { SDR, HDR10, HLG, DOLBY_VISION, UNKNOWN }
-
-    /** "Use another resolution if needed" for one film. Low RAM and the test property are filled in here. */
-    data class OtherSizes(
-        val enabled: Boolean = false,
-        val dynamicRange: FilmDynamicRange = FilmDynamicRange.UNKNOWN,
-        val lowRam: Boolean = false,
-        val pretendSingleRate: Boolean = false
-    ) {
-        companion object {
-            val OFF = OtherSizes()
-        }
-    }
-
-    private fun OtherSizes.withDeviceFacts(activity: Activity): OtherSizes {
-        if (!enabled) return this
-        val am = activity.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
-        return copy(
-            lowRam = am?.isLowRamDevice == true || BufferSizing.isOneGbBox(activity),
-            pretendSingleRate = singleRateTestOn()
-        )
-    }
-
-    /** Box testing only: `adb shell setprop debug.arc.afr.singlerate 1` makes the usual size offer just its rate. */
-    private fun singleRateTestOn(): Boolean = runCatching {
-        Class.forName("android.os.SystemProperties")
-            .getMethod("get", String::class.java, String::class.java)
-            .invoke(null, SINGLE_RATE_TEST_PROPERTY, "") == "1"
-    }.getOrDefault(false)
-
-    /** After a switch to another size the usual size stays the reference, so a next episode plans from it. */
-    private fun homeModeFor(activeSpec: DisplayModeSpec): DisplayModeSpec =
-        originalMode?.takeIf { switchedToOtherSize } ?: activeSpec
-
-    /** Arc asked for another size since the usual mode was saved; leaving the player puts it back in any mode. */
-    @Volatile var switchedToOtherSize: Boolean = false
-        private set
-
-    /** The last plan skipped other sizes only because the film's HDR type was not known yet. */
-    @Volatile var otherSizeWaitsForDynamicRange: Boolean = false
-        private set
-
-    private fun isSeamlessFrom(activeMode: DisplayModeSpec, mode: DisplayModeSpec): Boolean {
-        if (mode.modeId == activeMode.modeId) return true
-        if (mode.width != activeMode.width || mode.height != activeMode.height) return false
-        return activeMode.alternativeRefreshRates.any { matchesTargetRefresh(mode.refreshRate, it) }
-    }
+    private fun Display.Mode.toSpec() = DisplayModeSpec(modeId, physicalWidth, physicalHeight, refreshRate)
 
     private fun matchesTargetRefresh(refreshRate: Float, target: Float): Boolean {
         val tolerance = max(REFRESH_MATCH_MIN_TOLERANCE_HZ, target * 0.003f)
@@ -462,9 +190,6 @@ object FrameRateUtils {
     }
 
     private fun refreshError(refreshRate: Float, target: Float): Float = abs(refreshRate - target) / target
-
-    private fun multipleError(refreshRate: Float, frameRate: Float): Float =
-        CLEAN_REFRESH_MULTIPLES.minOf { refreshError(refreshRate, frameRate * it) }
 
     private fun refreshWeight(refresh: Float, fps: Float): Float {
         if (fps <= 0f || refresh <= 0f) return Float.MAX_VALUE
@@ -495,24 +220,19 @@ object FrameRateUtils {
     }
 
     private fun recordOriginalMode(display: Display) {
-        if (originalMode == null) {
-            originalMode = display.mode.toSpec()
-            switchedToOtherSize = false
+        if (originalModeId == null) {
+            originalModeId = display.mode.modeId
         }
     }
 
     /**
-     * Refine ambiguous cinema rates for the size the film will play at.
+     * Refine ambiguous cinema rates for the current display capabilities.
      * Useful when probe reports ~24.x but panel supports both 23.976 and 24.000.
      */
     fun refineFrameRateForDisplay(
         activity: Activity,
         detectedFps: Float,
-        prefer23976Near24: Boolean = false,
-        videoWidth: Int? = null,
-        videoHeight: Int? = null,
-        resolutionMatchingEnabled: Boolean = false,
-        otherSizes: OtherSizes = OtherSizes.OFF
+        prefer23976Near24: Boolean = false
     ): Float {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return detectedFps
         if (detectedFps !in 23.5f..24.5f) return detectedFps
@@ -520,155 +240,54 @@ object FrameRateUtils {
         return try {
             val window = activity.window ?: return detectedFps
             val display = window.decorView.display ?: return detectedFps
-            val activeSpec = display.mode.toSpec()
-            refineFrameRateForModes(
-                modes = display.supportedModes.map { it.toSpec() },
-                activeMode = activeSpec,
-                detectedFps = detectedFps,
-                prefer23976Near24 = prefer23976Near24,
-                videoWidth = videoWidth,
-                videoHeight = videoHeight,
-                resolutionMatchingEnabled = resolutionMatchingEnabled,
-                otherSizes = otherSizes.withDeviceFacts(activity),
-                homeMode = homeModeFor(activeSpec)
-            )
+            val activeMode = display.mode
+            val sameSizeModes = display.supportedModes.filter {
+                it.physicalWidth == activeMode.physicalWidth &&
+                    it.physicalHeight == activeMode.physicalHeight
+            }.map { it.toSpec() }
+            if (sameSizeModes.isEmpty()) return detectedFps
+
+            val has23976 = pickBestForTarget(sameSizeModes, NTSC_FILM_FPS) != null
+            val has24 = pickBestForTarget(sameSizeModes, CINEMA_24_FPS) != null
+
+            when {
+                has23976 && has24 -> {
+                    if (prefer23976Near24) {
+                        NTSC_FILM_FPS
+                    } else if (abs(detectedFps - NTSC_FILM_FPS) <= abs(detectedFps - CINEMA_24_FPS)) {
+                        NTSC_FILM_FPS
+                    } else {
+                        CINEMA_24_FPS
+                    }
+                }
+                has23976 -> NTSC_FILM_FPS
+                has24 -> CINEMA_24_FPS
+                else -> detectedFps
+            }
         } catch (_: Exception) {
             detectedFps
         }
     }
 
-    /** 23.976 or 24 by what the size the planner picks offers; 23.976 and 24 count as the same rate when it picks. */
-    internal fun refineFrameRateForModes(
-        modes: List<DisplayModeSpec>,
-        activeMode: DisplayModeSpec,
-        detectedFps: Float,
-        prefer23976Near24: Boolean,
-        videoWidth: Int?,
-        videoHeight: Int?,
-        resolutionMatchingEnabled: Boolean,
-        otherSizes: OtherSizes = OtherSizes.OFF,
-        homeMode: DisplayModeSpec = activeMode
-    ): Float {
-        if (detectedFps !in 23.5f..24.5f) return detectedFps
-        val planned = planDisplayMode(
-            modes = modes,
-            activeMode = activeMode,
-            frameRate = detectedFps,
-            videoWidth = videoWidth,
-            videoHeight = videoHeight,
-            resolutionMatchingEnabled = resolutionMatchingEnabled,
-            allowSeamlessSwitch = false,
-            interlaced = false,
-            quiet = true,
-            otherSizes = otherSizes,
-            homeMode = homeMode
-        ).choice?.mode ?: homeMode
-        val sizeModes = modes.filter { it.width == planned.width && it.height == planned.height }
-        if (sizeModes.isEmpty()) return detectedFps
-
-        val has23976 = pickBestForTarget(sizeModes, NTSC_FILM_FPS) != null
-        val has24 = pickBestForTarget(sizeModes, CINEMA_24_FPS) != null
-
-        return when {
-            has23976 && has24 -> {
-                if (prefer23976Near24) {
-                    NTSC_FILM_FPS
-                } else if (abs(detectedFps - NTSC_FILM_FPS) <= abs(detectedFps - CINEMA_24_FPS)) {
-                    NTSC_FILM_FPS
-                } else {
-                    CINEMA_24_FPS
-                }
-            }
-            has23976 -> NTSC_FILM_FPS
-            has24 -> CINEMA_24_FPS
-            else -> detectedFps
-        }
-    }
-
-    /**
-     * How well a chosen mode actually serves the content's frame rate.
-     * EXACT, DOUBLE and MULTIPLE (3x to 6x, such as 24 fps at 120 Hz) are clean cadences;
-     * PULLDOWN is 2:3 judder that merely happens to divide evenly; FALLBACK is the
-     * least-bad of a bad set. Callers use it to tell a clean match from a judder-inducing one.
-     */
-    internal enum class ModeMatchQuality { EXACT, DOUBLE, MULTIPLE, PULLDOWN, FALLBACK }
-
-    internal data class ModeChoice(val mode: DisplayModeSpec, val quality: ModeMatchQuality)
-
-    /** True for cadences worth giving up a resolution match to obtain. */
-    private fun ModeMatchQuality.isExactOrDouble() =
-        this == ModeMatchQuality.EXACT || this == ModeMatchQuality.DOUBLE
-
-    private fun ModeMatchQuality.isClean() = isExactOrDouble() || this == ModeMatchQuality.MULTIPLE
-
     private fun chooseBestModeForFrameRate(
         activeMode: DisplayModeSpec,
         modes: List<DisplayModeSpec>,
-        frameRate: Float,
-        allowSeamlessSwitch: Boolean,
-        interlaced: Boolean
-    ): ModeChoice {
-        val choice = chooseBestCadence(activeMode, modes, frameRate, interlaced)
-        // A switch without a mode change (QMS) avoids the blank screen, but some boxes then show frames
-        // unevenly, so a real mode change is the default and the seamless pick is opt-in.
-        if (!allowSeamlessSwitch || activeMode.alternativeRefreshRates.isEmpty()) return choice
-        if (!choice.quality.isExactOrDouble() || isSeamlessFrom(activeMode, choice.mode)) return choice
-        val seamlessModes = modes.filter { isSeamlessFrom(activeMode, it) }
-        if (seamlessModes.isEmpty()) return choice
-        val seamless = chooseBestCadence(activeMode, seamlessModes, frameRate, interlaced)
-        return if (seamless.quality.isExactOrDouble()) seamless else choice
-    }
-
-    private fun chooseBestCadence(
-        activeMode: DisplayModeSpec,
-        modes: List<DisplayModeSpec>,
-        frameRate: Float,
-        interlaced: Boolean
-    ): ModeChoice {
-        // 25 and 29.97/30 fps play at 50 and 59.94/60 Hz when the display has them: the same clean cadence,
-        // with menus, subtitles and the TV's motion handling at their usual rate. Interlaced sources show up
-        // here as 25/29.97 and need the field rate whatever "Allow 25 and 30 Hz" says: the decoder
-        // deinterlaces them to one picture per field.
-        if (wantsDoubleRate(frameRate, interlaced, allowLowRates)) {
-            pickBestForTarget(modes, frameRate * 2f)?.let {
-                return ModeChoice(it, ModeMatchQuality.DOUBLE)
-            }
-        }
-        pickBestForTarget(modes, frameRate)?.let {
-            return ModeChoice(it, ModeMatchQuality.EXACT)
-        }
-        pickBestForTarget(modes, frameRate * 2f)?.let {
-            return ModeChoice(it, ModeMatchQuality.DOUBLE)
-        }
-        val pulldown = pickBestForTarget(modes, frameRate * 2.5f)
-        val pulldownError = pulldown?.let { refreshError(it.refreshRate, frameRate * 2.5f) } ?: Float.MAX_VALUE
-        // A clean multiple only wins when it matches the frame rate at least as closely as pulldown.
-        CLEAN_REFRESH_MULTIPLES.firstNotNullOfOrNull { multiple ->
+        frameRate: Float
+    ): DisplayModeSpec {
+        val modeExact = pickBestForTarget(modes, frameRate)
+        val modeDouble = pickBestForTarget(modes, frameRate * 2f)
+        val modePulldown = pickBestForTarget(modes, frameRate * 2.5f)
+        val pulldownError = modePulldown?.let { refreshError(it.refreshRate, frameRate * 2.5f) } ?: Float.MAX_VALUE
+        // Lowest clean multiple first (24 fps: 72, 96, 120, 144 Hz), before 3:2 pulldown at 60 Hz,
+        // but only when it matches the frame rate at least as closely as the pulldown mode does.
+        val modeMultiple = CLEAN_REFRESH_MULTIPLES.firstNotNullOfOrNull { multiple ->
             val target = frameRate * multiple
             pickBestForTarget(modes, target)
                 ?.takeIf { refreshError(it.refreshRate, target) <= pulldownError + REFRESH_ERROR_SLACK }
-        }?.let {
-            return ModeChoice(it, ModeMatchQuality.MULTIPLE)
-        }
-        pulldown?.let {
-            return ModeChoice(it, ModeMatchQuality.PULLDOWN)
-        }
-        // 48 fps on a display without 48/96/120/144 Hz: 60 Hz repeats every fourth frame, an even pattern;
-        // 50 Hz, the nearest rate, hitches twice a second.
-        if (frameRate in 47.5f..48.5f) {
-            pickBestForTarget(modes, frameRate * 1.25f)?.let {
-                return ModeChoice(it, ModeMatchQuality.PULLDOWN)
-            }
         }
         val modeFallback = modes.minByOrNull { refreshWeight(it.refreshRate, frameRate) }
-        return ModeChoice(modeFallback ?: activeMode, ModeMatchQuality.FALLBACK)
+        return modeExact ?: modeDouble ?: modeMultiple ?: modePulldown ?: modeFallback ?: activeMode
     }
-
-    internal fun prefersDoubleRate(frameRate: Float): Boolean =
-        frameRate in 24.5f..25.5f || frameRate in 29.5f..30.5f
-
-    internal fun wantsDoubleRate(frameRate: Float, interlaced: Boolean, allowLowRates: Boolean): Boolean =
-        prefersDoubleRate(frameRate) && (interlaced || !allowLowRates)
 
     private fun hasValidVideoSize(videoWidth: Int?, videoHeight: Int?): Boolean {
         return (videoWidth ?: 0) > 0 && (videoHeight ?: 0) > 0
@@ -677,19 +296,6 @@ object FrameRateUtils {
     private fun normalizedSize(width: Int, height: Int): Pair<Int, Int> {
         return if (width >= height) width to height else height to width
     }
-
-    internal fun selectResolutionCandidates(
-        modeSizes: List<Pair<Int, Int>>,
-        videoWidth: Int,
-        videoHeight: Int
-    ): List<Pair<Int, Int>> = resolutionCandidateGroups(
-        modes = modeSizes.mapIndexed { index, (width, height) -> DisplayModeSpec(index, width, height, 0f) },
-        videoWidth = videoWidth,
-        videoHeight = videoHeight
-    ).firstOrNull().orEmpty().map { it.width to it.height }
-
-    private fun floorEligibleModes(modes: List<DisplayModeSpec>): List<DisplayModeSpec> =
-        modes.filter { min(it.width, it.height) >= RESOLUTION_MATCH_MIN_SHORT_SIDE }.ifEmpty { modes }
 
     private fun resolutionCandidateGroups(
         modes: List<DisplayModeSpec>,
@@ -704,14 +310,14 @@ object FrameRateUtils {
             return normalizedWidth.toLong() * normalizedHeight.toLong()
         }
 
-        // An encode a few pixels over a mode (1928x1080, 3848x2160) still belongs to that mode.
         fun fits(mode: DisplayModeSpec): Boolean {
             val (modeWidth, modeHeight) = normalizedSize(mode.width, mode.height)
-            return modeWidth * RESOLUTION_FIT_SLACK >= targetWidth && modeHeight * RESOLUTION_FIT_SLACK >= targetHeight
+            return modeWidth >= targetWidth && modeHeight >= targetHeight
         }
 
         // Never below 720p when the display offers 720p or larger.
-        val eligible = floorEligibleModes(modes)
+        val eligible = modes.filter { min(it.width, it.height) >= RESOLUTION_MATCH_MIN_SHORT_SIDE }
+            .ifEmpty { modes }
         val fitting = eligible.filter { fits(it) }
         if (fitting.isNotEmpty()) {
             return fitting.groupBy { area(it) }.toSortedMap().values.toList()
@@ -727,378 +333,68 @@ object FrameRateUtils {
         frameRate: Float,
         videoWidth: Int?,
         videoHeight: Int?,
-        resolutionMatchingEnabled: Boolean,
-        allowSeamlessSwitch: Boolean = false,
-        interlaced: Boolean = false,
-        otherSizes: OtherSizes = OtherSizes.OFF,
-        homeMode: DisplayModeSpec = activeMode
-    ): DisplayModeSpec? = planDisplayMode(
-        modes = modes,
-        activeMode = activeMode,
-        frameRate = frameRate,
-        videoWidth = videoWidth,
-        videoHeight = videoHeight,
-        resolutionMatchingEnabled = resolutionMatchingEnabled,
-        allowSeamlessSwitch = allowSeamlessSwitch,
-        interlaced = interlaced,
-        otherSizes = otherSizes,
-        homeMode = homeMode
-    ).choice?.mode
-
-    internal class DisplayModePlan(
-        val choice: ModeChoice?,
-        val candidateCount: Int,
-        val changesSize: Boolean = false,
-        val waitsForDynamicRange: Boolean = false
-    )
-
-    internal fun planDisplayMode(
-        modes: List<DisplayModeSpec>,
-        activeMode: DisplayModeSpec,
-        frameRate: Float,
-        videoWidth: Int?,
-        videoHeight: Int?,
-        resolutionMatchingEnabled: Boolean,
-        allowSeamlessSwitch: Boolean,
-        interlaced: Boolean,
-        quiet: Boolean = false,
-        otherSizes: OtherSizes = OtherSizes.OFF,
-        homeMode: DisplayModeSpec = activeMode
-    ): DisplayModePlan {
+        resolutionMatchingEnabled: Boolean
+    ): DisplayModeSpec? {
         if (resolutionMatchingEnabled && hasValidVideoSize(videoWidth, videoHeight)) {
             val sizeGroups = resolutionCandidateGroups(
                 modes = modes,
                 videoWidth = videoWidth ?: activeMode.width,
                 videoHeight = videoHeight ?: activeMode.height
             )
-            if (sizeGroups.isEmpty()) {
-                if (!quiet) Log.d(
-                    TAG,
-                    "No candidate display modes; leaving the display at " +
-                        "${activeMode.refreshRate}Hz for ${frameRate}fps"
-                )
-                return DisplayModePlan(null, 0)
-            }
+            if (sizeGroups.isEmpty()) return null
             // Frame rate first: the smallest size that shows the rate exactly or doubled.
-            val groupChoices = sizeGroups.map { group ->
-                chooseBestModeForFrameRate(activeMode, group, frameRate, allowSeamlessSwitch, interlaced) to group.size
+            for (group in sizeGroups) {
+                (pickBestForTarget(group, frameRate) ?: pickBestForTarget(group, frameRate * 2f))
+                    ?.let { return it }
             }
-            groupChoices.firstOrNull { (choice, _) -> choice.quality.isExactOrDouble() }
-                ?.let { (choice, count) -> return DisplayModePlan(choice, count) }
-            // An exact or double frame-rate match beats a resolution match; a multiple,
-            // pulldown or fallback match does not. So when no size that fits the video can
-            // serve the cadence that way, look at every size above the floor before settling.
-            val nearest = groupChoices.first().first
-            val eligible = floorEligibleModes(modes)
-            val wider = chooseBestModeForFrameRate(activeMode, eligible, frameRate, allowSeamlessSwitch, interlaced)
-            if (wider.quality.isExactOrDouble()) {
-                if (!quiet) Log.d(
-                    TAG,
-                    "Resolution-matched modes offer only a ${nearest.quality} match for " +
-                        "${frameRate}fps; widening to all display modes for a " +
-                        "${wider.quality} match at ${wider.mode.refreshRate}Hz " +
-                        "(${wider.mode.width}x${wider.mode.height})"
-                )
-                return DisplayModePlan(wider, eligible.size)
-            }
-            // Then the smallest fitting size with a clean multiple, before 3:2 pulldown,
-            // when it is as exact as the pulldown at the video size.
-            val pulldownError = if (nearest.quality == ModeMatchQuality.PULLDOWN) {
-                refreshError(nearest.mode.refreshRate, frameRate * 2.5f)
-            } else {
-                Float.MAX_VALUE
-            }
-            groupChoices.firstOrNull { (choice, _) ->
-                choice.quality == ModeMatchQuality.MULTIPLE &&
-                    multipleError(choice.mode.refreshRate, frameRate) <= pulldownError + REFRESH_ERROR_SLACK
-            }?.let { (choice, count) -> return DisplayModePlan(choice, count) }
-            return DisplayModePlan(nearest, sizeGroups.first().size)
+            return chooseBestModeForFrameRate(activeMode, sizeGroups.first(), frameRate)
         }
 
-        val useOtherSizes = otherSizes.enabled && !resolutionMatchingEnabled
         val sameSizeModes = modes.filter {
-            it.width == homeMode.width && it.height == homeMode.height
-        }.let { sameSize ->
-            if (useOtherSizes && otherSizes.pretendSingleRate) {
-                sameSize.filter { abs(it.refreshRate - homeMode.refreshRate) <= RESTORE_RATE_TOLERANCE_HZ }.take(1)
-            } else {
-                sameSize
-            }
+            it.width == activeMode.width && it.height == activeMode.height
         }
-        if (sameSizeModes.isEmpty()) {
-            if (!quiet) Log.d(
-                TAG,
-                "No candidate display modes; leaving the display at " +
-                    "${activeMode.refreshRate}Hz for ${frameRate}fps"
-            )
-            return DisplayModePlan(null, 0)
-        }
-        // Away from the usual size (a next episode after a switch), its one mode is still the way back.
-        val awayFromHome = homeMode.width != activeMode.width || homeMode.height != activeMode.height
-        val homeChoice = chooseBestModeForFrameRate(activeMode, sameSizeModes, frameRate, allowSeamlessSwitch, interlaced)
-        val sameSizeChoice = homeChoice.takeIf { resolutionMatchingEnabled || sameSizeModes.size > 1 || awayFromHome }
-        var waitsForDynamicRange = false
-        if (useOtherSizes && !homeChoice.quality.isClean()) {
-            val other = chooseOtherSize(
-                modes, activeMode, homeMode, homeChoice, frameRate, videoWidth, videoHeight,
-                allowSeamlessSwitch, interlaced, otherSizes
-            )
-            if (other.choice != null) {
-                if (!quiet) Log.i(
-                    TAG,
-                    "AFR other size: ${homeMode.width}x${homeMode.height} offers " +
-                        "${homeChoice.quality} for ${frameRate}fps; " +
-                        "${other.choice.quality} at ${other.choice.mode.width}x${other.choice.mode.height}" +
-                        "@${other.choice.mode.refreshRate} range=${otherSizes.dynamicRange} " +
-                        "lowRam=${otherSizes.lowRam} singleRateTest=${otherSizes.pretendSingleRate}"
-                )
-                return DisplayModePlan(other.choice, other.candidateCount, changesSize = true)
-            }
-            waitsForDynamicRange = other.waitsForDynamicRange
-            if (!quiet) Log.i(
-                TAG,
-                "AFR other size: none for ${frameRate}fps from ${homeMode.width}x${homeMode.height} " +
-                    "range=${otherSizes.dynamicRange} lowRam=${otherSizes.lowRam} " +
-                    "waitsForRange=$waitsForDynamicRange singleRateTest=${otherSizes.pretendSingleRate}"
-            )
-        }
-        if (sameSizeChoice == null) {
-            if (!quiet) Log.d(
-                TAG,
-                "Display offers a single mode at ${homeMode.width}x${homeMode.height} " +
-                    "(${homeMode.refreshRate}Hz): no app-side frame rate matching is " +
-                    "possible for ${frameRate}fps"
-            )
-            return DisplayModePlan(null, sameSizeModes.size, waitsForDynamicRange = waitsForDynamicRange)
-        }
-        return DisplayModePlan(sameSizeChoice, sameSizeModes.size, waitsForDynamicRange = waitsForDynamicRange)
+        if (sameSizeModes.isEmpty()) return null
+        if (!resolutionMatchingEnabled && sameSizeModes.size <= 1) return null
+        return chooseBestModeForFrameRate(activeMode, sameSizeModes, frameRate)
     }
-
-    private class OtherSizeChoice(
-        val choice: ModeChoice?,
-        val candidateCount: Int,
-        val waitsForDynamicRange: Boolean
-    )
-
-    /**
-     * "Use another resolution if needed": the nearest other size of the same shape, never below the video or
-     * 720p, that shows the film exactly or doubled, or as a clean multiple when the usual size has only
-     * pulldown. Never pulldown at another size. A low-RAM box does not go up. HDR and Dolby Vision move only
-     * to a mode that lists the film's HDR type (Android 14 and later); before that they stay at the usual size.
-     */
-    private fun chooseOtherSize(
-        modes: List<DisplayModeSpec>,
-        activeMode: DisplayModeSpec,
-        homeMode: DisplayModeSpec,
-        homeChoice: ModeChoice,
-        frameRate: Float,
-        videoWidth: Int?,
-        videoHeight: Int?,
-        allowSeamlessSwitch: Boolean,
-        interlaced: Boolean,
-        otherSizes: OtherSizes
-    ): OtherSizeChoice {
-        val (homeWidth, homeHeight) = normalizedSize(homeMode.width, homeMode.height)
-        val homeArea = homeWidth.toLong() * homeHeight
-        val homeShape = homeWidth.toFloat() / homeHeight
-        val (floorWidth, floorHeight) = if (hasValidVideoSize(videoWidth, videoHeight)) {
-            normalizedSize(videoWidth ?: 0, videoHeight ?: 0)
-        } else {
-            homeWidth to homeHeight
-        }
-        val shaped = modes.filter { mode ->
-            val (width, height) = normalizedSize(mode.width, mode.height)
-            val area = width.toLong() * height
-            (mode.width != homeMode.width || mode.height != homeMode.height) &&
-                abs(width.toFloat() / height / homeShape - 1f) <= OTHER_SIZE_SHAPE_SLACK &&
-                height >= RESOLUTION_MATCH_MIN_SHORT_SIDE &&
-                width * RESOLUTION_FIT_SLACK >= floorWidth && height * RESOLUTION_FIT_SLACK >= floorHeight &&
-                (!otherSizes.lowRam || area <= homeArea)
-        }
-        val eligible = shaped.filter { keepsDynamicRange(it, homeMode, otherSizes.dynamicRange) }
-        val waits = eligible.size < shaped.size && otherSizes.dynamicRange == FilmDynamicRange.UNKNOWN
-        if (eligible.isEmpty()) return OtherSizeChoice(null, 0, waits)
-        val groups = eligible
-            .groupBy { normalizedSize(it.width, it.height) }
-            .entries
-            .sortedWith(
-                compareBy<Map.Entry<Pair<Int, Int>, List<DisplayModeSpec>>> { (size, _) ->
-                    abs(size.first.toLong() * size.second - homeArea)
-                }.thenByDescending { (size, _) -> size.first.toLong() * size.second }
-            )
-            .map { it.value }
-        val choices = groups.map { chooseBestModeForFrameRate(activeMode, it, frameRate, allowSeamlessSwitch, interlaced) to it.size }
-        choices.firstOrNull { (choice, _) -> choice.quality.isExactOrDouble() }
-            ?.let { (choice, count) -> return OtherSizeChoice(choice, count, false) }
-        val homeQuality = homeChoice.quality
-        if (homeQuality == ModeMatchQuality.PULLDOWN || homeQuality == ModeMatchQuality.FALLBACK) {
-            val pulldownError = if (homeQuality == ModeMatchQuality.PULLDOWN) {
-                refreshError(homeChoice.mode.refreshRate, frameRate * 2.5f)
-            } else {
-                Float.MAX_VALUE
-            }
-            choices.firstOrNull { (choice, _) ->
-                choice.quality == ModeMatchQuality.MULTIPLE &&
-                    multipleError(choice.mode.refreshRate, frameRate) <= pulldownError + REFRESH_ERROR_SLACK
-            }?.let { (choice, count) -> return OtherSizeChoice(choice, count, false) }
-        }
-        return OtherSizeChoice(null, 0, waits)
-    }
-
-    /** Android 14 lists HDR types per mode; before that it cannot tell, so only SDR films change size. */
-    internal fun keepsDynamicRange(mode: DisplayModeSpec, homeMode: DisplayModeSpec, range: FilmDynamicRange): Boolean {
-        if (range == FilmDynamicRange.SDR) return true
-        val types = mode.hdrTypes ?: return false
-        return when (range) {
-            FilmDynamicRange.HDR10 -> HDR_TYPE_HDR10 in types
-            FilmDynamicRange.HLG -> HDR_TYPE_HLG in types
-            FilmDynamicRange.DOLBY_VISION -> HDR_TYPE_DOLBY_VISION in types
-            FilmDynamicRange.UNKNOWN -> homeMode.hdrTypes?.let { types.containsAll(it) } ?: false
-            FilmDynamicRange.SDR -> true
-        }
-    }
-
-    /**
-     * Main thread only. Whether [matchFrameRateAndWait] would ask for another mode, so a caller can leave
-     * playback and audio alone when nothing will change. Null when the display cannot be read.
-     */
-    fun wouldSwitchDisplayMode(
-        activity: Activity,
-        frameRate: Float,
-        videoWidth: Int?,
-        videoHeight: Int?,
-        resolutionMatchingEnabled: Boolean,
-        allowSeamlessSwitch: Boolean = false,
-        interlaced: Boolean = false,
-        otherSizes: OtherSizes = OtherSizes.OFF
-    ): Boolean? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return false
-        if (frameRate < MIN_AFR_SWITCH_FPS) return false
-        if (BoxOwnOutput.on(activity)) return false
-        return runCatching {
-            val display = activity.window?.decorView?.display ?: return null
-            val activeSpec = display.mode.toSpec()
-            val choice = planDisplayMode(
-                modes = display.supportedModes.map { it.toSpec() },
-                activeMode = activeSpec,
-                frameRate = frameRate,
-                videoWidth = videoWidth,
-                videoHeight = videoHeight,
-                resolutionMatchingEnabled = resolutionMatchingEnabled,
-                allowSeamlessSwitch = allowSeamlessSwitch,
-                interlaced = interlaced,
-                quiet = true,
-                otherSizes = otherSizes.withDeviceFacts(activity),
-                homeMode = homeModeFor(activeSpec)
-            ).choice
-            choice != null && choice.mode.modeId != activeSpec.modeId
-        }.getOrNull()
-    }
-
-    /** True 23.976 reads slightly under 23.988; anything from there up snaps to 24.000 and must stay there. */
-    fun prefers23976(rawFps: Float): Boolean = rawFps in 23.95f..23.988f
 
     suspend fun matchFrameRateAndWait(
         activity: Activity,
         frameRate: Float,
         videoWidth: Int? = null,
         videoHeight: Int? = null,
-        resolutionMatchingEnabled: Boolean = false,
-        allowSeamlessSwitch: Boolean = false,
-        interlaced: Boolean = false,
-        otherSizes: OtherSizes = OtherSizes.OFF
+        resolutionMatchingEnabled: Boolean = false
     ): DisplayModeSwitchResult? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return null
         if (frameRate <= 0f) return null
-        // Sanity floor. A broken source can report an absurd rate (for example a
-        // 30 s 1280x720 error stub at frameRate=1.0), and switching the panel for it
-        // costs a switch, a settle and an exit blank. snapToStandardRate
-        // recognises nothing below 23.90 fps, so anything under this floor cannot be
-        // matched meaningfully anyway; leave the display alone.
-        if (frameRate < MIN_AFR_SWITCH_FPS) {
-            Log.w(TAG, "Refusing display-mode switch for implausible frame rate ${frameRate}fps")
-            return null
-        }
-        if (BoxOwnOutput.on(activity)) {
-            BoxOwnOutput.logAfrSkip()
-            return null
-        }
 
-        var seamless: Boolean? = null
-        var fromHz: Float? = null
-        var fromModeId: Int? = null
         val switchPlan = withContext(Dispatchers.Main) {
             val window = activity.window ?: return@withContext null
             val display = window.decorView.display ?: return@withContext null
             val activeMode = display.mode
-            fromHz = activeMode.refreshRate
-            fromModeId = activeMode.modeId
             val supportedModes = display.supportedModes.toList()
-            val activeSpec = activeMode.toSpec()
 
-            val plan = planDisplayMode(
+            val selected = selectDisplayMode(
                 modes = supportedModes.map { it.toSpec() },
-                activeMode = activeSpec,
+                activeMode = activeMode.toSpec(),
                 frameRate = frameRate,
                 videoWidth = videoWidth,
                 videoHeight = videoHeight,
-                resolutionMatchingEnabled = resolutionMatchingEnabled,
-                allowSeamlessSwitch = allowSeamlessSwitch,
-                interlaced = interlaced,
-                otherSizes = otherSizes.withDeviceFacts(activity),
-                homeMode = homeModeFor(activeSpec)
+                resolutionMatchingEnabled = resolutionMatchingEnabled
             )
-            otherSizeWaitsForDynamicRange = plan.waitsForDynamicRange
-            val candidateCount = plan.candidateCount
-            plan.choice?.let { choice ->
-                Log.d(
-                    TAG,
-                    "AFR: seamless rates=${activeSpec.alternativeRefreshRates} " +
-                        "from=${activeSpec.width}x${activeSpec.height}@${activeSpec.refreshRate} " +
-                        "picked=${choice.mode.refreshRate} seamless=${isSeamlessFrom(activeSpec, choice.mode)} " +
-                        "interlaced=$interlaced"
-                )
-                if (choice.mode.modeId != activeSpec.modeId) seamless = isSeamlessFrom(activeSpec, choice.mode)
-            }
-            val modeBest = plan.choice?.let { choice ->
-                supportedModes.firstOrNull { it.modeId == choice.mode.modeId }
-                    ?: activeMode.takeIf { it.modeId == choice.mode.modeId }
+            val modeBest = selected?.let { spec ->
+                supportedModes.firstOrNull { it.modeId == spec.modeId }
+                    ?: activeMode.takeIf { it.modeId == spec.modeId }
             }
             if (modeBest == null) {
-                lastRequest = null
                 return@withContext Pair<Display.Mode?, DisplayModeSwitchResult?>(
                     null,
                     DisplayModeSwitchResult(activeMode)
                 )
             }
             recordOriginalMode(display)
-            if (plan.changesSize && modeBest.modeId != activeMode.modeId) switchedToOtherSize = true
-            lastRequest = AfrRequest(
-                modeId = modeBest.modeId,
-                refreshHz = modeBest.refreshRate,
-                width = modeBest.physicalWidth,
-                height = modeBest.physicalHeight,
-                videoFps = frameRate,
-                fromModeId = activeMode.modeId,
-                result = if (modeBest.modeId == activeMode.modeId) AfrRequest.KEPT else AfrRequest.ASKED
-            )
             if (modeBest.modeId == activeMode.modeId) {
-                // Not necessarily optimal: very often it is simply the only mode on offer,
-                // and calling 60Hz "optimal" for 25fps content is a plain untruth. Say
-                // which of the two it is.
-                val alternatives = candidateCount - 1
-                Log.d(
-                    TAG,
-                    if (alternatives <= 0) {
-                        "No alternative display mode at " +
-                            "${activeMode.physicalWidth}x${activeMode.physicalHeight}: staying at " +
-                            "${activeMode.refreshRate}Hz for ${frameRate}fps. The panel may still be " +
-                            "matching the content on its own. Android cannot report that."
-                    } else {
-                        "Keeping ${activeMode.refreshRate}Hz for ${frameRate}fps: best of " +
-                            "$candidateCount candidate modes"
-                    }
-                )
+                Log.d(TAG, "Display already at optimal rate ${activeMode.refreshRate}Hz for ${frameRate}fps")
                 return@withContext Pair<Display.Mode?, DisplayModeSwitchResult?>(
                     null,
                     DisplayModeSwitchResult(activeMode)
@@ -1110,28 +406,15 @@ object FrameRateUtils {
                 "Switching display mode: ${activeMode.refreshRate}Hz -> ${modeBest.refreshRate}Hz " +
                     "(video ${frameRate}fps)"
             )
-            com.nuvio.tv.core.report.PlaybackRecorder.event(
-                com.nuvio.tv.core.report.RecorderEvent.DISPLAY_MODE,
-                "asked fromHz=${activeMode.refreshRate} toHz=${modeBest.refreshRate} " +
-                    "${modeBest.physicalWidth}x${modeBest.physicalHeight} videoFps=$frameRate seamless=$seamless"
-            )
 
-            com.nuvio.tv.data.repository.ArcBreadcrumbs.note(
-                "display ${activeMode.refreshRate.roundForNote()} to ${modeBest.refreshRate.roundForNote()} Hz" +
-                    if (seamless == true) " without a mode change" else ""
-            )
             val layoutParams = window.attributes
             layoutParams.preferredDisplayModeId = modeBest.modeId
             window.attributes = layoutParams
-            lastSwitchRequestedAtElapsed = android.os.SystemClock.elapsedRealtime()
             Pair(modeBest, null)
         } ?: return null
 
         val immediateResult = switchPlan.second
-        if (immediateResult != null) {
-            DisplayRefreshMeter.measure(immediateResult.appliedMode.refreshRate, seamless = null)
-            return immediateResult
-        }
+        if (immediateResult != null) return immediateResult
 
         val expectedMode = switchPlan.first ?: return null
         var stablePolls = 0
@@ -1144,7 +427,9 @@ object FrameRateUtils {
             } ?: break
 
             lastMode = mode
-            val modeStable = switchReported(mode.modeId, mode.refreshRate, expectedMode.modeId, expectedMode.refreshRate, fromModeId)
+            val modeStable =
+                mode.modeId == expectedMode.modeId ||
+                    matchesTargetRefresh(mode.refreshRate, expectedMode.refreshRate)
             if (modeStable) {
                 stablePolls += 1
                 if (stablePolls >= SWITCH_REQUIRED_STABLE_POLLS) {
@@ -1152,12 +437,6 @@ object FrameRateUtils {
                         TAG,
                         "Display mode switch stabilized at ${mode.refreshRate}Hz (modeId=${mode.modeId})"
                     )
-                    com.nuvio.tv.core.report.PlaybackRecorder.event(
-                        com.nuvio.tv.core.report.RecorderEvent.DISPLAY_MODE,
-                        "android_reports hz=${mode.refreshRate}"
-                    )
-                    DisplayRefreshMeter.measure(mode.refreshRate, seamless, fromHz = fromHz)
-                    markRequest(expectedMode.modeId, AfrRequest.REACHED)
                     return DisplayModeSwitchResult(mode)
                 }
             } else {
@@ -1171,11 +450,6 @@ object FrameRateUtils {
             TAG,
             "Display mode polling timed out after ${SWITCH_TIMEOUT_MS}ms, using ${fallbackMode.refreshRate}Hz"
         )
-        com.nuvio.tv.core.report.PlaybackRecorder.event(
-            com.nuvio.tv.core.report.RecorderEvent.DISPLAY_MODE,
-            "timed_out lastHz=${fallbackMode.refreshRate}"
-        )
-        markRequest(expectedMode.modeId, AfrRequest.TIMED_OUT)
         return DisplayModeSwitchResult(fallbackMode)
     }
 
@@ -1184,180 +458,36 @@ object FrameRateUtils {
     }
 
     fun clearOriginalDisplayMode() {
-        originalMode = null
-        lastRequest = null
-        switchedToOtherSize = false
+        originalModeId = null
     }
-
-    private fun markRequest(modeId: Int, result: String) {
-        val request = lastRequest ?: return
-        if (request.modeId == modeId) lastRequest = request.copy(result = result)
-    }
-
-    /** Elapsed-realtime of the last display mode request, for the settle wait. 0 before any. */
-    @Volatile var lastSwitchRequestedAtElapsed: Long = 0L
-        private set
-
-    /**
-     * Android has reached the requested mode. A mode within tolerance counts only once the mode id has left the
-     * one active before the request: 59.94 and 60, or 23.976 and 24, are within tolerance of each other.
-     */
-    internal fun switchReported(
-        reportedModeId: Int,
-        reportedHz: Float,
-        expectedModeId: Int,
-        expectedHz: Float,
-        fromModeId: Int?
-    ): Boolean = reportedModeId == expectedModeId ||
-        (reportedModeId != fromModeId && matchesTargetRefresh(reportedHz, expectedHz))
-
-    /**
-     * The original mode must be written back when the display is elsewhere, and also when it still shows the
-     * original but the window asks for another mode: a switch requested just before leaving would otherwise
-     * complete afterwards and stay.
-     */
-    internal fun restoreNeedsWrite(displayModeId: Int, requestedModeId: Int, targetModeId: Int): Boolean =
-        displayModeId != targetModeId || (requestedModeId != 0 && requestedModeId != targetModeId)
-
-    /**
-     * Leaving the player: the mode goes back once the film's video decoder has been released (it is released off the
-     * player thread, see VideoCodecReleaseGate), so on the AM9 the decoder closes before the HDMI mode changes, as when
-     * it was released in place. The wait is off the screen thread and at most [RESTORE_AFTER_DECODER_WAIT_MS]. A
-     * mode another film asked for in the meantime is left alone.
-     */
-    fun restoreOriginalDisplayModeAfterVideoRelease(
-        activity: Activity,
-        gate: VideoCodecReleaseGate = VideoCodecReleaseGate.shared
-    ) {
-        if (gate.pendingCount() == 0) {
-            if (originalMode != null) Log.i(TAG, "AFR_RESTORE: order=decoder_released_first waitMs=0")
-            restoreOriginalDisplayMode(activity)
-            return
-        }
-        val askedAt = lastSwitchRequestedAtElapsed
-        val main = android.os.Handler(android.os.Looper.getMainLooper())
-        Thread({
-            val startedAt = android.os.SystemClock.elapsedRealtime()
-            val released = gate.awaitPending(RESTORE_AFTER_DECODER_WAIT_MS, who = "afr")
-            val waitedMs = android.os.SystemClock.elapsedRealtime() - startedAt
-            main.post {
-                val activityGone = activity.isFinishing || activity.isDestroyed
-                if (!restoreStillWanted(askedAt, lastSwitchRequestedAtElapsed, activityGone)) {
-                    if (activityGone) {
-                        originalMode = null
-                        switchedToOtherSize = false
-                        Log.i(TAG, "AFR_RESTORE: skipped, screen gone waitMs=$waitedMs")
-                    } else {
-                        Log.i(TAG, "AFR_RESTORE: skipped, another film asked for a mode waitMs=$waitedMs")
-                    }
-                    return@post
-                }
-                Log.i(
-                    TAG,
-                    "AFR_RESTORE: order=${if (released) "decoder_released_first" else "decoder_still_releasing"} " +
-                        "waitMs=$waitedMs"
-                )
-                restoreOriginalDisplayMode(activity)
-            }
-        }, "AfrRestoreWait").apply { isDaemon = true }.start()
-    }
-
-    /** A delayed restore runs only when no film asked for a mode since and the activity is still there. */
-    internal fun restoreStillWanted(askedAtSchedule: Long, askedNow: Long, activityGone: Boolean): Boolean =
-        !activityGone && askedNow == askedAtSchedule
-
-    private const val RESTORE_AFTER_DECODER_WAIT_MS = 500L
-
-    internal data class RestoreChoice(val modeId: Int, val by: String)
-
-    /**
-     * A new mode list from the TV renumbers the modes, so the saved id is trusted only while it still names the same
-     * size and rate. Otherwise the same mode under its new id, and failing that 0, which hands the choice back to the
-     * system.
-     */
-    internal fun chooseRestoreMode(saved: DisplayModeSpec, offered: List<DisplayModeSpec>): RestoreChoice {
-        fun same(mode: DisplayModeSpec) = mode.width == saved.width && mode.height == saved.height &&
-            abs(mode.refreshRate - saved.refreshRate) <= RESTORE_RATE_TOLERANCE_HZ
-        offered.firstOrNull { it.modeId == saved.modeId && same(it) }?.let { return RestoreChoice(it.modeId, "id") }
-        offered.firstOrNull { same(it) }?.let { return RestoreChoice(it.modeId, "match") }
-        return RestoreChoice(0, "default")
-    }
-
-    private const val RESTORE_RATE_TOLERANCE_HZ = 0.01f
 
     fun restoreOriginalDisplayMode(activity: Activity): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return false
-        DisplayRefreshMeter.clear()
-        lastRequest = null
-        switchedToOtherSize = false
-        val saved = originalMode ?: return false
+        val targetModeId = originalModeId ?: return false
 
         return try {
-            originalMode = null
-            val window = activity.window
-            if (window == null) {
-                Log.i(TAG, "AFR_RESTORE: skipped, no window mode=${saved.modeId}")
-                return false
-            }
-            val display = window.decorView.display
-            val choice = if (display == null) {
-                RestoreChoice(0, "default_no_display")
+            val window = activity.window ?: return false
+            val display = window.decorView.display ?: return false
+            if (display.mode.modeId == targetModeId) {
+                originalModeId = null
+                true
             } else {
-                chooseRestoreMode(saved, display.supportedModes.map { it.toSpec() })
-            }
-            val activeModeId = display?.mode?.modeId
-            val requested = window.attributes.preferredDisplayModeId
-            val needsWrite = if (choice.modeId == 0) {
-                requested != 0
-            } else {
-                restoreNeedsWrite(activeModeId ?: -1, requested, choice.modeId)
-            }
-            if (needsWrite) {
                 cleanupDisplayListener()
                 val layoutParams = window.attributes
-                layoutParams.preferredDisplayModeId = choice.modeId
+                layoutParams.preferredDisplayModeId = targetModeId
                 window.attributes = layoutParams
-                Log.i(
-                    TAG,
-                    "AFR_RESTORE: asked mode=${choice.modeId} by=${choice.by} saved=${saved.modeId} " +
-                        "${saved.width}x${saved.height}@${saved.refreshRate} from=$activeModeId"
-                )
+                originalModeId = null
+                true
             }
-            true
         } catch (e: Exception) {
-            Log.e(TAG, "AFR_RESTORE: failed", e)
+            Log.e(TAG, "Failed to restore display mode", e)
             false
         }
-    }
-
-    // An explicit proximity gate for the pre-seed. snapToStandardRate is
-    // NOT usable for this test -- an input already equal to a ladder value
-    // returns unchanged, so "snap changed the value" cannot distinguish an
-    // on-ladder rate from an off-ladder one. Only a rate this close to a known
-    // standard is trusted enough to switch the panel before prepare; anything
-    // else (a torn/misparsed head, an audio DefaultDuration mistaken for video)
-    // is left to the post-prepare track-format path.
-    private val STANDARD_RATES = floatArrayOf(
-        NTSC_FILM_FPS, CINEMA_24_FPS, 25f, 30000f / 1001f, 30f, 50f, 60000f / 1001f, 60f
-    )
-    private const val STANDARD_RATE_TOLERANCE_FPS = 0.05f
-
-    internal fun isNearStandardRate(fps: Float): Boolean {
-        if (!fps.isFinite() || fps < MIN_AFR_SWITCH_FPS) return false
-        for (r in STANDARD_RATES) {
-            if (abs(fps - r) <= STANDARD_RATE_TOLERANCE_FPS) return true
-        }
-        return false
     }
 
     fun snapToStandardRate(formatFrameRate: Float): Float {
         if (formatFrameRate <= 0f) return formatFrameRate
         return when {
-            // Frame durations rounded to whole milliseconds: 42 ms (23.810), 33 ms (30.303), 17 ms (58.824).
-            // Each could be either member of its pair; the 1000/1001 rate is by far the common one.
-            formatFrameRate in 23.80f..23.82f -> NTSC_FILM_FPS
-            formatFrameRate in 30.29f..30.32f -> 30000f / 1001f
-            formatFrameRate in 58.81f..58.84f -> 60000f / 1001f
             formatFrameRate in 23.90f..23.988f -> NTSC_FILM_FPS
             formatFrameRate in 23.988f..24.1f -> CINEMA_24_FPS
             formatFrameRate in 24.9f..25.1f -> 25f
@@ -1369,6 +499,17 @@ object FrameRateUtils {
             else -> formatFrameRate
         }
     }
+
+    /**
+     * Interlaced video is shown one picture per field once the decoder deinterlaces it, so 25 and 30 fps
+     * interlaced needs 50 and 60 Hz. At the frame rate every second picture is dropped.
+     */
+    fun displayRateFor(frameRate: Float, interlaced: Boolean): Float =
+        if (interlaced && frameRate in 24.9f..30.1f) frameRate * 2f else frameRate
+
+    /** The display shows the frame rate of an interlaced 25 or 30 fps video instead of its field rate. */
+    fun isFrameRateNotFieldRate(refreshRate: Float, frameRate: Float): Boolean =
+        displayRateFor(frameRate, interlaced = true) != frameRate && matchesTargetRefresh(refreshRate, frameRate)
 
     // Samples come in decode order. With B-frames that is not presentation order, and the newest samples
     // of any read can be ahead of frames that were never read, so sort and leave those out.
@@ -1694,7 +835,7 @@ object FrameRateUtils {
         // memory-backed; use the player's extractor/decoded-format AFR path.
         if (com.nuvio.tv.core.usenet.UsenetSidecar.isSessionUrl(sourceUrl)) return null
         val scheme = parseUriScheme(sourceUrl)
-        if (scheme == "data" && HLS_FRAME_RATE_PROBE_ENABLED) {
+        if (scheme == "data") {
             // Addon-embedded inline HLS playlists (data:...;base64,<m3u8>) cannot be fetched
             // over HTTP; decode the playlist and probe its absolute media segment URLs.
             return detectFrameRateFromHlsPlaylist(
@@ -1739,9 +880,7 @@ object FrameRateUtils {
             // HLS playlists carry no container metadata the file probes can read; resolve the
             // playlist to a media segment and measure its timestamps instead. On failure fall
             // through to the regular file probes in case the mime hint was wrong.
-            if (HLS_FRAME_RATE_PROBE_ENABLED &&
-                (isHlsSource(targetUrl, mimeType, filename) || fileStartsWithHlsPlaylist(tempFile))
-            ) {
+            if (isHlsSource(targetUrl, mimeType, filename) || fileStartsWithHlsPlaylist(tempFile)) {
                 detectFrameRateFromHlsPlaylist(
                     context = context,
                     playlistUrl = targetUrl,
@@ -2233,7 +1372,7 @@ object FrameRateUtils {
             }
         } catch (e: Exception) {
             call.cancel()
-            Log.w(TAG, "fetchHttpRangeToFile failed for url=${url.redactedUrlForLog()} range=$rangeHeader: ${e.message}")
+            Log.w(TAG, "fetchHttpRangeToFile failed for url=$url range=$rangeHeader: ${e.message}")
             HttpRangeFetchResult(success = false)
         }
     }
@@ -2295,6 +1434,43 @@ object FrameRateUtils {
         )
     }
 
+    private const val INTERLACE_HEAD_BYTES = 4 * 1024 * 1024
+
+    private fun localFileInterlaced(file: java.io.File): Boolean {
+        if (hasEbmlHeader(file)) {
+            val fromHead = runCatching {
+                val size = minOf(file.length(), INTERLACE_HEAD_BYTES.toLong()).toInt()
+                val head = ByteArray(size)
+                java.io.RandomAccessFile(file, "r").use { it.readFully(head) }
+                MatroskaAfrProbe.videoInterlaceFromHead(head)
+            }.getOrNull()
+            if (fromHead != null) return fromHead
+        }
+        return runCatching {
+            val extractor = MediaExtractor()
+            try {
+                extractor.setDataSource(file.absolutePath)
+                (0 until extractor.trackCount).map { extractor.getTrackFormat(it) }
+                    .firstOrNull { it.getString(android.media.MediaFormat.KEY_MIME)?.startsWith("video/") == true }
+                    ?.let { mediaFormatInterlaced(it) } == true
+            } finally {
+                extractor.release()
+            }
+        }.getOrDefault(false)
+    }
+
+    private fun mediaFormatInterlaced(format: android.media.MediaFormat): Boolean {
+        val mime = format.getString(android.media.MediaFormat.KEY_MIME)
+        val setup = listOf("csd-0", "csd-1").mapNotNull { key ->
+            runCatching { format.getByteBuffer(key) }.getOrNull()?.let { buffer ->
+                val copy = buffer.duplicate()
+                copy.rewind()
+                ByteArray(copy.remaining()).also { copy.get(it) }
+            }
+        }
+        return VideoInterlace.isInterlaced(mime, setup)
+    }
+
     internal fun detectFrameRateWithNextLibFromLocalFile(
         context: Context,
         file: java.io.File
@@ -2324,39 +1500,6 @@ object FrameRateUtils {
             Log.d(TAG, "Local NextLib probe failed: ${e.message}")
         }
         return null
-    }
-
-    private const val INTERLACE_HEAD_BYTES = 4 * 1024 * 1024
-
-    private fun localFileInterlaced(file: java.io.File): Boolean = runCatching {
-        if (hasEbmlHeader(file)) {
-            val size = minOf(file.length(), INTERLACE_HEAD_BYTES.toLong()).toInt()
-            val head = ByteArray(size)
-            java.io.RandomAccessFile(file, "r").use { it.readFully(head) }
-            MatroskaAfrProbe.parseVideoInterlaceFromHead(head)
-        } else {
-            val extractor = MediaExtractor()
-            try {
-                extractor.setDataSource(file.absolutePath)
-                (0 until extractor.trackCount).map { extractor.getTrackFormat(it) }
-                    .firstOrNull { it.getString(android.media.MediaFormat.KEY_MIME)?.startsWith("video/") == true }
-                    ?.let { mediaFormatInterlaced(it) } == true
-            } finally {
-                extractor.release()
-            }
-        }
-    }.getOrDefault(false)
-
-    private fun mediaFormatInterlaced(format: android.media.MediaFormat): Boolean {
-        val mime = format.getString(android.media.MediaFormat.KEY_MIME)
-        val setup = listOf("csd-0", "csd-1").mapNotNull { key ->
-            runCatching { format.getByteBuffer(key) }.getOrNull()?.let { buffer ->
-                val copy = buffer.duplicate()
-                copy.rewind()
-                ByteArray(copy.remaining()).also { copy.get(it) }
-            }
-        }
-        return VideoInterlace.isInterlaced(mime, setup)
     }
 
     private fun detectFrameRateWithNextLib(
@@ -2409,9 +1552,6 @@ object FrameRateUtils {
         return null
     }
 
-    /** Hard deadline after which a stuck extractor probe is force-released. */
-    private const val EXTRACTOR_PROBE_HARD_DEADLINE_MS = 6_000L
-
     private fun detectFrameRateWithExtractor(
         context: Context,
         sourceUrl: String,
@@ -2421,29 +1561,6 @@ object FrameRateUtils {
     ): FrameRateDetection? {
         val safeHeaders = headers
         val extractor = MediaExtractor()
-        // MediaExtractor.setDataSource() is a blocking native call
-        // that cooperative withTimeoutOrNull cancellation cannot interrupt. On a
-        // non-faststart MP4 (moov atom at the tail) it reads toward end-of-file
-        // and can block for minutes. Releasing the extractor from a
-        // watchdog thread aborts the native open, making the probe budget real.
-        val probeFinished = java.util.concurrent.atomic.AtomicBoolean(false)
-        val watchdog = Thread({
-            try {
-                Thread.sleep(EXTRACTOR_PROBE_HARD_DEADLINE_MS)
-            } catch (_: InterruptedException) {
-                return@Thread
-            }
-            if (!probeFinished.get()) {
-                Log.w(TAG, "AFR extractor probe exceeded ${EXTRACTOR_PROBE_HARD_DEADLINE_MS} ms; force-releasing extractor")
-                try {
-                    extractor.release()
-                } catch (_: Throwable) {
-                }
-            }
-        }, "afr-probe-watchdog").apply {
-            isDaemon = true
-            start()
-        }
         return try {
             val uri = Uri.parse(sourceUrl)
             when (uri.scheme?.lowercase()) {
@@ -2474,8 +1591,8 @@ object FrameRateUtils {
                 ?.runCatching { getInteger(android.media.MediaFormat.KEY_HEIGHT) }
                 ?.getOrNull()
                 ?.takeIf { it > 0 }
+            val interlaced = videoFormat?.let(::mediaFormatInterlaced) == true
 
-            val interlaced = videoFormat?.let { runCatching { mediaFormatInterlaced(it) }.getOrDefault(false) } == true
             val declaredFrameRate = videoFormat
                 ?.takeIf { it.containsKey(android.media.MediaFormat.KEY_FRAME_RATE) }
                 ?.runCatching { getFloat(android.media.MediaFormat.KEY_FRAME_RATE) }
@@ -2524,8 +1641,6 @@ object FrameRateUtils {
             Log.w(TAG, "Frame rate probe failed: ${e.message}")
             null
         } finally {
-            probeFinished.set(true)
-            watchdog.interrupt()
             try {
                 extractor.release()
             } catch (_: Exception) {
@@ -3921,23 +3036,3 @@ object FrameRateUtils {
         return null
     }
 }
-
-/** One frame rate request: the mode asked for, the one active before it, and how far the switch got. */
-data class AfrRequest(
-    val modeId: Int,
-    val refreshHz: Float,
-    val width: Int,
-    val height: Int,
-    val videoFps: Float,
-    val fromModeId: Int,
-    val result: String
-) {
-    companion object {
-        const val KEPT = "kept"
-        const val ASKED = "asked"
-        const val REACHED = "reached"
-        const val TIMED_OUT = "timed_out"
-    }
-}
-
-private fun Float.roundForNote(): String = String.format(java.util.Locale.US, "%.3f", this)

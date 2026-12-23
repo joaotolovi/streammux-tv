@@ -29,11 +29,8 @@ interface TrackingProgressProvider {
         get() = false
     val watchedItems: Flow<List<WatchedItem>>
         get() = flowOf(emptyList())
-    val tasteHistory: Flow<List<WatchedItem>>
-        get() = watchedItems
 
     fun episodeProgress(contentId: String): Flow<Map<Pair<Int, Int>, WatchProgress>>
-    fun loadedEpisodeProgress(contentId: String): Map<Pair<Int, Int>, WatchProgress>? = null
     fun airedEpisodeOrder(contentId: String): Flow<List<Pair<Int, Int>>>
     fun isWatched(
         contentId: String,
@@ -47,13 +44,7 @@ interface TrackingProgressProvider {
     suspend fun refresh(intent: TrackingRefreshIntent)
     suspend fun removeProgress(contentId: String, season: Int?, episode: Int?)
     fun applyOptimisticProgress(progress: WatchProgress, quiet: Boolean)
-    fun applyOptimisticProgressBatch(progressList: List<WatchProgress>, quiet: Boolean) {
-        progressList.forEach { progress -> applyOptimisticProgress(progress, quiet) }
-    }
     fun applyOptimisticRemoval(contentId: String, season: Int?, episode: Int?)
-    fun applyOptimisticRemovalBatch(contentId: String, episodes: List<Pair<Int, Int>>) {
-        episodes.forEach { (season, episode) -> applyOptimisticRemoval(contentId, season, episode) }
-    }
     fun clearOptimistic()
     fun retainsLocalProgress(contentId: String): Boolean = false
     fun retainsLocalWatchedEpisode(item: WatchedItem): Boolean = false

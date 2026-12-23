@@ -18,9 +18,6 @@ interface MetaRepository {
         sourceAddonBaseUrl: String? = null
     ): Flow<NetworkResult<Meta>>
 
-    /** Whether an installed addon names this kind of id in its manifest, rather than just accepting anything. */
-    suspend fun addonClaimsMeta(id: String): Boolean = true
-
     fun getMetaFromPrimaryAddon(
         type: String,
         id: String
@@ -35,7 +32,4 @@ interface MetaRepository {
     fun getCachedMeta(type: String, id: String): Meta?
     
     fun clearCache()
-
-    /** Drops cached meta already past its freshness limit; returns how many entries went. */
-    fun dropStaleCaches(): Int = 0
 }

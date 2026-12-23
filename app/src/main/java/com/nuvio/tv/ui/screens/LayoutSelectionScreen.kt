@@ -2,7 +2,6 @@
 
 package com.nuvio.tv.ui.screens
 
-import com.nuvio.tv.ui.v2.components.ArcOwnCard
 import com.nuvio.tv.ui.theme.NuvioTheme
 
 import androidx.compose.foundation.BorderStroke
@@ -177,11 +176,14 @@ private fun LayoutOptionCard(
 ) {
     var isFocused by remember { mutableStateOf(false) }
 
-    ArcOwnCard(
+    Card(
         onClick = onSelect,
         modifier = modifier
             .onFocusChanged { isFocused = it.isFocused },
-        rest = NuvioTheme.colors.BackgroundCard,
+        colors = CardDefaults.colors(
+            containerColor = NuvioTheme.colors.BackgroundCard,
+            focusedContainerColor = NuvioTheme.colors.BackgroundCard
+        ),
         border = CardDefaults.border(
             border = Border.None,
             focusedBorder = Border(
@@ -189,9 +191,9 @@ private fun LayoutOptionCard(
                 shape = RoundedCornerShape(NuvioTheme.radii.xl)
             )
         ),
-        shape = RoundedCornerShape(NuvioTheme.radii.xl),
-        scale = 1.03f
-    ) { focusedInk ->
+        shape = CardDefaults.shape(RoundedCornerShape(NuvioTheme.radii.xl)),
+        scale = CardDefaults.scale(focusedScale = 1.03f)
+    ) {
         Box(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier
@@ -227,7 +229,7 @@ private fun LayoutOptionCard(
                         HomeLayout.MODERN -> stringResource(R.string.layout_modern)
                     },
                     style = MaterialTheme.typography.titleLarge,
-                    color = focusedInk ?: (if (isSelected || isFocused) NuvioTheme.colors.TextPrimary else NuvioTheme.colors.TextSecondary)
+                    color = if (isSelected || isFocused) NuvioTheme.colors.TextPrimary else NuvioTheme.colors.TextSecondary
                 )
 
             Spacer(modifier = Modifier.height(NuvioTheme.spacing.xs))
@@ -239,7 +241,7 @@ private fun LayoutOptionCard(
                     HomeLayout.MODERN -> stringResource(R.string.layout_modern_desc)
                 },
                 style = MaterialTheme.typography.bodySmall,
-                color = focusedInk ?: NuvioTheme.colors.TextTertiary
+                color = NuvioTheme.colors.TextTertiary
             )
             }
 
@@ -247,7 +249,7 @@ private fun LayoutOptionCard(
                 Icon(
                     imageVector = Icons.Default.Check,
                     contentDescription = stringResource(R.string.cd_selected),
-                    tint = focusedInk ?: NuvioTheme.colors.FocusRing,
+                    tint = NuvioTheme.colors.FocusRing,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(NuvioTheme.spacing.sm)

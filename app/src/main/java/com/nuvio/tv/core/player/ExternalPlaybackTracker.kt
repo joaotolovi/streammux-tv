@@ -167,9 +167,8 @@ internal fun resolveExternalNextEpisodeSnapshot(
     ) ?: return ExternalNextEpisodeSnapshot.NoPlayableNextEpisode
     val nextEpisode = nextVideo.episode ?: return ExternalNextEpisodeSnapshot.Unknown
     val isPlayable = ExternalAutoNextPolicy.isPlayableNextEpisode(
-        id = nextVideo.id,
         available = nextVideo.available,
-        released = nextVideo.released
+        hasAired = PlayerNextEpisodeRules.hasEpisodeAired(nextVideo.released)
     )
     if (!isPlayable) return ExternalNextEpisodeSnapshot.NoPlayableNextEpisode
 
@@ -240,13 +239,6 @@ class ExternalPlaybackTracker @Inject constructor(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var zidooMonitorJob: Job? = null
     private var awaitingExternalPlayerResult = false
-    @Volatile private var launchedSinceResume = false
-
-    fun takeReturnFromPlayer(): Boolean {
-        val launched = launchedSinceResume
-        launchedSinceResume = false
-        return launched
-    }
     // Armed only when the loader is raised on return from a persisted (process-recreated) session,
     // where onActivityResult may never fire because the external player killed us and left no
     // pending result. If the result does not arrive within STALE_RETURN_WATCHDOG_MS the session is
@@ -307,11 +299,6 @@ class ExternalPlaybackTracker @Inject constructor(
     // onActivityResult (not in stopTracking, to avoid racing StreamScreen's ON_RESUME).
     private val persistedPrefs by lazy {
         appContext.getSharedPreferences("external_playback_pending", Context.MODE_PRIVATE)
-    }
-
-    init {
-        // MainActivity.onStart reads this file on the main thread; load it from disk before then.
-        scope.launch(Dispatchers.IO) { runCatching { persistedPrefs.contains("contentId") } }
     }
 
     /**
@@ -512,7 +499,7 @@ class ExternalPlaybackTracker @Inject constructor(
         val settings = playerSettingsDataStore.playerSettings.first()
         if (!settings.shouldSendSkipSegments()) return null
 
-        // videoId carries the episode-specific id (e.g. imdb); fall back to contentId.
+        // videoId carries the episode-specific id (e.g. mal:/kitsu:/imdb); fall back to contentId.
         val effectiveId = metadata.videoId.takeIf { it.isNotBlank() } ?: metadata.contentId
 
         val intervals = withTimeoutOrNull(SKIP_RESOLVE_TIMEOUT_MS) {
@@ -572,7 +559,6 @@ class ExternalPlaybackTracker @Inject constructor(
         context: Context
     ): Boolean {
 
-        launchedSinceResume = true
         val input = ExternalPlayerInput(
             url = url,
             title = title,

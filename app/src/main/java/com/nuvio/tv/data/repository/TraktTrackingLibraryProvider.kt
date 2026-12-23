@@ -68,14 +68,15 @@ class TraktTrackingLibraryProvider @Inject constructor(
     override suspend fun getMembershipSnapshot(item: LibraryEntryInput) =
         service.getMembershipSnapshot(item)
 
-    override suspend fun getDefaultMembershipSnapshot(item: LibraryEntryInput) =
-        service.getDefaultMembershipSnapshot(item)
-
     override suspend fun applyMembershipChanges(
         item: LibraryEntryInput,
         changes: ListMembershipChanges,
         destructiveRemovalConfirmed: Boolean
     ) = service.applyMembershipChanges(item, changes)
 
-    override suspend fun refresh(intent: TrackingRefreshIntent) = service.refreshNow()
+    override suspend fun refresh(intent: TrackingRefreshIntent) = when (intent) {
+        TrackingRefreshIntent.AUTOMATIC -> service.ensureFresh()
+        TrackingRefreshIntent.USER_INITIATED,
+        TrackingRefreshIntent.INVALIDATED -> service.refreshNow()
+    }
 }

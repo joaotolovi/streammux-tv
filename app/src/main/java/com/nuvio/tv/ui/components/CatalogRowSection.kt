@@ -1,11 +1,13 @@
 package com.nuvio.tv.ui.components
 
-import com.nuvio.tv.data.mediaserver.ServerCatalog
+import stream.streammux.tv.look.slipsUnderMenu
+import stream.streammux.tv.look.underMenu
+import com.nuvio.tv.ui.util.restoreRowFocus
+import androidx.compose.ui.semantics.clearAndSetSemantics
+
 import com.nuvio.tv.ui.theme.NuvioTheme
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -44,7 +46,6 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -80,10 +81,6 @@ import com.nuvio.tv.ui.util.formatAddonTypeLabel
 import com.nuvio.tv.ui.util.localizedContentType
 import com.nuvio.tv.ui.util.contentTextDirection
 import androidx.compose.ui.platform.LocalContext
-import com.nuvio.tv.ui.v2.components.arcSurfaceColor
-import com.nuvio.tv.ui.v2.components.arcTileBorder
-
-private const val UPDATING_ROW_ALPHA = 0.4f
 
 @OptIn(ExperimentalTvMaterial3Api::class, ExperimentalComposeUiApi::class, ExperimentalFoundationApi::class)
 @Composable
@@ -93,8 +90,6 @@ fun CatalogRowSection(
     onSeeAll: () -> Unit = {},
     showSeeAll: Boolean = catalogRow.hasMore || catalogRow.items.size >= 15,
     seeAllLabel: String? = null,
-    /** Shown under the title of a row whose content is out of date; the rest of the row is dimmed. */
-    updatingLabel: String? = null,
     posterCardStyle: PosterCardStyle = PosterCardDefaults.Style,
     showPosterLabels: Boolean = true,
     showImdbRatings: Boolean = true,
@@ -280,14 +275,15 @@ fun CatalogRowSection(
         val raw = catalogRow.rawType.takeIf { it.isNotBlank() } ?: catalogRow.apiType
         localizedContentType(catalogContext, raw)
     }
-    val catalogTitle = remember(catalogRow.catalogName, catalogRow.addonId, typeLabel, showCatalogTypeSuffix) {
+    val kinds = when (catalogRow.apiType) {
+        "movie" -> stringResource(R.string.smx_films)
+        "series" -> stringResource(R.string.smx_series)
+        else -> typeLabel
+    }
+    val catalogTitle = remember(catalogRow.catalogName, typeLabel, kinds, showCatalogTypeSuffix) {
         val formattedName = catalogRow.catalogName.replaceFirstChar { it.uppercase() }
         if (formattedName.isBlank()) ""
-        else if (showCatalogTypeSuffix && typeLabel.isNotEmpty() && !ServerCatalog.isServerAddonId(catalogRow.addonId)) {
-            "$formattedName - $typeLabel"
-        } else {
-            formattedName
-        }
+        else if (showCatalogTypeSuffix && typeLabel.isNotEmpty()) (if (com.nuvio.tv.BuildConfig.STREAMMUX) "$formattedName · $kinds" else "$formattedName - $typeLabel") else formattedName
     }
 
     Column(modifier = modifier.fillMaxWidth().then(
@@ -306,38 +302,18 @@ fun CatalogRowSection(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.xs)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md)
-                ) {
-                    Text(
-                        modifier = Modifier.weight(1f, fill = false)
-                            .then(if (updatingLabel != null) Modifier.alpha(UPDATING_ROW_ALPHA) else Modifier),
-                        text = catalogTitle.ifBlank { " " },
-                        style = MaterialTheme.typography.headlineMedium.copy(
-                            textDirection = catalogTitle.contentTextDirection()
-                        ),
-                        color = if (catalogTitle.isBlank()) Color.Transparent else NuvioTheme.colors.TextPrimary,
-                        maxLines = 3,
-                        overflow = TextOverflow.Clip
-                    )
-                    if (updatingLabel != null) {
-                        Text(
-                            text = updatingLabel,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = NuvioTheme.colors.TextPrimary,
-                            maxLines = 1,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(NuvioTheme.radii.sm))
-                                .background(NuvioTheme.colors.Secondary.copy(alpha = 0.3f))
-                                .padding(horizontal = NuvioTheme.spacing.sm, vertical = NuvioTheme.spacing.xxs)
-                        )
-                    }
-                }
+                Text(
+                    text = catalogTitle.ifBlank { " " },
+                    style = (if (com.nuvio.tv.BuildConfig.STREAMMUX) stream.streammux.tv.look.Type.row else MaterialTheme.typography.headlineMedium).copy(
+                        textDirection = catalogTitle.contentTextDirection()
+                    ),
+                    color = if (catalogTitle.isBlank()) Color.Transparent else if (com.nuvio.tv.BuildConfig.STREAMMUX) stream.streammux.tv.look.Tone.Row else NuvioTheme.colors.TextPrimary,
+                    maxLines = 3,
+                    overflow = TextOverflow.Clip
+                )
                 if (showAddonName) {
                     val addonText = if (catalogTitle.isBlank()) " " else stringResource(R.string.catalog_from_addon, catalogRow.addonName)
                     Text(
-                        modifier = if (updatingLabel != null) Modifier.alpha(UPDATING_ROW_ALPHA) else Modifier,
                         text = addonText,
                         style = MaterialTheme.typography.labelMedium.copy(
                             textDirection = addonText.contentTextDirection()
@@ -352,8 +328,9 @@ fun CatalogRowSection(
         val defaultBringIntoViewSpec = LocalBringIntoViewSpec.current
         val layoutDirection = LocalLayoutDirection.current
         val isRtl = layoutDirection == LayoutDirection.Rtl
-        val horizontalBringIntoViewSpec = remember(density, defaultBringIntoViewSpec, isRtl) {
-            val startPx = with(density) { NuvioTheme.spacing.xxxl.roundToPx() }
+        val menu = stream.streammux.tv.look.LocalBesideMenu.current
+        val horizontalBringIntoViewSpec = remember(density, defaultBringIntoViewSpec, isRtl, menu) {
+            val startPx = with(density) { (NuvioTheme.spacing.xxxl + menu).roundToPx() }
             @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
             object : BringIntoViewSpec {
                 override val scrollAnimationSpec: AnimationSpec<Float> =
@@ -388,41 +365,39 @@ fun CatalogRowSection(
             null
         }
 
-        // Read apart from composition: the row's layout is rewritten on every measure.
-        val latestRestorerFocusedIndex by rememberUpdatedState(restorerFocusedIndex)
-        val restorerTarget by remember(listState, catalogRow.items, enableRowFocusRestorer) {
-            derivedStateOf {
-                if (!enableRowFocusRestorer) return@derivedStateOf FocusRequester.Default
-                val visibleIndices = listState.layoutInfo.visibleItemsInfo
-                    .map { it.index }
-                    .filter { it in catalogRow.items.indices }
-                val preferredIndex = if (lastFocusedItemIndex.intValue >= 0) {
-                    lastFocusedItemIndex.intValue
-                } else {
-                    latestRestorerFocusedIndex
-                }
-                val idx = preferredIndex.takeIf { it in visibleIndices }
-                    ?: visibleIndices.firstOrNull()
-                idx?.let { visibleIndex ->
-                    catalogRow.items.getOrNull(visibleIndex)?.let { item ->
-                        itemFocusRequestersByKey[rowItemFocusKey(visibleIndex, item)]
-                    }
-                } ?: FocusRequester.Default
-            }
-        }
-
         CompositionLocalProvider(LocalBringIntoViewSpec provides horizontalBringIntoViewSpec) {
         LazyRow(
             state = listState,
             modifier = Modifier
+                .underMenu()
                 .fillMaxWidth()
-                .then(if (updatingLabel != null) Modifier.alpha(UPDATING_ROW_ALPHA) else Modifier)
                 .onFocusChanged { rowHasFocusRef.value = it.hasFocus }
                 .focusRequester(resolvedRowFocusRequester)
-                .focusRestorer(restorerTarget)
+                .restoreRowFocus {
+                    if (enableRowFocusRestorer) {
+                        val visibleIndices = listState.layoutInfo.visibleItemsInfo
+                            .map { it.index }
+                            .filter { it in catalogRow.items.indices }
+                        val preferredIndex = if (lastFocusedItemIndex.intValue >= 0) {
+                            lastFocusedItemIndex.intValue
+                        } else {
+                            restorerFocusedIndex
+                        }
+                        val idx = preferredIndex.takeIf { it in visibleIndices }
+                            ?: visibleIndices.firstOrNull()
+                        idx?.let { visibleIndex ->
+                            catalogRow.items.getOrNull(visibleIndex)?.let { item ->
+                                itemFocusRequestersByKey[rowItemFocusKey(visibleIndex, item)]
+                            }
+                        }
+                            ?: FocusRequester.Default
+                    } else {
+                        FocusRequester.Default
+                    }
+                }
                 .focusGroup(),
-            contentPadding = PaddingValues(start = NuvioTheme.spacing.xxxl, end = 200.dp),
-            horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.lg)
+            contentPadding = PaddingValues(start = NuvioTheme.spacing.xxxl + menu, end = 200.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (com.nuvio.tv.BuildConfig.STREAMMUX) stream.streammux.tv.look.Gauge.CardGap else NuvioTheme.spacing.lg)
         ) {
             itemsIndexed(
                 items = catalogRow.items,
@@ -490,12 +465,13 @@ fun CatalogRowSection(
                     trailerPreviewUrl = trailerPreviewUrl,
                     trailerPreviewAudioUrl = trailerPreviewAudioUrl,
                     onRequestTrailerPreview = latestOnRequestTrailerPreview,
-                    isWatched = rememberPosterWatched(item, latestIsItemWatched),
+                    isWatched = latestIsItemWatched(item),
                     onFocus = onFocusStable,
                     onBackdropExpandedChanged = null,
                     onClick = onItemClickStable,
                     onLongPress = onItemLongPressStable,
                     modifier = Modifier
+                        .slipsUnderMenu(listState, index)
                         .then(directionalFocusModifier)
                         .then(
                             if (isNonFirstPlaceholder) Modifier.focusProperties { canFocus = false }
@@ -519,14 +495,13 @@ fun CatalogRowSection(
                         modifier = Modifier
                             .width(loadingCardWidth)
                             .height(loadingCardHeight)
-                            .clearAndSetSemantics {}
-                            .focusProperties { canFocus = false },
+                              .clearAndSetSemantics {}
+                              .focusProperties { canFocus = false },
                         shape = CardDefaults.shape(shape = seeAllCardShape),
                         colors = CardDefaults.colors(
-                            containerColor = arcSurfaceColor(NuvioTheme.colors.BackgroundCard),
-                            focusedContainerColor = arcSurfaceColor(NuvioTheme.colors.BackgroundCard)
-                        ),
-                        border = CardDefaults.border(border = arcTileBorder(seeAllCardShape))
+                            containerColor = NuvioTheme.colors.BackgroundCard,
+                            focusedContainerColor = NuvioTheme.colors.BackgroundCard
+                        )
                     ) {
                         Box(
                             modifier = Modifier
@@ -558,11 +533,10 @@ fun CatalogRowSection(
                             .then(directionalFocusModifier),
                         shape = CardDefaults.shape(shape = seeAllCardShape),
                         colors = CardDefaults.colors(
-                            containerColor = arcSurfaceColor(NuvioTheme.colors.BackgroundCard),
-                            focusedContainerColor = arcSurfaceColor(NuvioTheme.colors.BackgroundCard)
+                            containerColor = NuvioTheme.colors.BackgroundCard,
+                            focusedContainerColor = NuvioTheme.colors.BackgroundCard
                         ),
                         border = CardDefaults.border(
-                            border = arcTileBorder(seeAllCardShape),
                             focusedBorder = Border(
                                 border = NuvioTheme.focusRing.border(posterCardStyle.focusedBorderWidth),
                                 shape = seeAllCardShape

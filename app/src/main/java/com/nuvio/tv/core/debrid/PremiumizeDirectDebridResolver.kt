@@ -30,28 +30,11 @@ class PremiumizeDirectDebridResolver @Inject constructor(
         val authorization = "Bearer $apiKey"
 
         return try {
-            directDownload(authorization, source, stream, resolve, season, episode)
-        } catch (error: Exception) {
-            if (error is CancellationException) throw error
-            DirectDebridResolveResult.Error
-        }
-    }
-
-    private suspend fun directDownload(
-        authorization: String,
-        source: String,
-        stream: Stream,
-        resolve: StreamClientResolve,
-        season: Int?,
-        episode: Int?
-    ): DirectDebridResolveResult {
-        val retry = NotReadyRetry()
-        while (true) {
             val response = api.directDownload(authorization, source)
             if (!response.isSuccessful) {
                 return when (response.code()) {
                     401, 403 -> DirectDebridResolveResult.Error
-                    else -> DirectDebridResolveResult.busyOrStale(response.code())
+                    else -> DirectDebridResolveResult.Stale
                 }
             }
             val body = response.body() ?: return DirectDebridResolveResult.Stale
@@ -63,24 +46,21 @@ class PremiumizeDirectDebridResolver @Inject constructor(
                     DirectDebridResolveResult.Stale
                 }
             }
-            val files = body.content.orEmpty()
-            if (files.isEmpty() && retry.again()) continue
             val file = fileSelector.selectFile(
-                files = files,
+                files = body.content.orEmpty(),
                 resolve = resolve,
                 season = season,
                 episode = episode
             ) ?: return DirectDebridResolveResult.Stale
-            val url = file.link?.takeIf { it.isNotBlank() }
-            if (url == null) {
-                if (retry.again()) continue
-                return DirectDebridResolveResult.Stale
-            }
-            return DirectDebridResolveResult.Success(
+            val url = file.link?.takeIf { it.isNotBlank() } ?: return DirectDebridResolveResult.Stale
+            DirectDebridResolveResult.Success(
                 url = url,
                 filename = file.displayName().takeIf { it.isNotBlank() } ?: stream.behaviorHints?.filename,
                 videoSize = file.size ?: stream.behaviorHints?.videoSize
             )
+        } catch (error: Exception) {
+            if (error is CancellationException) throw error
+            DirectDebridResolveResult.Error
         }
     }
 

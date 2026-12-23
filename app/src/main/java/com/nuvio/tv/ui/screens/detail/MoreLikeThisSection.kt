@@ -36,7 +36,6 @@ import androidx.tv.material3.Text
 import com.nuvio.tv.domain.model.MetaPreview
 import com.nuvio.tv.ui.components.GridContentCard
 import com.nuvio.tv.ui.components.PosterCardStyle
-import com.nuvio.tv.ui.components.rememberScaledPosterCardStyle
 
 @OptIn(ExperimentalComposeUiApi::class, ExperimentalFoundationApi::class)
 @Composable
@@ -51,7 +50,7 @@ fun MoreLikeThisSection(
     restoreItemId: String? = null,
     restoreFocusToken: Int = 0,
     blockDefaultRestore: Boolean = false,
-    lastFocusedItemId: String? = null,
+    lastFocusedItemId: () -> String? = { null },
     onLastFocusedItemIdChange: (String) -> Unit = {},
     onRestoreFocusHandled: () -> Unit = {},
     onItemFocused: (MetaPreview) -> Unit = {},
@@ -74,12 +73,13 @@ fun MoreLikeThisSection(
     val firstItemFocusRequester = remember { FocusRequester() }
     val restoreFocusRequester = remember { FocusRequester() }
     val itemFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
-    val lastFocusedRequester = remember(lastFocusedItemId, items, restoreItemId) {
-        when {
-            lastFocusedItemId == null -> firstItemFocusRequester
-            lastFocusedItemId == restoreItemId -> restoreFocusRequester
-            lastFocusedItemId == items.firstOrNull()?.id -> firstItemFocusRequester
-            else -> itemFocusRequesters.getOrPut(lastFocusedItemId) { FocusRequester() }
+    fun lastFocusedRequester(): FocusRequester {
+        val lastFocusedId = lastFocusedItemId()
+        return when {
+            lastFocusedId == null -> firstItemFocusRequester
+            lastFocusedId == restoreItemId -> restoreFocusRequester
+            lastFocusedId == items.firstOrNull()?.id -> firstItemFocusRequester
+            else -> itemFocusRequesters.getOrPut(lastFocusedId) { FocusRequester() }
         }
     }
 
@@ -107,7 +107,7 @@ fun MoreLikeThisSection(
         Modifier
     }
 
-    val landscapeStyle = rememberScaledPosterCardStyle(remember(posterCardCornerRadius) {
+    val landscapeStyle = remember(posterCardCornerRadius) {
         PosterCardStyle(
             width = 260.dp,
             height = 146.dp,
@@ -115,7 +115,7 @@ fun MoreLikeThisSection(
             focusedBorderWidth = NuvioTheme.spacing.xxs,
             focusedScale = 1.02f
         )
-    })
+    }
 
     Column(
         modifier = Modifier
@@ -131,11 +131,11 @@ fun MoreLikeThisSection(
                     when {
                         restorePending -> restoreFocusRequester
                         blockDefaultRestore -> FocusRequester.Cancel
-                        else -> lastFocusedRequester
+                        else -> lastFocusedRequester()
                     }
                 }
                 .focusGroup(),
-            contentPadding = PaddingValues(start = detailStartInset, end = NuvioTheme.spacing.xxxl, top = 6.dp, bottom = 6.dp),
+            contentPadding = PaddingValues(horizontal = NuvioTheme.spacing.xxxl, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md)
         ) {
             itemsIndexed(

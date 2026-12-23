@@ -1,11 +1,5 @@
 package com.nuvio.tv.ui.screens.search
 
-import com.nuvio.tv.ui.v2.appearance.LocalV2Appearance
-import com.nuvio.tv.ui.v2.appearance.V2Atmosphere
-import com.nuvio.tv.ui.v2.components.nuvioControlSurface
-import com.nuvio.tv.ui.v2.components.nuvioGlass
-import com.nuvio.tv.ui.v2.components.nuvioV2Focus
-import com.nuvio.tv.ui.v2.components.GlassRole
 import com.nuvio.tv.ui.theme.NuvioTheme
 import com.nuvio.tv.ui.screens.home.HeroBackdropState
 
@@ -42,14 +36,15 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -92,10 +87,7 @@ import com.nuvio.tv.ui.util.dpadVerticalFastScroll
 import com.nuvio.tv.ui.util.formatAddonTypeLabel
 import com.nuvio.tv.ui.util.localizedContentType
 import com.nuvio.tv.ui.util.localizedGenreLabel
-import com.nuvio.tv.ui.v2.components.arcSurface
-import com.nuvio.tv.ui.v2.components.arcLook
-import com.nuvio.tv.ui.v2.components.SurfaceKind
-import com.nuvio.tv.ui.v2.components.ArcLook
+import com.nuvio.tv.ui.util.restoreGridFocus
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -107,7 +99,7 @@ internal fun DiscoverSection(
     focusResults: Boolean,
     showBuiltInHeader: Boolean = true,
     firstItemFocusRequester: FocusRequester,
-    focusedItemIndex: Int,
+    focusedItemIndexProvider: () -> Int,
     shouldRestoreFocusedItem: Boolean,
     blockFilterFocus: Boolean = false,
     onRestoreFocusedItemHandled: () -> Unit,
@@ -116,8 +108,6 @@ internal fun DiscoverSection(
     onSelectType: (String) -> Unit,
     onSelectCatalog: (String) -> Unit,
     onSelectGenre: (String?) -> Unit,
-    onSelectLetter: (String?) -> Unit = {},
-    onSetUnwatched: (Boolean) -> Unit = {},
     onLoadMore: () -> Unit,
     onItemLongPress: (MetaPreview, String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
@@ -216,48 +206,6 @@ internal fun DiscoverSection(
                 },
                 blockFocus = blockFilterFocus
             )
-
-            val letters = selectedCatalog?.letters.orEmpty()
-            if (letters.isNotEmpty()) {
-                val allLetters = stringResource(R.string.discover_letter_all)
-                DiscoverDropdownPicker(
-                    modifier = Modifier.weight(1f),
-                    title = stringResource(R.string.discover_filter_letter),
-                    value = uiState.selectedDiscoverLetter ?: allLetters,
-                    selectedValue = uiState.selectedDiscoverLetter ?: "__default__",
-                    expanded = expandedPicker == "letter",
-                    options = listOf(DiscoverOption(allLetters, "__default__")) + letters.map { DiscoverOption(it, it) },
-                    onExpandedChange = { shouldExpand ->
-                        expandedPicker = if (shouldExpand) "letter" else null
-                    },
-                    onSelect = { option ->
-                        onSelectLetter(option.value.takeUnless { it == "__default__" })
-                        expandedPicker = null
-                    },
-                    blockFocus = blockFilterFocus
-                )
-            }
-
-            if (selectedCatalog?.offersUnwatched == true) {
-                val allTitles = stringResource(R.string.discover_show_all)
-                val unwatched = stringResource(R.string.discover_show_unwatched)
-                DiscoverDropdownPicker(
-                    modifier = Modifier.weight(1f),
-                    title = stringResource(R.string.discover_filter_show),
-                    value = if (uiState.discoverUnwatchedOnly) unwatched else allTitles,
-                    selectedValue = if (uiState.discoverUnwatchedOnly) "unwatched" else "all",
-                    expanded = expandedPicker == "show",
-                    options = listOf(DiscoverOption(allTitles, "all"), DiscoverOption(unwatched, "unwatched")),
-                    onExpandedChange = { shouldExpand ->
-                        expandedPicker = if (shouldExpand) "show" else null
-                    },
-                    onSelect = { option ->
-                        onSetUnwatched(option.value == "unwatched")
-                        expandedPicker = null
-                    },
-                    blockFocus = blockFilterFocus
-                )
-            }
         }
 
         selectedCatalog?.let { catalog ->
@@ -269,10 +217,6 @@ internal fun DiscoverSection(
                         ?.let(::add)
                 }
                 uiState.selectedDiscoverGenre?.let { add(localizedGenreLabel(it)) }
-                uiState.selectedDiscoverLetter?.takeIf { it in catalog.letters }?.let {
-                    add(localContext.getString(R.string.discover_letter_selected, it))
-                }
-                if (uiState.discoverUnwatchedOnly && catalog.offersUnwatched) add(localContext.getString(R.string.discover_show_unwatched))
             }
             Text(
                 text = metadataSegments.joinToString(" • "),
@@ -302,15 +246,10 @@ internal fun DiscoverSection(
                     watchedSeriesIds = watchedSeriesIds,
                     focusResults = focusResults,
                     firstItemFocusRequester = firstItemFocusRequester,
-                    focusedItemIndex = focusedItemIndex,
+                    focusedItemIndexProvider = focusedItemIndexProvider,
                     shouldRestoreFocusedItem = shouldRestoreFocusedItem,
                     onRestoreFocusedItemHandled = onRestoreFocusedItemHandled,
-                    onItemFocused = { index ->
-                        uiState.discoverResults.getOrNull(index)?.let { item ->
-                            HeroBackdropState.selectPageArtwork("${item.apiType}:${item.id}", item.backdropUrl)
-                        }
-                        onDiscoverItemFocused(index)
-                    },
+                    onItemFocused = onDiscoverItemFocused,
                     pendingCount = uiState.pendingDiscoverResults.size,
                     canLoadMore = uiState.discoverHasMore,
                     isLoadingMore = uiState.discoverLoadingMore,
@@ -326,8 +265,7 @@ internal fun DiscoverSection(
                     onItemLongPress = { item ->
                         onItemLongPress(item, selectedCatalog?.addonBaseUrl ?: "")
                     },
-                    filterKey = "${uiState.selectedDiscoverType}|${uiState.selectedDiscoverCatalogKey}|${uiState.selectedDiscoverGenre}|" +
-                        "${uiState.selectedDiscoverLetter}|${uiState.discoverUnwatchedOnly}"
+                    filterKey = "${uiState.selectedDiscoverType}|${uiState.selectedDiscoverCatalogKey}|${uiState.selectedDiscoverGenre}"
                 )
                 }
             }
@@ -400,7 +338,6 @@ private fun DiscoverDropdownPicker(
             onClick = { onExpandedChange(!expanded) },
             modifier = Modifier
                 .fillMaxWidth()
-                .nuvioControlSurface(RoundedCornerShape(14.dp))
                 .onSizeChanged { anchorSize = it }
                 .onFocusChanged { state ->
                     isFocused = state.isFocused
@@ -411,10 +348,10 @@ private fun DiscoverDropdownPicker(
                 ),
             shape = CardDefaults.shape(shape = RoundedCornerShape(14.dp)),
             colors = CardDefaults.colors(
-                containerColor = if (LocalV2Appearance.current != null) Color.Transparent else NuvioTheme.colors.BackgroundCard,
-                focusedContainerColor = if (LocalV2Appearance.current != null) Color.Transparent else NuvioTheme.colors.FocusBackground
+                containerColor = NuvioTheme.colors.BackgroundCard,
+                focusedContainerColor = NuvioTheme.colors.FocusBackground
             ),
-            border = if (LocalV2Appearance.current != null) CardDefaults.border(border = androidx.tv.material3.Border.None, focusedBorder = androidx.tv.material3.Border.None) else CardDefaults.border(
+            border = CardDefaults.border(
                 border = Border(
                     border = BorderStroke(NuvioTheme.spacing.hairline, NuvioTheme.colors.Border),
                     shape = RoundedCornerShape(14.dp)
@@ -472,24 +409,23 @@ private fun DiscoverDropdownPicker(
             },
             modifier = Modifier
                 .width(with(LocalDensity.current) { anchorSize.width.toDp() })
-                .heightIn(max = 320.dp)
-                .then(if (arcLook() != ArcLook.STANDARD) Modifier.arcSurface(SurfaceKind.PANEL, RoundedCornerShape(14.dp), NuvioTheme.colors.BackgroundCard) else Modifier),
+                .heightIn(max = 320.dp),
             shape = RoundedCornerShape(14.dp),
-            containerColor = if (arcLook() != ArcLook.STANDARD) Color.Transparent else NuvioTheme.colors.BackgroundCard,
+            containerColor = NuvioTheme.colors.BackgroundCard,
             tonalElevation = NuvioTheme.spacing.none,
             shadowElevation = NuvioTheme.spacing.sm,
-            border = if (arcLook() != ArcLook.STANDARD) null else BorderStroke(NuvioTheme.spacing.hairline, NuvioTheme.colors.Border)
+            border = BorderStroke(NuvioTheme.spacing.hairline, NuvioTheme.colors.Border)
         ) {
             options.forEach { option ->
                 val isSelected = option.value == selectedValue
                 val isOptionFocused = option.value == focusedOptionValue
                 val itemTextColor = when {
-                    isOptionFocused && LocalV2Appearance.current == null -> NuvioTheme.colors.OnSecondary
+                    isOptionFocused -> NuvioTheme.colors.OnSecondary
                     isSelected -> NuvioTheme.colors.TextPrimary
                     else -> NuvioTheme.colors.TextPrimary
                 }
                 val itemBackgroundColor = when {
-                    isOptionFocused -> NuvioTheme.colors.Secondary.copy(alpha = if (LocalV2Appearance.current != null) .20f else 1f)
+                    isOptionFocused -> NuvioTheme.colors.Secondary
                     isSelected -> NuvioTheme.colors.FocusBackground
                     else -> Color.Transparent
                 }
@@ -506,7 +442,6 @@ private fun DiscoverDropdownPicker(
                             }
                         )
                         .padding(horizontal = 6.dp, vertical = NuvioTheme.spacing.xxs)
-                        .nuvioV2Focus(isOptionFocused, RoundedCornerShape(10.dp), stationary = true)
                         .background(
                             color = itemBackgroundColor,
                             shape = RoundedCornerShape(10.dp)
@@ -555,7 +490,7 @@ internal fun DiscoverGrid(
     watchedSeriesIds: Set<String> = emptySet(),
     focusResults: Boolean,
     firstItemFocusRequester: FocusRequester,
-    focusedItemIndex: Int,
+    focusedItemIndexProvider: () -> Int,
     shouldRestoreFocusedItem: Boolean,
     onRestoreFocusedItemHandled: () -> Unit,
     onItemFocused: (Int) -> Unit,
@@ -583,8 +518,10 @@ internal fun DiscoverGrid(
     var localShouldRestoreFocusedItem by remember { mutableStateOf(false) }
     val effectiveFocusedItemIndex = if (localShouldRestoreFocusedItem) {
         localRestoreFocusedItemIndex
+    } else if (shouldRestoreFocusedItem) {
+        focusedItemIndexProvider()
     } else {
-        focusedItemIndex
+        -1
     }
     val effectiveShouldRestoreFocusedItem = shouldRestoreFocusedItem || localShouldRestoreFocusedItem
     val actionType = when {
@@ -643,21 +580,20 @@ internal fun DiscoverGrid(
 
     // Infinite scroll: auto-load more when the user scrolls near the end.
     val shouldAutoLoad = canLoadMore && !isLoadingMore && items.isNotEmpty()
-    LaunchedEffect(gridState.firstVisibleItemIndex, items.size, shouldAutoLoad) {
+    val currentOnLoadMore by rememberUpdatedState(onLoadMore)
+    LaunchedEffect(gridState, items.size, shouldAutoLoad) {
         if (!shouldAutoLoad) return@LaunchedEffect
-        val lastVisible = gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: return@LaunchedEffect
-        if (lastVisible >= items.size - 6) {
-            onLoadMore()
+        snapshotFlow {
+            gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index
+        }.collect { lastVisible ->
+            if (lastVisible != null && lastVisible >= items.size - 6) {
+                currentOnLoadMore()
+            }
         }
     }
 
-    // Per-item FocusRequesters for focusRestorer on the grid.
-    // Pre-create the requester for the focused item so focusRestorer can use it
-    // even before the grid items are composed (first return from navigation).
+    // Shared by focus restoration and fast-scroll landing.
     val itemFocusRequesters = remember { mutableMapOf<Int, FocusRequester>() }
-    val focusedItemRequester = remember(focusedItemIndex) {
-        itemFocusRequesters.getOrPut(focusedItemIndex) { FocusRequester() }
-    }
 
     // Column the user was navigating in at the moment fast-scroll engaged.
     // Captured on drag-start (see onFastScrollingChanged below) because the
@@ -672,7 +608,7 @@ internal fun DiscoverGrid(
             minSize = if (globalLandscape) posterCardStyle.height else adaptiveStyle.width
         ),
         modifier = Modifier.fillMaxSize()
-            .focusRestorer { focusedItemRequester }
+            .restoreGridFocus { itemFocusRequesters[focusedItemIndexProvider()] }
             .dpadVerticalFastScroll(
                 scrollableState = gridState,
                 onFastScrollingChanged = { active ->
@@ -681,9 +617,10 @@ internal fun DiscoverGrid(
                     // so clearing here would wipe the column right before
                     // landing reads it. Next drag-start will overwrite.
                     if (active) {
+                        val currentFocusedIndex = focusedItemIndexProvider()
                         fastScrollStartColumn = gridState.layoutInfo
                             .visibleItemsInfo
-                            .firstOrNull { it.index == focusedItemIndex }
+                            .firstOrNull { it.index == currentFocusedIndex }
                             ?.column
                     }
                 },
@@ -832,7 +769,6 @@ private fun DiscoverActionCard(
                     if (globalLandscape) Modifier.fillMaxWidth().aspectRatio(com.nuvio.tv.domain.model.PosterShape.LANDSCAPE.aspectRatio())
                     else Modifier.width(posterCardStyle.width).height(posterCardStyle.height)
                 )
-                .nuvioControlSurface(cardShape)
                 .focusProperties { canFocus = actionType != DiscoverGridAction.Loading }
                 .onPreviewKeyEvent { event ->
                     actionType != DiscoverGridAction.None &&
@@ -846,16 +782,16 @@ private fun DiscoverActionCard(
                 ),
             shape = CardDefaults.shape(shape = cardShape),
             colors = CardDefaults.colors(
-                containerColor = if (LocalV2Appearance.current != null) Color.Transparent else NuvioTheme.colors.BackgroundCard,
-                focusedContainerColor = if (LocalV2Appearance.current != null) Color.Transparent else NuvioTheme.colors.FocusBackground
+                containerColor = NuvioTheme.colors.BackgroundCard,
+                focusedContainerColor = NuvioTheme.colors.FocusBackground
             ),
             border = CardDefaults.border(
-                focusedBorder = if (LocalV2Appearance.current != null) Border.None else Border(
+                focusedBorder = Border(
                     border = NuvioTheme.focusRing.border(posterCardStyle.focusedBorderWidth),
                     shape = cardShape
                 )
             ),
-            scale = CardDefaults.scale(focusedScale = if (LocalV2Appearance.current != null) 1f else posterCardStyle.focusedScale)
+            scale = CardDefaults.scale(focusedScale = posterCardStyle.focusedScale)
         ) {
             Box(
                 modifier = Modifier

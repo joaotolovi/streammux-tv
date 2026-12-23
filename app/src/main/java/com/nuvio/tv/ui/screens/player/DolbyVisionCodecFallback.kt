@@ -53,16 +53,8 @@ object DolbyVisionCodecFallback {
      */
     fun findDvDecodersIgnoringProfile(): List<MediaCodecInfo> {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return emptyList()
-        return scanCache.get()
-    }
 
-    // The track selector asks at every selection, audio switches included. A scan rebuilds the codec list and opens
-    // a hardware decoder per entry, so the answer is kept for the process unless a probe failed (decoder busy).
-    private val scanCache = StableScanCache { scanDvDecoders() }
-
-    private fun scanDvDecoders(): StableScanCache.Scan<List<MediaCodecInfo>> {
-        var stable = true
-        val decoders = runCatching {
+        return runCatching {
             val codecList = MediaCodecList(MediaCodecList.REGULAR_CODECS)
             val results = mutableListOf<MediaCodecInfo>()
 
@@ -84,7 +76,6 @@ object DolbyVisionCodecFallback {
 
                 if (!probeCodecInstantiation(info.name)) {
                     Log.w(TAG, "Skipping ${info.name}: probe instantiation failed")
-                    stable = false
                     continue
                 }
 
@@ -127,10 +118,8 @@ object DolbyVisionCodecFallback {
             results
         }.getOrElse { e ->
             Log.e(TAG, "Error probing DV decoders", e)
-            stable = false
             emptyList()
         }
-        return StableScanCache.Scan(decoders, stable)
     }
 
     /**
@@ -153,21 +142,4 @@ object DolbyVisionCodecFallback {
     }
 
     private const val DV_MIME = MimeTypes.VIDEO_DOLBY_VISION
-}
-
-internal class StableScanCache<T : Any>(private val scan: () -> Scan<T>) {
-    data class Scan<T>(val value: T, val stable: Boolean)
-
-    @Volatile
-    private var kept: T? = null
-
-    fun get(): T {
-        kept?.let { return it }
-        synchronized(this) {
-            kept?.let { return it }
-            val result = scan()
-            if (result.stable) kept = result.value
-            return result.value
-        }
-    }
 }

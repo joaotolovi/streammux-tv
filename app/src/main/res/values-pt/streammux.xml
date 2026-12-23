@@ -13,4 +13,24 @@
     <string name="smx_plan_missing">Sem plano ativo</string>
     <string name="smx_plan_missing_hint">Ative seu plano em streammux.stream para assistir.</string>
     <string name="smx_plan_missing_managed">Peça a quem administra seu acesso para renovar.</string>
+    <string name="smx_tv_title">TV ao vivo</string>
+    <string name="smx_tv_live">AO VIVO</string>
+    <string name="smx_tv_favorites">Favoritos</string>
+    <string name="smx_tv_recent">Recentes</string>
+    <string name="smx_tv_search">Buscar canais</string>
+    <string name="smx_tv_search_hint">Digite um canal ou programa.</string>
+    <string name="smx_tv_nothing">Nada encontrado com esse nome.</string>
+    <string name="smx_tv_no_guide">Sem programação</string>
+    <string name="smx_tv_failed">Não deu para carregar os canais. Confira a conexão.</string>
+    <string name="smx_tv_down">Este canal está fora do ar agora. Tente outro.</string>
+    <string name="smx_tv_next">A seguir, %1$s: %2$s</string>
+    <string name="smx_tv_favorite_added">%1$s está nos seus favoritos</string>
+    <string name="smx_tv_favorite_removed">%1$s saiu dos seus favoritos</string>
+    <string name="smx_next_title">Próximo título</string>
+    <string name="smx_starring">Estrelando</string>
+    <string name="smx_dubbed">Dublado</string>
+    <string name="smx_original_audio">Áudio original</string>
+    <string name="smx_directing">Direção</string>
+    <string name="smx_films">Filmes</string>
+    <string name="smx_series">Séries</string>
 </resources>

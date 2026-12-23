@@ -2,7 +2,6 @@
 
 package com.nuvio.tv.ui.screens.settings
 
-import com.nuvio.tv.ui.v2.components.arcSurfaceColor
 import com.nuvio.tv.ui.theme.NuvioTheme
 
 import android.view.KeyEvent
@@ -43,6 +42,8 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Border
+import androidx.tv.material3.Button
+import androidx.tv.material3.ButtonDefaults
 import androidx.tv.material3.Card
 import androidx.tv.material3.CardDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
@@ -70,7 +71,6 @@ fun AnimeSkipSettingsContent(
             modifier = Modifier.fillMaxWidth().weight(1f)
         ) {
             val animeSkipListState = rememberLazyListState()
-            SettingsJumpScroll(animeSkipListState, SettingsCategory.INTEGRATION)
             Box(modifier = Modifier.fillMaxSize()) {
             LazyColumn(
                 state = animeSkipListState,
@@ -139,7 +139,7 @@ private fun AnimeSkipClientIdDialog(
 
     LaunchedEffect(Unit) {
         viewModel.validationError.collect {
-            com.nuvio.tv.ui.components.ArcNotice.makeText(context, invalidClientIdMsg, Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, invalidClientIdMsg, Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -153,8 +153,8 @@ private fun AnimeSkipClientIdDialog(
             onClick = { inputFocusRequester.requestFocus() },
             modifier = Modifier.fillMaxWidth().onFocusChanged { isInputFocused = it.isFocused || it.hasFocus },
             colors = CardDefaults.colors(
-                containerColor = arcSurfaceColor(NuvioTheme.colors.BackgroundElevated),
-                focusedContainerColor = arcSurfaceColor(NuvioTheme.colors.BackgroundElevated)
+                containerColor = NuvioTheme.colors.BackgroundElevated,
+                focusedContainerColor = NuvioTheme.colors.BackgroundElevated
             ),
             border = CardDefaults.border(
                 border = Border(
@@ -206,24 +206,31 @@ private fun AnimeSkipClientIdDialog(
         }
 
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            SettingsLookButton(
-                text = stringResource(R.string.action_cancel),
+            Button(
                 onClick = onDismiss,
-                rest = NuvioTheme.colors.BackgroundElevated
-            )
+                colors = ButtonDefaults.colors(
+                    containerColor = NuvioTheme.colors.BackgroundElevated,
+                    contentColor = NuvioTheme.colors.TextPrimary
+                )
+            ) { Text(stringResource(R.string.action_cancel)) }
             Spacer(modifier = Modifier.width(NuvioTheme.spacing.sm))
-            SettingsLookButton(
-                text = stringResource(R.string.action_clear),
+            Button(
                 onClick = onClear,
-                rest = NuvioTheme.colors.BackgroundElevated
-            )
+                colors = ButtonDefaults.colors(
+                    containerColor = NuvioTheme.colors.BackgroundElevated,
+                    contentColor = NuvioTheme.colors.TextPrimary
+                )
+            ) { Text(stringResource(R.string.action_clear)) }
             Spacer(modifier = Modifier.width(NuvioTheme.spacing.sm))
-            SettingsLookButton(
-                text = if (validating) stringResource(R.string.action_saving) else stringResource(R.string.action_save),
+            Button(
                 onClick = { if (!validating) viewModel.validateAndSave(value, onSaved) },
-                rest = NuvioTheme.colors.BackgroundCard,
-                primary = true
-            )
+                colors = ButtonDefaults.colors(
+                    containerColor = NuvioTheme.colors.BackgroundCard,
+                    contentColor = NuvioTheme.colors.TextPrimary
+                )
+            ) {
+                Text(if (validating) stringResource(R.string.action_saving) else stringResource(R.string.action_save))
+            }
         }
     }
 }

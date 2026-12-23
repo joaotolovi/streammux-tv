@@ -7,7 +7,6 @@ import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
 import android.util.Log
-import com.nuvio.tv.core.util.hasPendingJob
 import com.nuvio.tv.core.util.scheduleSafely
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
@@ -22,22 +21,6 @@ import kotlinx.coroutines.launch
 private const val TAG = "TvChannelSync"
 private const val JOB_ID_PERIODIC = 10_010
 private const val JOB_ID_IMMEDIATE = 10_011
-private const val PERIODIC_INTERVAL_MS = 15 * 60_000L  // 15 minutes (JobScheduler OS minimum)
-
-internal const val IMMEDIATE_DEADLINE_MS = 5_000L
-
-// Android delivers onStartJob on the main thread, so keep the boot/install refresh out of a cold start.
-internal const val AFTER_START_MIN_LATENCY_MS = 30_000L
-internal const val AFTER_START_DEADLINE_MS = 60_000L
-
-internal data class ImmediateJobTiming(val minLatencyMs: Long, val deadlineMs: Long)
-
-internal fun immediateJobTiming(afterAppStart: Boolean): ImmediateJobTiming =
-    if (afterAppStart) {
-        ImmediateJobTiming(AFTER_START_MIN_LATENCY_MS, AFTER_START_DEADLINE_MS)
-    } else {
-        ImmediateJobTiming(0L, IMMEDIATE_DEADLINE_MS)
-    }
 
 /**
  * Background job that keeps the Continue Watching preview channel in sync when the app
@@ -68,8 +51,8 @@ class TvChannelRefreshJobService : JobService() {
         val syncService = entryPoint.channelSyncService()
         val manager = entryPoint.channelManager()
 
-        if (!manager.isSupported() || syncService.isAppInForeground) {
-            Log.d(TAG, "Background job skipped: ${if (manager.isSupported()) "Arc is in front" else "no channels"}")
+        if (!manager.isSupported()) {
+            jobFinished(params, false)
             return false
         }
 
@@ -96,33 +79,20 @@ class TvChannelRefreshJobService : JobService() {
     }
 
     companion object {
-        fun schedulePeriodic(context: Context) {
+        fun cancelPeriodic(context: Context) {
             val scheduler = context.getSystemService(Context.JOB_SCHEDULER_SERVICE) as JobScheduler
-            if (scheduler.hasPendingJob(JOB_ID_PERIODIC)) return
-            val job = JobInfo.Builder(
-                JOB_ID_PERIODIC,
-                ComponentName(context, TvChannelRefreshJobService::class.java)
-            )
-                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
-                .setPeriodic(PERIODIC_INTERVAL_MS)
-                .setPersisted(true)
-                .build()
-            if (!scheduler.scheduleSafely(job)) return
-            Log.d(TAG, "Scheduled periodic TV channel refresh every ${PERIODIC_INTERVAL_MS / 60_000}min")
+            scheduler.cancel(JOB_ID_PERIODIC)
         }
 
-        /** [afterAppStart] for refreshes asked for by a reboot or an update, which can arrive during a cold start. */
-        fun scheduleImmediate(context: Context, afterAppStart: Boolean = false) {
+        fun scheduleImmediate(context: Context) {
             val scheduler = context.getSystemService(Context.JOB_SCHEDULER_SERVICE) as JobScheduler
-            val timing = immediateJobTiming(afterAppStart)
-            val builder = JobInfo.Builder(
+            val job = JobInfo.Builder(
                 JOB_ID_IMMEDIATE,
                 ComponentName(context, TvChannelRefreshJobService::class.java)
             )
                 .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
-                .setOverrideDeadline(timing.deadlineMs)
-            if (timing.minLatencyMs > 0L) builder.setMinimumLatency(timing.minLatencyMs)
-            val job = builder.build()
+                .setOverrideDeadline(5_000)
+                .build()
             if (!scheduler.scheduleSafely(job)) return
             Log.d(TAG, "Scheduled immediate TV channel refresh")
         }

@@ -1,11 +1,8 @@
 package com.nuvio.tv.data.mdblist
 
-import android.util.Log
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
@@ -108,69 +105,28 @@ class MdbListAuthRepository(
         if (rejectedAccessToken == null && current.tokens.expiresAtEpochMs - nowEpochMs() > 60_000L) {
             return@withLock current
         }
-        Log.d(
-            TAG,
-            "refresh start profile=${scope.profileId} gen=${scope.generation} " +
-                "reason=${if (rejectedAccessToken != null) "rejected" else "expiring"} " +
-                "secondsLeft=${(current.tokens.expiresAtEpochMs - nowEpochMs()) / 1_000L}"
+        val response = oauth(
+            "/oauth/token/",
+            mapOf("grant_type" to "refresh_token", "refresh_token" to current.tokens.refreshToken),
+            scope
         )
-        withContext(NonCancellable) {
-            val response = try {
-                oauth(
-                    "/oauth/token/",
-                    mapOf("grant_type" to "refresh_token", "refresh_token" to current.tokens.refreshToken),
-                    scope
-                )
-            } catch (error: CancellationException) {
-                Log.w(TAG, "refresh dropped reason=${if (store.isCurrent(scope)) "cancelled" else "scope-changed"}")
-                throw error
-            } catch (error: MdbListApiException) {
-                Log.w(TAG, "refresh failed status=${error.status} code=${error.code} result=kept")
-                throw error
+        if (response.status !in 200..299) {
+            if (response.errorCode() in setOf("invalid_grant", "invalid_token")) {
+                store.clearAuth(scope, MdbListAuthError.AUTHORIZATION_REVOKED, current.tokens.accessToken)
+                throw MdbListAuthException(MdbListAuthError.AUTHORIZATION_REVOKED)
             }
-            if (response.status !in 200..299) {
-                if (response.errorCode() in setOf("invalid_grant", "invalid_token")) {
-                    val cleared = store.clearAuth(
-                        scope,
-                        MdbListAuthError.AUTHORIZATION_REVOKED,
-                        current.tokens.accessToken,
-                        signOut = MdbListSignOut(nowEpochMs(), response.status, response.errorCode())
-                    )
-                    Log.w(
-                        TAG,
-                        "refresh failed status=${response.status} code=${response.errorCode()} " +
-                            "result=${if (cleared) "signed-out" else "kept"}"
-                    )
-                    throw MdbListAuthException(MdbListAuthError.AUTHORIZATION_REVOKED)
-                }
-                Log.w(TAG, "refresh failed status=${response.status} code=${response.errorCode()} result=kept")
-                throw MdbListApiException(response.status, response.errorCode())
-            }
-            val tokens = try {
-                tokensFrom(response, current.tokens.refreshToken)
-            } catch (error: MdbListAuthException) {
-                Log.w(TAG, "refresh dropped reason=invalid-response:${rejectedTokenField(response.body)}")
-                throw error
-            }
-            if (!store.refreshTokens(tokens, current)) {
-                Log.w(TAG, "refresh dropped reason=${if (store.isCurrent(scope)) "token-changed" else "scope-changed"}")
-                scopeChanged()
-            }
-            Log.d(
-                TAG,
-                "refresh stored profile=${scope.profileId} " +
-                    "expiresIn=${(tokens.expiresAtEpochMs - nowEpochMs() + 500L) / 1_000L} " +
-                    "newRefreshToken=${tokens.refreshToken != current.tokens.refreshToken}"
-            )
-            MdbListAuthorization(scope, tokens)
+            throw MdbListApiException(response.status, response.errorCode())
         }
+        val tokens = tokensFrom(response, current.tokens.refreshToken)
+        if (!store.refreshTokens(tokens, current)) scopeChanged()
+        MdbListAuthorization(scope, tokens)
     }
 
     suspend fun disconnect(scope: MdbListAuthScope = store.scope()): Boolean {
         store.checkScope(scope)
         val current = store.authorization()
         if (current != null && current.scope != scope) scopeChanged()
-        if (!store.clearAuth(scope, disconnectedAtEpochMs = nowEpochMs())) scopeChanged()
+        if (!store.clearAuth(scope)) scopeChanged()
         if (current == null) return true
         return try {
             val response = http.execute(
@@ -214,16 +170,6 @@ class MdbListAuthRepository(
         return MdbListTokens(accessToken, refreshToken, expiresAt(payload.expiresIn, nowEpochMs()))
     }
 
-    private fun rejectedTokenField(body: String): String {
-        val payload = runCatching { json.decodeFromString<MdbListTokenResponse>(body) }.getOrNull() ?: return "body"
-        return when {
-            payload.accessToken.isNullOrBlank() -> "access_token"
-            !payload.tokenType.equals("Bearer", ignoreCase = true) -> "token_type"
-            payload.scope != null && "write" !in payload.scope.split(Regex("\\s+")) -> "scope"
-            else -> "expires_in"
-        }
-    }
-
     private fun verificationUrl(value: String?) = value?.toHttpUrlOrNull()
         ?.takeIf { it.isHttps && it.host == "mdblist.com" && it.username.isEmpty() && it.password.isEmpty() }
         ?: invalidResponse()
@@ -237,8 +183,4 @@ class MdbListAuthRepository(
 
     private fun invalidResponse(): Nothing = throw MdbListAuthException(MdbListAuthError.INVALID_RESPONSE)
     private fun scopeChanged(): Nothing = throw CancellationException("MDBList account changed")
-
-    private companion object {
-        const val TAG = "MdbListAuth"
-    }
 }

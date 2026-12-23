@@ -5,45 +5,26 @@
 
 package com.nuvio.tv.ui.screens.player
 
-import com.nuvio.tv.ui.v2.components.arcControl
-import com.nuvio.tv.core.player.thumbnail.handsPlayerBackOnRestart
-import com.nuvio.tv.core.player.thumbnail.isThumbnailSource
-import com.nuvio.tv.ui.v2.components.GlassRole
-
-import com.nuvio.tv.ui.v2.components.nuvioGlass
-
-import com.nuvio.tv.ui.v2.components.nuvioV2Focus
-
-import com.nuvio.tv.ui.v2.appearance.LocalV2Appearance
-import com.nuvio.tv.ui.v2.player.V2PlayerActions
-import com.nuvio.tv.ui.v2.player.V2PlayerControls
-import com.nuvio.tv.ui.v2.player.V2PlayerControl
-import com.nuvio.tv.ui.v2.player.V2PlayerFocusState
-import com.nuvio.tv.ui.v2.components.nuvioControlSurface
-import com.nuvio.tv.ui.v2.components.NuvioSideSheet
-import androidx.compose.runtime.withFrameNanos
 import com.nuvio.tv.ui.util.towardEnd
 import com.nuvio.tv.ui.util.isRtlLayout
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.ui.layout.boundsInWindow
 import android.graphics.RectF
+import com.nuvio.tv.ui.screens.detail.formatPlaybackTime
 import com.nuvio.tv.ui.theme.NuvioMotion
 import kotlinx.coroutines.delay
 
-import com.nuvio.tv.ui.components.NuvioNoticePill
 import com.nuvio.tv.ui.theme.NuvioTheme
 import com.nuvio.tv.ui.theme.accentBrush
 
-import android.os.SystemClock
 import android.util.Log
 import android.view.KeyEvent
 import android.view.View
-import android.view.ViewConfiguration
 import android.view.ViewGroup
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -73,14 +54,13 @@ import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Toc
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -88,9 +68,8 @@ import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.AspectRatio
-import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.BugReport
-import androidx.compose.material.icons.filled.QueryStats
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Pause
@@ -98,22 +77,15 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.SwapHoriz
-import androidx.compose.material.icons.filled.Chat
-import androidx.compose.material.icons.filled.Cloud
-import androidx.compose.material.icons.filled.RestartAlt
-import androidx.compose.material.icons.filled.ShowChart
-import androidx.compose.material.icons.filled.Speaker
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.FloatState
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -121,13 +93,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.painter.Painter
-import androidx.annotation.RawRes
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -138,11 +109,7 @@ import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onPlaced
 import com.nuvio.tv.ui.screens.detail.requestFocusAfterFrames
-import com.nuvio.tv.ui.screens.party.rememberPartyRuntime
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -155,11 +122,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.layout.layout
-import androidx.compose.ui.unit.constrainHeight
-import androidx.compose.ui.unit.constrainWidth
-import androidx.compose.ui.unit.offset
-import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -169,7 +134,6 @@ import androidx.compose.ui.zIndex
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import androidx.media3.common.C
 import androidx.media3.common.Tracks
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
@@ -184,63 +148,51 @@ import androidx.tv.material3.IconButton
 import androidx.tv.material3.IconButtonDefaults
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
-import coil3.compose.rememberAsyncImagePainter
-import coil3.compose.AsyncImage
-import coil3.request.ImageRequest
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import com.nuvio.tv.R
 import com.nuvio.tv.BuildConfig
+import com.nuvio.tv.core.party.PartyAction
+import com.nuvio.tv.core.party.PartyMedia
+import com.nuvio.tv.core.party.PartyNotice
+import com.nuvio.tv.core.party.PartySync
+import com.nuvio.tv.ui.screens.party.ConfirmDialog
+import com.nuvio.tv.ui.screens.party.PartyPanel
+import com.nuvio.tv.ui.screens.party.PartyStatusPill
 import com.nuvio.tv.core.player.PlayerWindowBackdrop
+import com.nuvio.tv.ui.util.contentTextDirection
 import com.nuvio.tv.ui.util.keepLtr
 import com.nuvio.tv.ui.util.localizeEpisodeTitle
-import com.nuvio.tv.data.local.PlayerControlAction
-import com.nuvio.tv.data.local.StatsPanelCorner
-import com.nuvio.tv.data.local.nextForKey
-import com.nuvio.tv.data.local.RemoteButtonBinding
-import com.nuvio.tv.data.local.RemoteButtonJob
-import com.nuvio.tv.data.local.RemoteButtonMap
-import com.nuvio.tv.data.local.SUBTITLE_LANGUAGE_FORCED
-import com.nuvio.tv.data.local.SubtitleLanguageOption
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.distinctUntilChanged
 import com.nuvio.tv.data.local.InternalPlayerEngine
-import com.nuvio.tv.core.player.thumbnail.SeekThumbnailPreferences
-import com.nuvio.tv.core.player.thumbnail.NextEpisodeThumbs
-import com.nuvio.tv.core.player.thumbnail.SeekThumbnails
-import com.nuvio.tv.core.player.thumbnail.ThumbSource
 import com.nuvio.tv.data.local.LibassRenderMode
 import com.nuvio.tv.data.local.SubtitleStyleSettings
 import com.nuvio.tv.data.local.StreamAutoPlayMode
+import com.nuvio.tv.domain.model.StreamBadge
 import com.nuvio.tv.domain.model.Subtitle
 import com.nuvio.tv.domain.model.WatchProgress
 import com.nuvio.tv.ui.components.LoadingIndicator
-import com.nuvio.tv.ui.components.PanelActionRow
-import com.nuvio.tv.ui.components.PlayerPanelRow
 import android.text.format.DateFormat
+import com.nuvio.tv.ui.util.rememberRawSvgPainter
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.lazy.rememberLazyListState
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import androidx.compose.ui.layout.boundsInWindow
-import com.nuvio.tv.ui.components.NuvioDialog
+import kotlinx.coroutines.delay
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.media3.exoplayer.ExoPlayer
 import com.nuvio.tv.libass.media.widget.AssSubtitleSurfaceView
-import com.nuvio.tv.core.util.isEpisodeFlaggedUnavailable
 import kotlin.math.abs
-import kotlin.math.roundToInt
-import com.nuvio.tv.ui.v2.components.arcSurface
-import com.nuvio.tv.ui.v2.components.SurfaceKind
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.withContext
 
 private const val PLAYER_CONTROLS_FADE_DURATION_MS = 200
 
 private fun PlayerUiState.returnFocusSeasonEpisode(completed: Boolean): Pair<Int?, Int?> {
     val next = nextEpisode?.takeIf {
-        it.hasAired && !isEpisodeFlaggedUnavailable(it.videoId, it.available, it.released)
+        it.hasAired && !(it.released.isNullOrBlank() && it.available == false)
     }
     return if (completed && next != null) {
         next.season to next.episode
@@ -267,37 +219,23 @@ fun PlayerScreen(
     onPlaybackEnded: ((nextVideoId: String?, nextSeason: Int?, nextEpisode: Int?, exitReason: PlayerExitReason?) -> Unit)? = null,
     onPlayRecommendation: (PostPlayRecommendation, manualSelection: Boolean) -> Unit = { _, _ -> },
     onOpenRecommendationDetails: (PostPlayRecommendation) -> Unit = {},
-    onOpenVideoSettings: (() -> Unit)? = null
+    onOpenPartyMedia: (PartyMedia) -> Unit = {}
 ) {
-    com.nuvio.tv.ui.v2.components.ObsidianGlass.MarkPlayer()
-    val savedUiState by viewModel.uiState.collectAsState()
-    val isV2 = LocalV2Appearance.current != null
-    val uiState = remember(savedUiState, isV2) {
-        savedUiState.copy(controlLayout = com.nuvio.tv.data.local.PlayerControlLayout.effective(savedUiState.controlLayout, isV2))
-    }
+    val uiState by viewModel.uiState.collectAsState()
     val playerBadges = rememberPlayerBadges(viewModel, uiState)
-    PartyPlayerBinding(viewModel)
-    val partyState by rememberPartyRuntime().state.collectAsState()
-    val scrimHeavy = com.nuvio.tv.ui.v2.components.arcScrim(.45f)
-    val scrimLight = com.nuvio.tv.ui.v2.components.arcScrim(.35f)
-    val v2Focus = remember { V2PlayerFocusState() }
-    val customFocus = remember { PlayerCustomFocusState() }
-    val nativeVideoSelected by viewModel.controller.nativeVideoSelection.changes.collectAsState()
-    val controlsTimeline by remember(viewModel) {
-        viewModel.playbackTimeline.map { PlaybackTimelineState(duration = it.duration, isLive = it.isLive) }.distinctUntilChanged()
-    }.collectAsState(initial = PlaybackTimelineState())
-    val customAvailable = playerControlAvailability(uiState, controlsTimeline, nativeVideoSelected,
-        viewModel.exoPlayer?.isTunnelingEnabled == true)
-    val customHasTimeline = !controlsTimeline.isLive && controlsTimeline.duration > 0L
-    val remoteButtons by remember(viewModel) {
-        viewModel.controller.deviceLocalPlayerPreferences.remoteButtons
-    }.collectAsState(initial = RemoteButtonMap.DEFAULT)
-    var remoteButtonBanner by remember { mutableStateOf<RemoteButtonBanner?>(null) }
-    var remoteButtonBannerText by remember { mutableStateOf("") }
-    val subtitleNudge = remember { SubtitleNudge() }
-    var remoteSubtitleRestore by remember(uiState.currentVideoId) { mutableStateOf<Any?>(null) }
-    val remoteClaim = remember { RemoteKeyClaim() }
-    val remoteHold = remember { RemotePressTracker(ViewConfiguration.getLongPressTimeout().toLong()) }
+    val partyState by viewModel.party.state.collectAsState()
+    val partyPlayback by viewModel.party.playback.collectAsState()
+    val partyAvailable by viewModel.party.available.collectAsState()
+    val partyCanUse by viewModel.party.canUse.collectAsState()
+    val partyProfile by viewModel.party.profile.collectAsState()
+    var partyNotice by remember { mutableStateOf<PartyNotice?>(null) }
+    LaunchedEffect(Unit) {
+        viewModel.party.notices.collectLatest { next ->
+            partyNotice = next
+            kotlinx.coroutines.delay(3000)
+            partyNotice = null
+        }
+    }
     val postPlayRecommendationState by viewModel.postPlayRecommendationUiState.collectAsState()
     val effectiveAutoplayEnabled by viewModel.effectiveAutoplayEnabled.collectAsState(initial = false)
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -307,6 +245,8 @@ fun PlayerScreen(
     val playPauseFocusRequester = remember { FocusRequester() }
     val progressBarFocusRequester = remember { FocusRequester() }
     val episodesFocusRequester = remember { FocusRequester() }
+    val chaptersFocusRequester = remember { FocusRequester() }
+    val subtitleSyncFocusRequester = remember { FocusRequester() }
     val streamsFocusRequester = remember { FocusRequester() }
     val sourceStreamsFocusRequester = remember { FocusRequester() }
     val skipIntroFocusRequester = remember { FocusRequester() }
@@ -322,16 +262,7 @@ fun PlayerScreen(
     val subtitleDelayResetFocusRequester = remember { FocusRequester() }
     val subtitleDelaySyncLineFocusRequester = remember { FocusRequester() }
     var subtitleTimingConsumeNextConfirmKeyUp by remember { mutableStateOf(false) }
-    // Measured "clear of the scrubber" bottom offset for the Skip button while controls
-    // are visible, reported by PlayerControlsOverlay. Default is the safe flat-case value.
-    var controlsSkipAnchor by remember { mutableStateOf(148.dp) }
-    var controlsTitleBlock by remember { mutableStateOf<ControlsTitleBlock?>(null) }
-    var controlsButtonBlock by remember { mutableStateOf<ControlsTitleBlock?>(null) }
     var reportCodeVisible by remember { mutableStateOf(false) }
-    val reportMarkFocusRequester = remember { FocusRequester() }
-    var statsOverlayHeightPx by remember { mutableIntStateOf(0) }
-    var clockOverlayHeightPx by remember { mutableIntStateOf(0) }
-    val recordingStatus by com.nuvio.tv.core.report.PlaybackRecorder.status.collectAsState()
     var exitDispatched by remember { mutableStateOf(false) }
     var externalHandoffInProgress by remember { mutableStateOf(false) }
     val autoPlayEnabledForBack = playerBackTreatsSkipAsAutoPlay(
@@ -339,35 +270,15 @@ fun PlayerScreen(
         preferBingeGroupForNextEpisode = uiState.streamAutoPlayPreferBingeGroupForNextEpisode
     )
 
-    val scoutRatings: com.nuvio.tv.ui.scout.ScoutRatingViewModel? =
-        if (com.nuvio.tv.domain.model.ScoutFeature.available) hiltViewModel() else null
-    var scoutAskOffered by remember { mutableStateOf(false) }
-    val offerScoutAsk: (Boolean, Boolean) -> Unit = { completed, continuesToNextEpisode ->
-        val target = com.nuvio.tv.domain.model.scoutAskTargetOnClose(
-            alreadyOffered = scoutAskOffered,
-            continuesToNextEpisode = continuesToNextEpisode,
-            completed = completed,
-            contentId = viewModel.scoutContentId,
-            contentType = uiState.contentType,
-            name = uiState.contentName ?: uiState.title,
-            season = uiState.currentSeason,
-            nextEpisodeSeason = uiState.nextEpisode?.takeIf { it.mixName == null }?.season
-        )
-        if (target != null) {
-            scoutAskOffered = true
-            scoutRatings?.offerAsk(target)
-        }
-    }
     val exitPlayer: () -> Unit = exitPlayer@{
         if (exitDispatched) return@exitPlayer
         exitDispatched = true
         val timeline = viewModel.playbackTimeline.value
-        viewModel.stopAndReleaseAfterReturn()
+        viewModel.stopAndRelease()
         val completed = postPlayRecommendationState.isVisible || uiState.playbackEnded ||
             (!timeline.isLive &&
                 timeline.duration > 0L &&
                 (timeline.currentPosition.toFloat() / timeline.duration.toFloat()) >= WatchProgress.COMPLETED_THRESHOLD)
-        offerScoutAsk(completed, false)
         val (focusSeason, focusEpisode) = uiState.returnFocusSeasonEpisode(completed)
         onBackPress(
             uiState.currentVideoId,
@@ -380,21 +291,11 @@ fun PlayerScreen(
     val exitPlayerFromError: () -> Unit = exitPlayerFromError@{
         if (exitDispatched) return@exitPlayerFromError
         exitDispatched = true
-        viewModel.stopAndReleaseAfterReturn()
+        viewModel.stopAndRelease()
         onPlaybackErrorBack()
-    }
-    val exitToVideoSettings: (() -> Unit)? = onOpenVideoSettings?.let { open ->
-        exitToVideoSettings@{
-            if (exitDispatched) return@exitToVideoSettings
-            exitDispatched = true
-            viewModel.stopAndReleaseAfterReturn()
-            open()
-        }
     }
     val dismissStreamInfoOverlay = {
         viewModel.onEvent(PlayerEvent.OnDismissStreamInfo)
-        if (hideControlsAfterStreamInfo) viewModel.hideControls()
-        hideControlsAfterStreamInfo = false
     }
     val returnToPlayerFromPostPlay = {
         viewModel.returnToPlayerFromPostPlay()
@@ -405,7 +306,7 @@ fun PlayerScreen(
     val currentOnPlayRecommendation by rememberUpdatedState(onPlayRecommendation)
     val currentOnOpenRecommendationDetails by rememberUpdatedState(onOpenRecommendationDetails)
     val nextEpisodeForEndPrompt = uiState.nextEpisode?.takeIf {
-        it.mixName == null && it.hasAired && !isEpisodeFlaggedUnavailable(it.videoId, it.available, it.released)
+        it.hasAired && !(it.released.isNullOrBlank() && it.available == false)
     }
     val shouldConfirmNextEpisodeOnEnd =
         uiState.playbackEnded &&
@@ -415,8 +316,7 @@ fun PlayerScreen(
             !uiState.streamAutoPlayNextEpisodeEnabled &&
             nextEpisodeForEndPrompt != null
     val returnToDetailsFromEndPrompt = {
-        viewModel.stopAndReleaseAfterReturn()
-        offerScoutAsk(true, false)
+        viewModel.stopAndRelease()
         val (focusSeason, focusEpisode) = uiState.returnFocusSeasonEpisode(completed = true)
         currentOnBackPress(
             uiState.currentVideoId,
@@ -462,34 +362,30 @@ fun PlayerScreen(
 
     val handleBackPress = handleBackPress@{
         if (externalHandoffInProgress) return@handleBackPress
-        if (viewModel.cancelSeekSettle()) return@handleBackPress
-        // "Generate thumbnails before play": Back = start watching now.
-        if (SeekThumbnails.prepareUi.value !is SeekThumbnails.PrepareUi.Hidden) {
-            SeekThumbnails.startWatchingNow()
-            return@handleBackPress
-        }
         if (postPlayRecommendationState.canReturnToPlayer && !uiState.playbackEnded) {
             returnToPlayerFromPostPlay()
             viewModel.hideControls()
-        } else if (postPlayRecommendationState.isVisible ||
-            (postPlayRecommendationState.isLoadingRecommendation && uiState.playbackEnded)) {
+        } else if (postPlayRecommendationState.isVisible || postPlayRecommendationState.isLoadingRecommendation) {
             exitPlayer()
         } else if (shouldConfirmNextEpisodeOnEnd) {
             returnToDetailsFromEndPrompt()
         } else if (uiState.error != null) {
             exitPlayerFromError()
-        } else if (isV2 && uiState.showSpeedDialog) {
-            // V2 Speed is Activity-local, so the root key dispatcher sees Back.
-            // Original's separate Dialog window continues handling its own Back.
-            viewModel.onEvent(PlayerEvent.OnDismissTransientOverlay)
+        } else if (uiState.subtitleSyncPanel != null && uiState.showSubtitleOverlay) {
+            viewModel.onEvent(PlayerEvent.OnDismissSubtitleSyncPanel)
         } else if (uiState.showAudioOverlay || uiState.showSubtitleOverlay) {
             viewModel.onEvent(PlayerEvent.OnDismissTransientOverlay)
         } else if (uiState.showStreamInfoOverlay) {
             dismissStreamInfoOverlay()
-        } else if (uiState.showPartyPanel) {
-            viewModel.onEvent(PlayerEvent.OnDismissPartyPanel)
+            if (hideControlsAfterStreamInfo) {
+                viewModel.hideControls()
+            } else if (uiState.showControls) {
+                restoreStreamInfoFocus = true
+                viewModel.onEvent(PlayerEvent.OnShowMoreDialog)
+            }
+            hideControlsAfterStreamInfo = false
         } else if (uiState.showPauseOverlay) {
-            viewModel.onEvent(PlayerEvent.OnCloseDetails)
+            viewModel.onEvent(PlayerEvent.OnDismissPauseOverlay)
         } else if (uiState.showMoreDialog) {
             focusPlayAfterMoreBack = true
             viewModel.onEvent(PlayerEvent.OnDismissMoreDialog)
@@ -499,6 +395,8 @@ fun PlayerScreen(
             viewModel.onEvent(PlayerEvent.OnHideSubtitleDelayOverlay)
         } else if (uiState.showSubtitleStylePanel) {
             viewModel.onEvent(PlayerEvent.OnDismissSubtitleStylePanel)
+        } else if (uiState.showPartyPanel) {
+            viewModel.onEvent(PlayerEvent.OnDismissPartyPanel)
         } else if (uiState.showSourcesPanel) {
             if (uiState.currentStreamUrl.isNullOrBlank()) {
                 exitPlayer()
@@ -517,16 +415,15 @@ fun PlayerScreen(
             postPlayRecommendationState.recommendation == null
         ) {
             viewModel.onEvent(PlayerEvent.OnDismissNextEpisodeCard)
-            // Transfer focus to skip button if it's still visible
             if (skipButtonActuallyVisible) {
                 runCatching { skipIntroFocusRequester.requestFocus() }
+            } else {
+                runCatching { containerFocusRequester.requestFocus() }
             }
         } else if (skipButtonActuallyVisible && !uiState.showControls) {
             viewModel.onEvent(PlayerEvent.OnDismissSkipIntro)
         } else if (uiState.postPlayMode is PostPlayMode.StillWatching) {
             viewModel.onEvent(PlayerEvent.OnDismissStillWatchingPrompt)
-        } else if (uiState.showPlaybackStatsOverlay) {
-            viewModel.onEvent(PlayerEvent.OnTogglePlaybackStats)
         } else if (uiState.showControls) {
             viewModel.hideControls()
         } else {
@@ -551,21 +448,8 @@ fun PlayerScreen(
             uiState.postPlayMode?.blocksNaturalCompletion() != true &&
             !postPlayRecommendationState.blocksNaturalCompletion &&
             !shouldConfirmNextEpisodeOnEnd &&
-            explicitReason == null &&
-            !exitDispatched
+            explicitReason == null
         when {
-            explicitReason == PlayerExitReason.ScoutMixNext -> {
-                exitDispatched = true
-                viewModel.stopAndRelease()
-                val cb = currentOnPlaybackEnded
-                if (cb != null) {
-                    cb(null, null, null, PlayerExitReason.ScoutMixNext)
-                } else {
-                    val (focusSeason, focusEpisode) = uiState.returnFocusSeasonEpisode(completed = true)
-                    currentOnBackPress(uiState.currentVideoId, focusSeason, focusEpisode, autoPlayEnabledForBack, true)
-                }
-                viewModel.consumePendingExitReason()
-            }
             explicitReason == PlayerExitReason.StillWatchingPrompt -> {
                 viewModel.stopAndRelease()
                 val cb = currentOnPlaybackEnded
@@ -586,10 +470,9 @@ fun PlayerScreen(
             shouldDispatchNatural -> {
                 viewModel.stopAndRelease()
                 val next = uiState.nextEpisode?.takeIf {
-                    it.mixName == null && it.hasAired && !isEpisodeFlaggedUnavailable(it.videoId, it.available, it.released)
+                    it.hasAired && !(it.released.isNullOrBlank() && it.available == false)
                 }
                 val cb = currentOnPlaybackEnded
-                offerScoutAsk(true, cb != null && next != null)
                 if (cb != null) {
                     cb(next?.videoId, next?.season, next?.episode, null)
                 } else {
@@ -611,20 +494,7 @@ fun PlayerScreen(
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_PAUSE -> {
-                    SeekThumbnails.hostResumed = false
-                    NextEpisodeThumbs.cancel()
                     viewModel.pauseForLifecycle()
-                    val hostActivity = context as? androidx.activity.ComponentActivity
-                    if (
-                        hostActivity != null &&
-                        isAppBackgroundPause(
-                            isFinishing = hostActivity.isFinishing,
-                            isChangingConfigurations = hostActivity.isChangingConfigurations,
-                            hostState = hostActivity.lifecycle.currentState
-                        )
-                    ) {
-                        viewModel.releaseForBackground(atPause = true)
-                    }
                 }
                 Lifecycle.Event.ON_STOP -> {
                     // This back stack entry also stops when the player is navigated away from or
@@ -639,12 +509,11 @@ fun PlayerScreen(
                             hostState = hostActivity.lifecycle.currentState
                         )
                     ) {
+                        viewModel.stopScrobbleForBackground()
                         viewModel.releaseForBackground()
                     }
                 }
                 Lifecycle.Event.ON_RESUME -> {
-                    SeekThumbnails.hostResumed = true
-                    NextEpisodeThumbs.resume()
                     // Re-create the MediaSession so media controls work in foreground.
                     // Don't auto-resume playback — let the user press play.
                     viewModel.resumeForLifecycle()
@@ -675,75 +544,7 @@ fun PlayerScreen(
         }
     }
 
-    // Seek thumbnails follow the stream and the engine; ExoPlayer only (with MPV the provider returns null).
-    LaunchedEffect(uiState.error) {
-        uiState.error?.let { com.nuvio.tv.core.formatcheck.FormatCheckSession.onError(it) }
-    }
-    val seekThumbsEnabled = SeekThumbnailPreferences.enabledFlow(context).collectAsState(initial = false)
-    val thumbsOnMpv = uiState.internalPlayerEngine == InternalPlayerEngine.MVP_PLAYER
-    val lastThumbRun = remember { mutableStateOf<Pair<String?, Boolean>?>(null) }
-    LaunchedEffect(seekThumbsEnabled.value, uiState.currentStreamUrl, uiState.isTorrentStream, thumbsOnMpv) {
-        val thumbSourceUrl = uiState.currentStreamUrl
-        val previousRun = lastThumbRun.value
-        SeekThumbnails.stopSession(handBackPlayer = handsPlayerBackOnRestart(previousRun, thumbSourceUrl, thumbsOnMpv))
-        val engineChanged = previousRun != null && previousRun.first == thumbSourceUrl && previousRun.second != thumbsOnMpv
-        lastThumbRun.value = thumbSourceUrl to thumbsOnMpv
-        if (!seekThumbsEnabled.value || thumbSourceUrl.isNullOrBlank() || thumbsOnMpv ||
-            com.nuvio.tv.core.formatcheck.FormatCheckSession.active || viewModel.streamIsEncrypted()
-        ) {
-            SeekThumbnails.dropServerMemory()
-            return@LaunchedEffect
-        }
-        // A media server's own thumbnails first (also for its HLS transcodes); without them our own engine runs.
-        val serverCheckStart = SystemClock.elapsedRealtime()
-        val serverThumbs = viewModel.serverThumbnails(thumbSourceUrl)
-        if (serverThumbs != null && SeekThumbnails.startServerWhenEligible(
-                context = context.applicationContext,
-                source = serverThumbs,
-                playerProvider = { viewModel.exoPlayer }
-            )
-        ) return@LaunchedEffect
-        // A long server check means the film is already playing: our own engine must not hold it now.
-        val serverCheckLong = SystemClock.elapsedRealtime() - serverCheckStart > SERVER_CHECK_HOLD_LIMIT_MS
-        if (!isThumbnailSource(thumbSourceUrl, viewModel.currentStreamMimeType())) {
-            SeekThumbnails.dropServerMemory()
-            return@LaunchedEffect
-        }
-        val copySources = viewModel.thumbnailCopySources()
-        // A torrent's own pieces stay with playback: its thumbnails come from an HTTP or Debrid copy of the title.
-        val torrent = uiState.isTorrentStream
-        val usenet = !torrent && copySources.playingIsUsenet(thumbSourceUrl)
-        SeekThumbnails.startWhenEligible(
-            context = context.applicationContext,
-            source = ThumbSource(
-                url = thumbSourceUrl,
-                headers = viewModel.getCurrentHeaders(),
-                identity = viewModel.seekThumbnailIdentity() ?: uiState.title,
-                fileSizeHint = viewModel.getCurrentFileSizeBytes(),
-                holdBeforePlay = !engineChanged && !serverCheckLong && !viewModel.isAutoPlayedEpisode(),
-                playbackConnections = viewModel.playbackConnectionCount(),
-                identityExact = viewModel.seekThumbnailIdentityExact(),
-                copySources = copySources,
-                usenet = usenet,
-                mediaServer = viewModel.isServerStream(thumbSourceUrl),
-                torrent = torrent,
-                kindNote = { viewModel.seekThumbnailKindNote(thumbSourceUrl, usenet) },
-                settingsNote = { viewModel.seekThumbnailSettingsNote() },
-            ),
-            playerProvider = { viewModel.exoPlayer },
-            reserveProvider = { viewModel.seekThumbnailBufferReserve() },
-            pauseForPrepare = { viewModel.pauseForSeekThumbnails() },
-            letGoForPrepare = { viewModel.letGoForSeekThumbnails() },
-            loadAgainAfterPrepare = { play -> viewModel.loadAgainAfterSeekThumbnails(play) },
-            skipReason = { viewModel.seekThumbnailSkipReason() }
-        )
-    }
-    DisposableEffect(Unit) {
-        onDispose {
-            SeekThumbnails.playerClosed()
-            NextEpisodeThumbs.cancel()
-        }
-    }
+    // Frame rate matching lifecycle.
     val activity = LocalContext.current as? android.app.Activity
     LaunchedEffect(activity) {
         viewModel.attachHostActivity(activity)
@@ -766,12 +567,8 @@ fun PlayerScreen(
     DisposableEffect(activity) {
         onDispose {
             if (activity != null) {
-                if (currentFrameRateMatchingMode == com.nuvio.tv.data.local.FrameRateMatchingMode.START_STOP ||
-                    com.nuvio.tv.core.player.FrameRateUtils.switchedToOtherSize
-                ) {
-                    com.nuvio.tv.core.player.PlayerExitSlot.shared.afterRelease {
-                        com.nuvio.tv.core.player.FrameRateUtils.restoreOriginalDisplayModeAfterVideoRelease(activity)
-                    }
+                if (currentFrameRateMatchingMode == com.nuvio.tv.data.local.FrameRateMatchingMode.START_STOP) {
+                    com.nuvio.tv.core.player.FrameRateUtils.restoreOriginalDisplayMode(activity)
                 } else {
                     com.nuvio.tv.core.player.FrameRateUtils.cleanupDisplayListener()
                     com.nuvio.tv.core.player.FrameRateUtils.clearOriginalDisplayMode()
@@ -779,78 +576,39 @@ fun PlayerScreen(
             }
         }
     }
-    // The release held after Back runs once the screen returned to is up (the fade between screens has ended).
-    DisposableEffect(Unit) {
-        onDispose {
-            com.nuvio.tv.core.player.PlayerExitSlot.shared.runSoon(com.nuvio.tv.core.player.PlayerExitSlot.BY_SCREEN)
-        }
-    }
 
-    var seenPauseFocus by remember { mutableStateOf(uiState.pauseFocusRequest) }
-    val keyPresses = remember { intArrayOf(0) }
-    val focusOnControl = remember { booleanArrayOf(false) }
     // Request focus for key events when controls visibility or panel state changes
     LaunchedEffect(
         uiState.showControls,
         uiState.showEpisodesPanel,
-        uiState.showChaptersPanel,
         uiState.showSourcesPanel,
+        uiState.showChaptersPanel,
+        uiState.showPartyPanel,
         uiState.showSubtitleStylePanel,
         uiState.showSubtitleDelayOverlay,
         uiState.showSubtitleTimingDialog,
         uiState.showAudioOverlay,
         uiState.showSubtitleOverlay,
         (uiState.showSpeedDialog || uiState.showDiscTitlesDialog),
-        (isV2 || uiState.controlLayout != null) && uiState.showStreamInfoOverlay,
-        uiState.controlLayout == null,
-        if (uiState.controlLayout?.focusOrder(customAvailable)?.isEmpty() == true) customHasTimeline else null,
         shouldConfirmNextEpisodeOnEnd,
         postPlayRecommendationState.isVisible,
-        uiState.pauseFocusRequest,
     ) {
-        val pauseRequest = uiState.pauseFocusRequest
-        val pauseSeen = seenPauseFocus
-        val pressesAtStart = keyPresses[0]
-        seenPauseFocus = pauseRequest
-        if (!uiState.showControls) customFocus.controlsHidden(panelOpen = uiState.showEpisodesPanel || uiState.showChaptersPanel ||
-            uiState.showSourcesPanel || uiState.showAudioOverlay || uiState.showSubtitleOverlay ||
-            uiState.showSubtitleStylePanel || uiState.showSubtitleDelayOverlay || uiState.showSubtitleTimingDialog ||
-            uiState.showSpeedDialog || uiState.showDiscTitlesDialog || uiState.showStreamInfoOverlay ||
-            uiState.showPartyPanel)
         if (shouldConfirmNextEpisodeOnEnd || postPlayRecommendationState.isVisible) return@LaunchedEffect
         if (uiState.error != null) return@LaunchedEffect
-        if (uiState.showControls && !uiState.showEpisodesPanel && !uiState.showChaptersPanel && !uiState.showSourcesPanel &&
+        if (uiState.showPartyPanel) return@LaunchedEffect
+        if (uiState.showControls && !uiState.showEpisodesPanel && !uiState.showSourcesPanel && !uiState.showChaptersPanel &&
             !uiState.showAudioOverlay && !uiState.showSubtitleOverlay &&
             !uiState.showSubtitleStylePanel && !uiState.showSubtitleDelayOverlay &&
             !uiState.showSubtitleTimingDialog &&
-            !(uiState.showSpeedDialog || uiState.showDiscTitlesDialog) &&
-            !((isV2 || uiState.controlLayout != null) && uiState.showStreamInfoOverlay)
+            !(uiState.showSpeedDialog || uiState.showDiscTitlesDialog)
         ) {
-            // Let the returning control deck attach after the outgoing panel fades.
-            val returning = if (isV2 && uiState.controlLayout == null) v2Focus.pendingReturn else null
-            if (returning == V2PlayerControl.SPEED) {
-                viewModel.onEvent(PlayerEvent.OnShowMoreDialog)
+            // Wait for AnimatedVisibility animation to complete before focusing play/pause button
+            kotlinx.coroutines.delay(250)
+            try {
+                playPauseFocusRequester.requestFocus()
+            } catch (e: Exception) {
+                // Focus requester may not be ready yet
             }
-            delay(250)
-            val returningLayout = uiState.controlLayout
-            val settle = PauseOnTimeline.afterSettle(
-                pauseRequest = pauseRequest,
-                seenRequest = pauseSeen,
-                hasTimeline = customHasTimeline,
-                thumbnailsOn = seekThumbsEnabled.value,
-                pressedSincePause = keyPresses[0] != pressesAtStart,
-                onControl = focusOnControl[0],
-            )
-            when {
-                settle == PauseOnTimeline.Settle.STAY -> Unit
-                settle == PauseOnTimeline.Settle.TIMELINE -> runCatching { progressBarFocusRequester.requestFocus() }
-                returningLayout != null -> customFocus.restore(returningLayout, customAvailable)
-                // The utility row may have scrolled or been rebuilt while the
-                // panel was open. Let it attach the item before requesting focus.
-                returning != null -> v2Focus.requestedControl = returning
-                else -> runCatching { playPauseFocusRequester.requestFocus() }
-            }
-            v2Focus.pendingReturn = null
         } else if (!uiState.showControls) {
             // When controls are hidden, let skip intro button take focus if visible
             val skipVisible = uiState.activeSkipInterval != null && !uiState.skipIntervalDismissed
@@ -872,27 +630,6 @@ fun PlayerScreen(
             containerFocusRequester.requestFocus()
         }
     }
-    LaunchedEffect(Unit) { viewModel.controller.startAiSubtitles() }
-    val prepareVisible by remember {
-        derivedStateOf { SeekThumbnails.prepareUi.value !is SeekThumbnails.PrepareUi.Hidden }
-    }
-    var prepareWasVisible by remember { mutableStateOf(false) }
-    // A key-down that moved focus; its key-up must not click the control it landed on.
-    var swallowKeyUp by remember { mutableStateOf(-1) }
-    // A failed stream must not stay hidden behind the overlay.
-    LaunchedEffect(uiState.error != null, prepareVisible) {
-        if (uiState.error != null && prepareVisible) {
-            SeekThumbnails.startWatchingNow()
-        }
-    }
-    LaunchedEffect(prepareVisible) {
-        if (prepareVisible) {
-            prepareWasVisible = true
-        } else if (prepareWasVisible) {
-            prepareWasVisible = false
-            if (uiState.error == null) runCatching { containerFocusRequester.requestFocus() }
-        }
-    }
     LaunchedEffect(uiState.showSubtitleDelayOverlay) {
         subtitleDelayFocusTarget = SubtitleDelayFocusTarget.SLIDER
     }
@@ -902,7 +639,7 @@ fun PlayerScreen(
         }
     }
     LaunchedEffect(uiState.showStreamInfoOverlay, uiState.showControls, uiState.showMoreDialog) {
-        if (uiState.controlLayout == null && !uiState.showStreamInfoOverlay && uiState.showControls && uiState.showMoreDialog && restoreStreamInfoFocus) {
+        if (!uiState.showStreamInfoOverlay && uiState.showControls && uiState.showMoreDialog && restoreStreamInfoFocus) {
             delay(250)
             runCatching { streamInfoFocusRequester.requestFocus() }
             restoreStreamInfoFocus = false
@@ -921,326 +658,27 @@ fun PlayerScreen(
         focusPlayAfterMoreBack = false
     }
 
-    val openInExternalPlayer: () -> Unit = {
-        if (!externalHandoffInProgress) {
-            externalHandoffInProgress = true
-            val timeline = viewModel.playbackTimeline.value
-            val completed = !timeline.isLive &&
-                timeline.duration > 0L &&
-                (timeline.currentPosition.toFloat() / timeline.duration.toFloat()) >= WatchProgress.COMPLETED_THRESHOLD
-            viewModel.launchInExternalPlayer(context, timeline.currentPosition) { launched ->
-                externalHandoffInProgress = false
-                if (launched && !exitDispatched) {
-                    exitDispatched = true
-                    val (focusSeason, focusEpisode) = uiState.returnFocusSeasonEpisode(completed)
-                    currentOnBackPress(
-                        uiState.currentVideoId,
-                        focusSeason,
-                        focusEpisode,
-                        autoPlayEnabledForBack,
-                        completed
-                    )
-                }
-            }
-        }
-    }
-    val remoteButtonsReady = uiState.error == null &&
-        !uiState.showEpisodesPanel && !uiState.showChaptersPanel && !uiState.showSourcesPanel &&
-        !uiState.showAudioOverlay && !uiState.showSubtitleOverlay &&
-        !uiState.showSubtitleStylePanel && !uiState.showSpeedDialog && !uiState.showDiscTitlesDialog &&
-        !uiState.showSubtitleDelayOverlay && !uiState.showSubtitleTimingDialog &&
-        !uiState.showMoreDialog && !uiState.showStreamInfoOverlay && !uiState.showPartyPanel &&
-        !shouldConfirmNextEpisodeOnEnd &&
-        uiState.postPlayMode !is PostPlayMode.StillWatching &&
-        !postPlayRecommendationState.isVisible &&
-        !(postPlayRecommendationState.isLoadingRecommendation && uiState.playbackEnded) &&
-        !postPlayRecommendationState.isTrailerPlaying
-    val showSubtitleNudge: (Int) -> Unit = { offset ->
-        viewModel.onEvent(PlayerEvent.OnSetSubtitleVerticalOffset(offset))
-        val text = "${context.getString(R.string.subtitle_style_bottom_offset)}: $offset"
-        remoteButtonBanner = RemoteButtonBanner(text)
-        remoteButtonBannerText = text
-    }
-    LaunchedEffect(uiState.reportPillTick) {
-        if (uiState.reportPillTick == 0) return@LaunchedEffect
-        val marks = com.nuvio.tv.core.report.PlaybackRecorder.status.value.marks
-        val clock = com.nuvio.tv.core.report.recordingClock(com.nuvio.tv.core.report.PlaybackRecorder.recordingElapsedMs())
-        val text = if (marks > 0) {
-            context.resources.getQuantityString(R.plurals.report_recording_pill_marks, marks, clock, marks)
-        } else {
-            context.getString(R.string.report_recording_pill, clock)
-        }
-        remoteButtonBanner = RemoteButtonBanner(text)
-        remoteButtonBannerText = text
-    }
-    LaunchedEffect(uiState.reportNoSpaceTick) {
-        if (uiState.reportNoSpaceTick == 0) return@LaunchedEffect
-        val text = context.getString(R.string.report_recording_no_space)
-        remoteButtonBanner = RemoteButtonBanner(text)
-        remoteButtonBannerText = text
-    }
-    // Runs on the first key-down of a button. True claims the button, so its repeats and release stay here too.
-    val runRemoteButton: (RemoteButtonBinding, KeyEvent) -> Boolean = runRemoteButton@{ binding, native ->
-        val job = binding.job
-        fun banner(text: String) {
-            remoteButtonBanner = RemoteButtonBanner(text)
-            remoteButtonBannerText = text
-        }
-        fun unavailable(): Boolean {
-            // Next and Previous kept their old meaning (live edge, restart) where the job has nothing to do.
-            if (binding == RemoteButtonMap.DEFAULTS[native.keyCode] &&
-                (native.keyCode == KeyEvent.KEYCODE_MEDIA_NEXT || native.keyCode == KeyEvent.KEYCODE_MEDIA_PREVIOUS)
-            ) return false
-            banner(context.getString(R.string.remote_buttons_banner_unavailable, remoteJobLabel(context, job)))
-            return true
-        }
-        fun whenAvailable(action: PlayerControlAction, event: PlayerEvent): Boolean {
-            if (action !in customAvailable) return unavailable()
-            viewModel.onEvent(event)
-            return true
-        }
-        val skipActive = skipButtonActuallyVisible ||
-            (uiState.activeSkipInterval != null && !uiState.skipIntervalDismissed)
-        if (uiState.showPauseOverlay && !job.keepsPauseOverlay) {
-            viewModel.onEvent(PlayerEvent.OnDismissPauseOverlay)
-        }
-        when (job) {
-            RemoteButtonJob.NOTHING, RemoteButtonJob.LEAVE -> true
-            RemoteButtonJob.SUBTITLES_UP, RemoteButtonJob.SUBTITLES_DOWN -> {
-                showSubtitleNudge(subtitleNudge.press(uiState.subtitleStyle.verticalOffset,
-                    up = job == RemoteButtonJob.SUBTITLES_UP, nowMs = native.eventTime))
-                true
-            }
-            RemoteButtonJob.SEEK_FORWARD, RemoteButtonJob.SEEK_BACK -> {
-                viewModel.onEvent(scrubEvent(native, forward = job == RemoteButtonJob.SEEK_FORWARD))
-                true
-            }
-            RemoteButtonJob.PLAY_PAUSE -> {
-                viewModel.onEvent(PlayerEvent.OnPlayPause)
-                true
-            }
-            RemoteButtonJob.STATS -> {
-                viewModel.onEvent(PlayerEvent.OnTogglePlaybackStats)
-                true
-            }
-            RemoteButtonJob.NIGHT_MODE -> {
-                val label = context.getString(R.string.audio_night_mode_label)
-                if (!uiState.isAudioAmplificationAvailable) {
-                    banner("$label · ${context.getString(R.string.audio_night_mode_unavailable)}")
-                } else {
-                    val next = uiState.nightMode.nextForKey(uiState.nightModeLastOn)
-                    viewModel.onEvent(PlayerEvent.OnSetNightMode(next))
-                    banner(context.getString(R.string.remote_buttons_banner_night_mode, context.getString(nightModeLabelRes(next))))
-                }
-                true
-            }
-            RemoteButtonJob.INFO -> {
-                hideControlsAfterStreamInfo = !uiState.showControls
-                restoreStreamInfoFocus = uiState.showControls && !isV2 && uiState.controlLayout == null
-                viewModel.onEvent(PlayerEvent.OnShowStreamInfo)
-                true
-            }
-            RemoteButtonJob.SHOW_DETAILS -> {
-                if (!uiState.showPauseOverlay && (uiState.showLoadingOverlay || uiState.playbackEnded)) {
-                    return@runRemoteButton unavailable()
-                }
-                viewModel.onEvent(PlayerEvent.OnToggleDetails)
-                true
-            }
-            RemoteButtonJob.REPORT_MARK -> when (
-                com.nuvio.tv.core.report.reportKeyAction(
-                    reportsAvailable = com.nuvio.tv.core.build.IssueReports.available && uiState.playbackIssueReportsEnabled,
-                    recording = recordingStatus.active
-                )
-            ) {
-                com.nuvio.tv.core.report.ReportKeyAction.ADD_MARK -> {
-                    viewModel.onEvent(PlayerEvent.OnMarkReportProblem)
-                    true
-                }
-                com.nuvio.tv.core.report.ReportKeyAction.OPEN_PANEL -> {
-                    viewModel.onEvent(PlayerEvent.OnReportPlaybackIssue)
-                    true
-                }
-                com.nuvio.tv.core.report.ReportKeyAction.UNAVAILABLE -> unavailable()
-            }
-            RemoteButtonJob.SOURCES -> {
-                viewModel.onEvent(PlayerEvent.OnShowSourcesPanel)
-                true
-            }
-            RemoteButtonJob.SPEED -> {
-                viewModel.onEvent(PlayerEvent.OnShowSpeedDialog)
-                true
-            }
-            RemoteButtonJob.WATCH_PARTY -> {
-                viewModel.onEvent(PlayerEvent.OnShowPartyPanel)
-                true
-            }
-            RemoteButtonJob.EPISODES -> whenAvailable(PlayerControlAction.EPISODES, PlayerEvent.OnShowEpisodesPanel)
-            RemoteButtonJob.CHAPTERS_LIST -> whenAvailable(PlayerControlAction.CHAPTERS, PlayerEvent.OnShowChaptersPanel)
-            RemoteButtonJob.NEXT_CHAPTER -> whenAvailable(PlayerControlAction.CHAPTERS, PlayerEvent.OnNextChapter)
-            RemoteButtonJob.PREVIOUS_CHAPTER -> whenAvailable(PlayerControlAction.CHAPTERS, PlayerEvent.OnPreviousChapter)
-            RemoteButtonJob.AUDIO -> whenAvailable(PlayerControlAction.AUDIO, PlayerEvent.OnShowAudioOverlay)
-            RemoteButtonJob.SUBTITLES -> whenAvailable(PlayerControlAction.SUBTITLES, PlayerEvent.OnShowSubtitleOverlay)
-            RemoteButtonJob.ASPECT -> whenAvailable(PlayerControlAction.ASPECT, PlayerEvent.OnToggleAspectRatio)
-            RemoteButtonJob.NEXT_EPISODE -> whenAvailable(PlayerControlAction.NEXT_EPISODE, PlayerEvent.OnPlayNextEpisode)
-            RemoteButtonJob.RESTART -> whenAvailable(PlayerControlAction.RESTART, PlayerEvent.OnSeekTo(0L))
-            RemoteButtonJob.EXTERNAL -> {
-                if (PlayerControlAction.EXTERNAL in customAvailable) {
-                    openInExternalPlayer()
-                    true
-                } else unavailable()
-            }
-            RemoteButtonJob.SKIP_INTRO_OR_NEXT -> when {
-                skipActive -> {
-                    viewModel.onEvent(PlayerEvent.OnSkipIntro)
-                    true
-                }
-                PlayerControlAction.NEXT_EPISODE in customAvailable -> {
-                    viewModel.onEvent(PlayerEvent.OnPlayNextEpisode)
-                    true
-                }
-                else -> unavailable()
-            }
-            RemoteButtonJob.SKIP_FORWARD, RemoteButtonJob.SKIP_BACK -> {
-                if (!customHasTimeline) return@runRemoteButton unavailable()
-                val forward = job == RemoteButtonJob.SKIP_FORWARD
-                viewModel.onEvent(PlayerEvent.OnSeekBy(if (forward) binding.skipMs else -binding.skipMs))
-                banner(
-                    context.getString(
-                        if (forward) R.string.remote_buttons_banner_skip_forward else R.string.remote_buttons_banner_skip_back,
-                        remoteSkipSizeLabel(context, binding.skipMs)
-                    )
-                )
-                true
-            }
-            RemoteButtonJob.JUMP_TO_PERCENT -> {
-                val number = RemoteButtonMap.numberOf(native.keyCode)
-                if (number == null || !customHasTimeline) return@runRemoteButton unavailable()
-                viewModel.onEvent(PlayerEvent.OnSeekTo(controlsTimeline.duration * number / 10))
-                banner(context.getString(R.string.remote_buttons_banner_jump, number * 10))
-                true
-            }
-            RemoteButtonJob.NEXT_AUDIO -> {
-                val server = uiState.serverAudioTracks.isNotEmpty()
-                val tracks = if (server) uiState.serverAudioTracks else uiState.audioTracks
-                when {
-                    tracks.isEmpty() -> unavailable()
-                    tracks.size == 1 -> {
-                        banner(context.getString(R.string.remote_buttons_banner_one_audio))
-                        true
-                    }
-                    else -> {
-                        val current = tracks.indexOfFirst {
-                            if (server) it.isSelected else it.index == uiState.selectedAudioTrackIndex || it.isSelected
-                        }
-                        val next = tracks[(current + 1).mod(tracks.size)]
-                        viewModel.onEvent(PlayerEvent.OnSelectAudioTrack(next.index))
-                        banner(context.getString(R.string.remote_buttons_banner_audio, next.remoteLabel()))
-                        true
-                    }
-                }
-            }
-            RemoteButtonJob.SUBTITLES_TOGGLE -> {
-                val server = uiState.serverSubtitleTracks.isNotEmpty()
-                val tracks = if (server) uiState.serverSubtitleTracks else uiState.subtitleTracks
-                val addon = uiState.selectedAddonSubtitle
-                val internal = if (server) {
-                    tracks.firstOrNull { it.isSelected }
-                } else {
-                    tracks.firstOrNull { it.index == uiState.selectedSubtitleTrackIndex }
-                }
-                if (addon != null || internal != null) {
-                    remoteSubtitleRestore = addon ?: internal
-                    viewModel.onEvent(PlayerEvent.OnDisableSubtitlesQuietly)
-                    banner(context.getString(R.string.remote_buttons_banner_subtitles_off))
-                    return@runRemoteButton true
-                }
-                val restore = remoteSubtitleRestore
-                val wanted = with(uiState.subtitleStyle) {
-                    listOfNotNull(preferredLanguageBeforeOff, preferredLanguage, secondaryPreferredLanguage, tertiaryPreferredLanguage)
-                        .filter { it != "none" && it != SUBTITLE_LANGUAGE_FORCED && it != SubtitleLanguageOption.DEVICE }
-                }
-                val pick: Any? = when {
-                    restore is TrackInfo && tracks.any { it.index == restore.index } -> restore
-                    restore is Subtitle && restore in uiState.addonSubtitles -> restore
-                    else -> wanted.firstNotNullOfOrNull { language ->
-                        tracks.firstOrNull { !it.isForced && remoteLanguageMatches(it.language, language) }
-                            ?: uiState.addonSubtitles.firstOrNull { remoteLanguageMatches(it.lang, language) }
-                    } ?: tracks.firstOrNull { !it.isForced } ?: uiState.addonSubtitles.firstOrNull()
-                }
-                when (pick) {
-                    is TrackInfo -> {
-                        viewModel.onEvent(PlayerEvent.OnSelectSubtitleTrack(pick.index, openPanel = false))
-                        banner(context.getString(R.string.remote_buttons_banner_subtitles_on, pick.remoteLabel()))
-                        true
-                    }
-                    is Subtitle -> {
-                        viewModel.onEvent(PlayerEvent.OnSelectAddonSubtitle(pick, openPanel = false))
-                        banner(context.getString(R.string.remote_buttons_banner_subtitles_on, pick.lang))
-                        true
-                    }
-                    else -> unavailable()
-                }
-            }
-        }
-    }
-    // Repeats and the release of a claimed button.
-    val finishRemoteButton: (RemoteButtonBinding, KeyEvent) -> Unit = { binding, native ->
-        val seek = binding.job == RemoteButtonJob.SEEK_FORWARD || binding.job == RemoteButtonJob.SEEK_BACK
-        val nudge = binding.job == RemoteButtonJob.SUBTITLES_UP || binding.job == RemoteButtonJob.SUBTITLES_DOWN
-        when (native.action) {
-            KeyEvent.ACTION_DOWN -> if (seek) {
-                viewModel.onEvent(scrubEvent(native, forward = binding.job == RemoteButtonJob.SEEK_FORWARD))
-            } else if (nudge) {
-                subtitleNudge.repeat(up = binding.job == RemoteButtonJob.SUBTITLES_UP, nowMs = native.eventTime)
-                    ?.let(showSubtitleNudge)
-            }
-            KeyEvent.ACTION_UP -> when {
-                seek -> viewModel.onEvent(PlayerEvent.OnCommitPreviewSeek)
-                binding.job == RemoteButtonJob.LEAVE && !externalHandoffInProgress -> exitPlayer()
-            }
-        }
-    }
-
     val transparentLetterbox = uiState.transparentLetterbox &&
         uiState.internalPlayerEngine != InternalPlayerEngine.MVP_PLAYER
     DisposableEffect(transparentLetterbox) {
-        if (transparentLetterbox) PlayerWindowBackdrop.acquireTransparent()
-        onDispose { if (transparentLetterbox) PlayerWindowBackdrop.releaseTransparent() }
+        if (!transparentLetterbox) {
+            return@DisposableEffect onDispose {}
+        }
+        PlayerWindowBackdrop.acquireTransparent()
+        onDispose { PlayerWindowBackdrop.releaseTransparent() }
     }
+
+    // Controls and menus drawn over HDR video get the HDR brightness when the user enables it;
+    // the video surface and its subtitles are never inside this layer.
+    val playerControlsDim = Modifier.playerControlsBrightness(uiState.playerControlsBrightness)
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .then(if (transparentLetterbox) Modifier else Modifier.background(Color.Black))
             .focusRequester(containerFocusRequester)
-            .onFocusChanged { focusOnControl[0] = it.hasFocus && !it.isFocused }
             .focusable(enabled = uiState.error == null)
             .onPreviewKeyEvent { keyEvent ->
-                if (PauseOnTimeline.firstPress(keyEvent.nativeKeyEvent.action, keyEvent.nativeKeyEvent.repeatCount)) {
-                    keyPresses[0]++
-                }
-                when (PauseOnTimeline.release(swallowKeyUp, keyEvent.nativeKeyEvent.keyCode,
-                    keyEvent.nativeKeyEvent.action, keyEvent.nativeKeyEvent.repeatCount)) {
-                    PauseOnTimeline.Release.SWALLOW -> {
-                        swallowKeyUp = -1
-                        return@onPreviewKeyEvent true
-                    }
-                    PauseOnTimeline.Release.FORGET -> swallowKeyUp = -1
-                    PauseOnTimeline.Release.PASS -> Unit
-                }
-                // While the thumbnail overlay shows, every key but Back belongs to it.
-                if (prepareVisible &&
-                    keyEvent.nativeKeyEvent.keyCode != KeyEvent.KEYCODE_BACK &&
-                    keyEvent.nativeKeyEvent.keyCode != KeyEvent.KEYCODE_ESCAPE &&
-                    (!PrepareOverlayFocus.hasFocus || keyEvent.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_CAPTIONS)
-                ) {
-                    if (keyEvent.nativeKeyEvent.action == KeyEvent.ACTION_DOWN) {
-                        PrepareOverlayFocus.grab()
-                        swallowKeyUp = keyEvent.nativeKeyEvent.keyCode
-                    }
-                    return@onPreviewKeyEvent true
-                }
                 // Consume the confirm KEY_UP that opened the subtitle timing dialog before
                 // the newly focused "Sync" button can treat it as a second click. Preview
                 // is required: after open, focus moves into the dialog so onKeyEvent on
@@ -1256,84 +694,23 @@ fun PlayerScreen(
                 }
 
                 val postPlayHandlesBack = postPlayRecommendationState.isVisible ||
-                    (postPlayRecommendationState.isLoadingRecommendation && uiState.playbackEnded) ||
+                    postPlayRecommendationState.isLoadingRecommendation ||
                     postPlayRecommendationState.isTrailerPlaying
                 if (keyEvent.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_ESCAPE ||
                     (keyEvent.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_BACK && !postPlayHandlesBack)
                 ) {
-                    val leaveRecordingStrip = recordingStatus.active && !uiState.showControls && focusOnControl[0]
                     return@onPreviewKeyEvent when (keyEvent.nativeKeyEvent.action) {
                         KeyEvent.ACTION_DOWN -> true
                         KeyEvent.ACTION_UP -> {
-                            if (leaveRecordingStrip) runCatching { containerFocusRequester.requestFocus() } else handleBackPress()
+                            handleBackPress()
                             true
                         }
                         else -> true
                     }
                 }
 
-                val remoteKey = keyEvent.nativeKeyEvent
-                val firstDown = remoteKey.action == KeyEvent.ACTION_DOWN && remoteKey.repeatCount == 0
-                remoteClaim.bindingFor(remoteKey.keyCode)?.let { binding ->
-                    if (firstDown) {
-                        remoteClaim.release()
-                    } else {
-                        if (remoteKey.action == KeyEvent.ACTION_UP) remoteClaim.release()
-                        finishRemoteButton(binding, remoteKey)
-                        return@onPreviewKeyEvent true
-                    }
-                }
-                if (uiState.showStreamInfoOverlay && remoteKey.action == KeyEvent.ACTION_DOWN && remoteKey.repeatCount == 0) {
-                    remoteButtons.overrideFor(remoteKey.keyCode)?.takeIf { it.job == RemoteButtonJob.INFO }?.let { binding ->
-                        dismissStreamInfoOverlay()
-                        remoteHold.forget(remoteKey.keyCode)
-                        remoteClaim.claim(remoteKey.keyCode, binding)
-                        return@onPreviewKeyEvent true
-                    }
-                }
-                // A button with a hold job: its repeats and release decide between the hold and the press.
-                if (firstDown) {
-                    remoteHold.forget(remoteKey.keyCode)
-                } else if (remoteHold.isTracking(remoteKey.keyCode)) {
-                    val jobs = remoteHold.jobs
-                    when (remoteHold.onKey(remoteKey)) {
-                        RemotePressTracker.Outcome.HOLD -> jobs?.hold?.let { hold ->
-                            if (runRemoteButton(hold, remoteKey)) {
-                                if (remoteKey.action == KeyEvent.ACTION_UP) finishRemoteButton(hold, remoteKey)
-                                else remoteClaim.claim(remoteKey.keyCode, hold)
-                                remoteHold.reset()
-                            }
-                        }
-                        RemotePressTracker.Outcome.PRESS -> {
-                            val press = jobs?.press
-                            if (press != null) {
-                                if (runRemoteButton(press, remoteKey)) finishRemoteButton(press, remoteKey)
-                            } else if (RemoteButtonMap.isHiddenControlsKey(remoteKey.keyCode)) {
-                                viewModel.onEvent(
-                                    if (uiState.showPauseOverlay) PlayerEvent.OnDismissPauseOverlay else PlayerEvent.OnToggleControls
-                                )
-                            }
-                        }
-                        else -> Unit
-                    }
-                    return@onPreviewKeyEvent true
-                }
-                if (remoteButtonsReady && firstDown) {
-                    remoteButtons.takeOver(remoteKey.keyCode, controlsHidden = !uiState.showControls)?.let { jobs ->
-                        if (jobs.hold != null) {
-                            remoteHold.start(remoteKey.keyCode, remoteKey.eventTime, jobs)
-                            return@onPreviewKeyEvent true
-                        }
-                        jobs.press?.let { binding ->
-                            if (runRemoteButton(binding, remoteKey)) {
-                                remoteClaim.claim(remoteKey.keyCode, binding)
-                                return@onPreviewKeyEvent true
-                            }
-                        }
-                    }
-                }
-
-                if (keyEvent.nativeKeyEvent.keyCode != KeyEvent.KEYCODE_CAPTIONS) {
+                val keyCode = keyEvent.nativeKeyEvent.keyCode
+                if (keyCode != KeyEvent.KEYCODE_CAPTIONS && keyCode != KeyEvent.KEYCODE_MEDIA_AUDIO_TRACK) {
                     return@onPreviewKeyEvent false
                 }
 
@@ -1341,11 +718,29 @@ fun PlayerScreen(
                     return@onPreviewKeyEvent true
                 }
 
+                if (keyCode == KeyEvent.KEYCODE_MEDIA_AUDIO_TRACK) {
+                    if (
+                        !uiState.showSubtitleDelayOverlay &&
+                        !uiState.showEpisodesPanel &&
+                        !uiState.showSourcesPanel && !uiState.showChaptersPanel &&
+                        !uiState.showPartyPanel &&
+                        !uiState.showAudioOverlay &&
+                        !uiState.showSubtitleOverlay &&
+                        !uiState.showSubtitleStylePanel &&
+                        !uiState.showSubtitleTimingDialog &&
+                        !(uiState.showSpeedDialog || uiState.showDiscTitlesDialog)
+                    ) {
+                        viewModel.onEvent(PlayerEvent.OnShowAudioOverlay)
+                    }
+                    return@onPreviewKeyEvent true
+                }
+
                 if (uiState.showSubtitleDelayOverlay) {
                     viewModel.onEvent(PlayerEvent.OnHideSubtitleDelayOverlay)
                 } else if (
-                    !uiState.showEpisodesPanel && !uiState.showChaptersPanel &&
-                    !uiState.showSourcesPanel &&
+                    !uiState.showEpisodesPanel &&
+                    !uiState.showSourcesPanel && !uiState.showChaptersPanel &&
+                    !uiState.showPartyPanel &&
                     !uiState.showAudioOverlay &&
                     !uiState.showSubtitleOverlay &&
                     !uiState.showSubtitleStylePanel &&
@@ -1468,7 +863,8 @@ fun PlayerScreen(
                 }
 
                 // When a side panel or dialog is open, let it handle all keys
-                val panelOrDialogOpen = uiState.showEpisodesPanel || uiState.showChaptersPanel || uiState.showSourcesPanel ||
+                val panelOrDialogOpen = uiState.showEpisodesPanel || uiState.showSourcesPanel || uiState.showPartyPanel ||
+                        uiState.showChaptersPanel ||
                         uiState.showAudioOverlay || uiState.showSubtitleOverlay ||
                         uiState.showSubtitleStylePanel || (uiState.showSpeedDialog || uiState.showDiscTitlesDialog) ||
                         uiState.showSubtitleDelayOverlay || uiState.showSubtitleTimingDialog ||
@@ -1488,21 +884,11 @@ fun PlayerScreen(
                                 return@onKeyEvent true
                             }
                         }
-                        // Media FF/RW commit on release, matching
-                        // the DPAD preview/commit model.
-                        KeyEvent.KEYCODE_MEDIA_FAST_FORWARD,
-                        KeyEvent.KEYCODE_MEDIA_REWIND -> {
-                            viewModel.onEvent(PlayerEvent.OnCommitPreviewSeek)
-                            return@onKeyEvent true
-                        }
                     }
                     return@onKeyEvent false
                 }
 
                 if (keyEvent.nativeKeyEvent.action == KeyEvent.ACTION_DOWN) {
-                    val firstPress = PauseOnTimeline.firstPress(
-                        keyEvent.nativeKeyEvent.action, keyEvent.nativeKeyEvent.repeatCount
-                    )
                     if (uiState.showPauseOverlay) {
                         when (keyEvent.nativeKeyEvent.keyCode) {
                             KeyEvent.KEYCODE_DPAD_CENTER,
@@ -1511,11 +897,7 @@ fun PlayerScreen(
                             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
                             KeyEvent.KEYCODE_MEDIA_PLAY -> {
                                 // Resume directly from pause overlay in one click.
-                                if (firstPress) {
-                                    val code = keyEvent.nativeKeyEvent.keyCode
-                                    if (PauseOnTimeline.isConfirmKey(code)) swallowKeyUp = code
-                                    viewModel.onEvent(PlayerEvent.OnSetPlaybackPaused(paused = false))
-                                }
+                                viewModel.onEvent(PlayerEvent.OnSetPlaybackPaused(paused = false))
                             }
                             KeyEvent.KEYCODE_MEDIA_PAUSE,
                             KeyEvent.KEYCODE_MEDIA_STOP -> {
@@ -1529,15 +911,7 @@ fun PlayerScreen(
                     when (keyEvent.nativeKeyEvent.keyCode) {
                         KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
                             if (!uiState.showControls) {
-                                // The release lands on the control that takes focus; it must not click it.
-                                if (firstPress) {
-                                    swallowKeyUp = keyEvent.nativeKeyEvent.keyCode
-                                    if (recordingStatus.active) {
-                                        runCatching { reportMarkFocusRequester.requestFocus() }
-                                    } else {
-                                        viewModel.onEvent(PlayerEvent.OnPlayPause)
-                                    }
-                                }
+                                viewModel.onEvent(PlayerEvent.OnPlayPause)
                                 true
                             } else {
                                 // Let the focused button handle it
@@ -1551,7 +925,11 @@ fun PlayerScreen(
                             if (!uiState.showControls && !overlayButtonsCoexist) {
                                 val isLeft =
                                     keyEvent.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_LEFT
-                                viewModel.onEvent(scrubEvent(keyEvent.nativeKeyEvent, forward = !isLeft))
+                                val deltaMs = PlayerScrubRates.deltaMsForKeyRepeat(
+                                    repeatCount = keyEvent.nativeKeyEvent.repeatCount,
+                                    forward = !isLeft
+                                )
+                                viewModel.onEvent(PlayerEvent.OnPreviewSeekBy(deltaMs))
                                 true
                             } else {
                                 // Let focus system handle navigation when controls are visible
@@ -1593,35 +971,71 @@ fun PlayerScreen(
                                 false
                             }
                         }
-                        // A held media key toggles once, not on every repeat.
                         KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
-                            if (firstPress) viewModel.onEvent(PlayerEvent.OnPlayPause)
+                            viewModel.onEvent(PlayerEvent.OnPlayPause)
                             true
                         }
                         KeyEvent.KEYCODE_MEDIA_PLAY -> {
-                            if (firstPress) viewModel.onEvent(PlayerEvent.OnSetPlaybackPaused(paused = false))
+                            viewModel.onEvent(PlayerEvent.OnSetPlaybackPaused(paused = false))
                             true
                         }
                         KeyEvent.KEYCODE_MEDIA_PAUSE -> {
-                            if (firstPress) viewModel.onEvent(PlayerEvent.OnSetPlaybackPaused(paused = true))
+                            viewModel.onEvent(PlayerEvent.OnSetPlaybackPaused(paused = true))
                             true
                         }
                         KeyEvent.KEYCODE_MEDIA_STOP -> {
-                            if (firstPress) viewModel.onEvent(PlayerEvent.OnPlayPause)
+                            viewModel.onEvent(PlayerEvent.OnPlayPause)
                             true
                         }
-                        // A real seek on every ACTION_DOWN including auto-repeats
-                        // would turn holding FF into 10-20 discrete seeks in a couple
-                        // of seconds, each reopening the datasource chain (a 429
-                        // generator against per-IP CDN limiters with parallel
-                        // connections on). Route through the preview/commit
-                        // machinery instead: accumulate on repeat, one network seek
-                        // on key release.
-                        KeyEvent.KEYCODE_MEDIA_FAST_FORWARD,
+                        KeyEvent.KEYCODE_MEDIA_NEXT,
+                        KeyEvent.KEYCODE_CHANNEL_UP,
+                        KeyEvent.KEYCODE_MEDIA_PREVIOUS,
+                        KeyEvent.KEYCODE_CHANNEL_DOWN -> {
+                            if (uiState.chapters.isEmpty()) {
+                                false
+                            } else {
+                                val forward = keyEvent.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_MEDIA_NEXT ||
+                                    keyEvent.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_CHANNEL_UP
+                                viewModel.onEvent(PlayerEvent.OnSkipChapter(forward))
+                                true
+                            }
+                        }
+                        KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
+                            viewModel.onEvent(
+                                PlayerEvent.OnSeekBy(
+                                    PlayerScrubRates.deltaMsForKeyRepeat(
+                                        repeatCount = keyEvent.nativeKeyEvent.repeatCount,
+                                        forward = true
+                                    )
+                                )
+                            )
+                            true
+                        }
                         KeyEvent.KEYCODE_MEDIA_REWIND -> {
-                            val isRewind =
-                                keyEvent.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_MEDIA_REWIND
-                            viewModel.onEvent(scrubEvent(keyEvent.nativeKeyEvent, forward = !isRewind))
+                            viewModel.onEvent(
+                                PlayerEvent.OnSeekBy(
+                                    PlayerScrubRates.deltaMsForKeyRepeat(
+                                        repeatCount = keyEvent.nativeKeyEvent.repeatCount,
+                                        forward = false
+                                    )
+                                )
+                            )
+                            true
+                        }
+                        KeyEvent.KEYCODE_INFO -> {
+                            if (uiState.showStreamInfoOverlay) {
+                                viewModel.onEvent(PlayerEvent.OnDismissStreamInfo)
+                                if (hideControlsAfterStreamInfo) {
+                                    viewModel.hideControls()
+                                } else if (uiState.showControls) {
+                                    restoreStreamInfoFocus = true
+                                    viewModel.onEvent(PlayerEvent.OnShowMoreDialog)
+                                }
+                                hideControlsAfterStreamInfo = false
+                            } else {
+                                hideControlsAfterStreamInfo = !uiState.showControls
+                                viewModel.onEvent(PlayerEvent.OnShowStreamInfo)
+                            }
                             true
                         }
                         else -> false
@@ -1629,17 +1043,6 @@ fun PlayerScreen(
                 } else false
             }
     ) {
-        val mpvHdr by androidx.compose.runtime.produceState(false, uiState.internalPlayerEngine, uiState.dimHdrOverlays, uiState.currentStreamUrl) {
-            value = false
-            if (uiState.internalPlayerEngine == InternalPlayerEngine.MVP_PLAYER && uiState.dimHdrOverlays) {
-                while (true) {
-                    value = viewModel.controller.mpvView?.isHdrVideo() == true
-                    kotlinx.coroutines.delay(1000)
-                }
-            }
-        }
-        val dimHdr = uiState.dimHdrOverlays && (if (uiState.internalPlayerEngine == InternalPlayerEngine.MVP_PLAYER) mpvHdr else uiState.isHdrVideo)
-        // Video Player
         val postPlayRecommendationPlayerWidth by animateFloatAsState(
             targetValue = if (postPlayRecommendationState.isVisible) 0.32f else 1f,
             animationSpec = tween(durationMillis = POST_PLAY_RECOMMENDATION_TRANSITION_MS),
@@ -1665,11 +1068,9 @@ fun PlayerScreen(
             postPlayRecommendationPlayerWidth >= 0.999f
         var subtitleControlsClearancePx by remember { mutableFloatStateOf(0f) }
         var progressBarSubtitleClearancePx by remember { mutableFloatStateOf(0f) }
-        var controlsTitleLeftPx by remember { mutableFloatStateOf(0f) }
-        var controlsTitleHidden by remember { mutableStateOf(false) }
         var controlsTitleRightPx by remember { mutableFloatStateOf(0f) }
         var subtitleTextMetrics by remember { mutableStateOf<SubtitleTextMetrics?>(null) }
-        var skipClearancePx by remember { mutableFloatStateOf(0f) }
+        val skipClearancePx = remember { mutableFloatStateOf(0f) }
         var postPlayClearancePx by remember { mutableFloatStateOf(0f) }
         var seekClearancePx by remember { mutableFloatStateOf(0f) }
         val subtitleClearanceGapPx = with(LocalDensity.current) { SUBTITLE_CONTROLS_GAP.toPx() }
@@ -1681,8 +1082,8 @@ fun PlayerScreen(
                 !uiState.showLoadingOverlay &&
                 !uiState.showPauseOverlay &&
                 !uiState.showStreamInfoOverlay &&
-                !uiState.showEpisodesPanel && !uiState.showChaptersPanel &&
-                !uiState.showSourcesPanel &&
+                !uiState.showEpisodesPanel &&
+                !uiState.showSourcesPanel && !uiState.showChaptersPanel &&
                 !uiState.showPartyPanel &&
                 !uiState.showAudioOverlay &&
                 !uiState.showSubtitleOverlay &&
@@ -1700,46 +1101,22 @@ fun PlayerScreen(
         val playerControlsVisible = uiState.showControls && uiState.error == null &&
             !uiState.showLoadingOverlay && !uiState.showPauseOverlay &&
             !uiState.showStreamInfoOverlay &&
-            !uiState.showPartyPanel &&
             !uiState.showSubtitleStylePanel &&
             !uiState.showSubtitleDelayOverlay &&
-            !uiState.showEpisodesPanel && !uiState.showChaptersPanel &&
-            !uiState.showSourcesPanel &&
+            !uiState.showEpisodesPanel &&
+            !uiState.showSourcesPanel && !uiState.showChaptersPanel &&
+            !uiState.showPartyPanel &&
             !uiState.showAudioOverlay &&
             !uiState.showSubtitleOverlay &&
             !(uiState.showSpeedDialog || uiState.showDiscTitlesDialog) &&
             !postPlayRecommendationState.isVisible &&
             uiState.postPlayMode !is PostPlayMode.StillWatching
         val latestPlayerControlsVisible by rememberUpdatedState(playerControlsVisible)
-        var controlsWarmed by remember { mutableStateOf(false) }
-        var controlsWarming by remember { mutableStateOf(false) }
-        val warmControls = shouldWarmPlayerControls(
-            loadingOverlayVisible = uiState.showLoadingOverlay && !postPlayRecommendationState.isVisible,
-            alreadyWarmed = controlsWarmed,
-            playerScreenActive = uiState.error == null,
-            controlsVisible = playerControlsVisible
-        )
-        LaunchedEffect(warmControls) {
-            if (!warmControls) return@LaunchedEffect
-            // Let the loading screen draw first, then build the controls unseen for two frames.
-            withFrameNanos { }
-            withFrameNanos { }
-            controlsWarming = true
-            try {
-                withFrameNanos { }
-                withFrameNanos { }
-            } finally {
-                controlsWarming = false
-                controlsWarmed = true
-            }
-        }
         LaunchedEffect(playerControlsVisible) {
             if (!playerControlsVisible) {
                 subtitleControlsClearancePx = 0f
                 progressBarSubtitleClearancePx = 0f
-                controlsTitleLeftPx = 0f
                 controlsTitleRightPx = 0f
-                controlsTitleHidden = false
             }
         }
         val fallbackSubtitleLiftPx = with(LocalDensity.current) { SUBTITLE_CONTROLS_LIFT.toPx() }
@@ -1750,15 +1127,13 @@ fun PlayerScreen(
             .aspectRatio(16f / 9f)
             .clip(playerSurfaceShape)
             .border(
-                BorderStroke(
-                    1.dp,
-                    if (postPlayRecommendationPlayerBorderAlpha == 0f) Color.Transparent
-                    else com.nuvio.tv.ui.v2.components.arcControlLine(Color.White.copy(alpha = postPlayRecommendationPlayerBorderAlpha))
-                ),
+                BorderStroke(1.dp, Color.White.copy(alpha = postPlayRecommendationPlayerBorderAlpha)),
                 playerSurfaceShape
             )
-            // Full screen, the player's own black (or the transparent letterbox) is already under the video.
-            .then(if (playerSurfaceIsFullscreen) Modifier else Modifier.background(Color.Black))
+            .then(
+                if (transparentLetterbox && playerSurfaceIsFullscreen) Modifier
+                else Modifier.background(Color.Black)
+            )
             .zIndex(
                 if (postPlayRecommendationState.isVisible || postPlayRecommendationPlayerWidth < 0.999f) {
                     2.2f
@@ -1779,122 +1154,38 @@ fun PlayerScreen(
                     android.view.View.VISIBLE
                 }
                 playerView?.subtitleView?.visibility = vis
-                playerView?.setAssOverlayVisibility(vis)
             }
 
             Box(modifier = playerSurfaceModifier) {
-                val previewConfiguredSubtitlePosition = uiState.showSubtitleOverlay || uiState.showSubtitleStylePanel
-                val subtitleCueState by viewModel.controller.subtitleCueTracker.state.collectAsState()
-                val prescannedSubtitleTexts by viewModel.controller.subtitleCueTracker.prescannedTexts.collectAsState()
-                val measureStyle = uiState.effectiveSubtitleStyle
-                val subtitleMeasureTypeface = remember(measureStyle.font, measureStyle.importedFontId, measureStyle.bold) {
-                    resolvedSubtitleTypeface(context, measureStyle)
-                }
-                val subtitleWidthKey = listOf(
+                val renderedSubtitleStyle = uiState.effectiveSubtitleStyle
+                val subtitleTrackKey = remember(
                     uiState.selectedSubtitleTrackIndex,
-                    uiState.selectedAddonSubtitle,
-                    subtitleTextMetrics,
-                    subtitleMeasureTypeface
-                )
-                var widestSubtitleBlockPx by remember(subtitleWidthKey) { mutableStateOf<Float?>(null) }
-                val subtitleMeasurePaint = remember { android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG) }
-                LaunchedEffect(subtitleWidthKey, prescannedSubtitleTexts) {
-                    val metrics = subtitleTextMetrics ?: return@LaunchedEffect
-                    val texts = prescannedSubtitleTexts
-                    val widest = withContext(Dispatchers.Default) {
-                        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-                        texts.maxOfOrNull { measureSubtitleBlockPx(paint, it, metrics, subtitleMeasureTypeface) }
-                    } ?: return@LaunchedEffect
-                    widestSubtitleBlockPx = maxOf(widestSubtitleBlockPx ?: 0f, widest)
+                    uiState.selectedAddonSubtitle
+                ) {
+                    listOf(uiState.selectedSubtitleTrackIndex, uiState.selectedAddonSubtitle)
                 }
-                LaunchedEffect(subtitleWidthKey, subtitleCueState) {
-                    val metrics = subtitleTextMetrics ?: return@LaunchedEffect
-                    if (!subtitleCueState.visible) return@LaunchedEffect
-                    val width = if (subtitleCueState.hasBitmap) {
-                        Float.MAX_VALUE
-                    } else {
-                        measureSubtitleBlockPx(subtitleMeasurePaint, subtitleCueState.text, metrics, subtitleMeasureTypeface)
-                    }
-                    widestSubtitleBlockPx = maxOf(widestSubtitleBlockPx ?: 0f, width)
-                }
-                val subtitleTitleMarginPx = with(LocalDensity.current) { SUBTITLE_TITLE_MARGIN.toPx() }
-                val subtitleClearsControlsTitle = subtitleTextMetrics?.let {
-                    subtitleClearsTitle(
-                        widestSubtitleBlockPx,
-                        it.centerXPx,
-                        controlsTitleLeftPx,
-                        controlsTitleRightPx,
-                        subtitleTitleMarginPx,
-                        titleHidden = controlsTitleHidden
-                    )
-                } == true
-                val effectiveControlsClearancePx = effectiveSubtitleControlsClearancePx(
-                    fullClearancePx = subtitleControlsClearancePx,
-                    progressBarClearancePx = progressBarSubtitleClearancePx,
-                    clearsTitle = subtitleClearsControlsTitle
-                )
-                var heldControlsClearancePx by remember { mutableFloatStateOf(0f) }
-                val controlsClearanceMeasured = playerControlsVisible && subtitleControlsClearancePx > 0f
-                LaunchedEffect(controlsClearanceMeasured, effectiveControlsClearancePx) {
-                    heldControlsClearancePx = if (controlsClearanceMeasured) {
-                        maxOf(heldControlsClearancePx, effectiveControlsClearancePx)
-                    } else {
-                        0f
-                    }
-                }
-                val targetSubtitleLiftPx = computeSubtitleLiftPx(
-                    previewConfiguredPosition = previewConfiguredSubtitlePosition,
-                    controlsVisible = controlsClearanceMeasured,
-                    controlsClearancePx = maxOf(heldControlsClearancePx, effectiveControlsClearancePx),
-                    fallbackControlsLiftPx = fallbackSubtitleLiftPx,
-                    skipVisible = skipButtonActuallyVisible,
+                var subtitleLiftPx by remember { mutableFloatStateOf(0f) }
+                SubtitleLiftEffect(
+                    viewModel = viewModel,
+                    selectedSubtitleTrackIndex = uiState.selectedSubtitleTrackIndex,
+                    selectedAddonSubtitle = uiState.selectedAddonSubtitle,
+                    renderedSubtitleStyle = renderedSubtitleStyle,
+                    subtitleTextMetrics = subtitleTextMetrics,
+                    previewConfiguredSubtitlePosition = uiState.showSubtitleOverlay || uiState.showSubtitleStylePanel,
+                    playerControlsVisible = playerControlsVisible,
+                    isPlaying = uiState.isPlaying,
+                    subtitleControlsClearancePx = subtitleControlsClearancePx,
+                    progressBarSubtitleClearancePx = progressBarSubtitleClearancePx,
+                    controlsTitleRightPx = controlsTitleRightPx,
+                    fallbackSubtitleLiftPx = fallbackSubtitleLiftPx,
+                    skipButtonActuallyVisible = skipButtonActuallyVisible,
                     skipClearancePx = skipClearancePx,
                     postPlayVisible = postPlayOverlayMode != null,
                     postPlayClearancePx = postPlayClearancePx,
-                    seekVisible = seekOverlayVisible,
-                    seekClearancePx = seekClearancePx
+                    seekOverlayVisible = seekOverlayVisible,
+                    seekClearancePx = seekClearancePx,
+                    onSubtitleLiftChanged = { subtitleLiftPx = it }
                 )
-                var subtitleLiftPx by remember { mutableFloatStateOf(0f) }
-                var pendingDropCueVersion by remember { mutableStateOf<Long?>(null) }
-                var subtitleDropTimedOut by remember { mutableStateOf(false) }
-                var controlsHideAnimationFinished by remember { mutableStateOf(false) }
-                LaunchedEffect(playerControlsVisible) {
-                    controlsHideAnimationFinished = false
-                    if (!playerControlsVisible) {
-                        delay(PLAYER_CONTROLS_FADE_DURATION_MS.toLong())
-                        controlsHideAnimationFinished = true
-                    }
-                }
-                val applySubtitleLiftImmediately = shouldApplySubtitleLiftImmediately(
-                    isPlaying = uiState.isPlaying,
-                    previewConfiguredPosition = previewConfiguredSubtitlePosition,
-                    controlsVisible = playerControlsVisible || !controlsHideAnimationFinished
-                )
-                LaunchedEffect(
-                    targetSubtitleLiftPx,
-                    subtitleCueState,
-                    applySubtitleLiftImmediately,
-                    subtitleDropTimedOut
-                ) {
-                    val decision = nextSubtitleLift(
-                        targetLiftPx = targetSubtitleLiftPx,
-                        appliedLiftPx = subtitleLiftPx,
-                        cueVersion = subtitleCueState.version,
-                        cueVisible = subtitleCueState.visible,
-                        applyImmediately = applySubtitleLiftImmediately,
-                        pendingDropCueVersion = pendingDropCueVersion,
-                        dropTimedOut = subtitleDropTimedOut
-                    )
-                    subtitleLiftPx = decision.appliedLiftPx
-                    pendingDropCueVersion = decision.pendingDropCueVersion
-                    if (decision.pendingDropCueVersion == null) subtitleDropTimedOut = false
-                }
-                LaunchedEffect(pendingDropCueVersion) {
-                    if (pendingDropCueVersion != null) {
-                        delay(SUBTITLE_LIFT_DROP_TIMEOUT_MS)
-                        subtitleDropTimedOut = true
-                    }
-                }
                 if (uiState.internalPlayerEngine == InternalPlayerEngine.MVP_PLAYER) {
                     MpvPlayerSurface(
                         viewModel = viewModel,
@@ -1902,36 +1193,47 @@ fun PlayerScreen(
                         isBuffering = uiState.isBuffering,
                         aspectMode = uiState.aspectMode,
                         subtitleStyle = uiState.effectiveSubtitleStyle,
+                        assSubtitleStyle = uiState.effectiveAssSubtitleStyle,
                         subtitleLiftPx = subtitleLiftPx,
-                        subtitleTrackKey = subtitleWidthKey.take(2),
+                        subtitleTrackKey = subtitleTrackKey,
                         onSubtitleTextMetricsChanged = { subtitleTextMetrics = it },
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {
-                    val pictureHostEpoch = viewModel.controller.pictureHostEpoch.value
                     viewModel.exoPlayer?.let { player ->
-                        // Each player gets its own picture view, so a rebuilt player never plays into a view left off screen.
-                        key(player, pictureHostEpoch) {
-                            ExoPlayerSurface(
-                                player = player,
-                                controller = viewModel.controller,
-                                isPlaying = uiState.isPlaying,
-                                isBuffering = uiState.isBuffering,
-                                aspectMode = uiState.aspectMode,
-                                tunnelingEnabled = uiState.tunnelingEnabled,
-                                tunneledSurfaceFill = uiState.tunneledSurfaceFill,
-                                useLibass = uiState.useLibass,
-                                libassRenderMode = uiState.libassRenderMode,
-                                letterboxMaskEnabled = !(transparentLetterbox && playerSurfaceIsFullscreen),
-                                subtitleStyle = uiState.effectiveSubtitleStyle,
-                                dimAssOnHdr = uiState.isEditingHdrSubtitleStyle,
-                                subtitleLiftPx = subtitleLiftPx,
-                                onBindSubtitleView = viewModel::bindExoSubtitleView,
-                                onSubtitleTextMetricsChanged = { subtitleTextMetrics = it },
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
+                        ExoPlayerSurface(
+                            player = player,
+                            controller = viewModel.controller,
+                            isPlaying = uiState.isPlaying,
+                            isBuffering = uiState.isBuffering,
+                            aspectMode = uiState.aspectMode,
+                            tunnelingEnabled = uiState.tunnelingEnabled,
+                            tunneledSurfaceFill = uiState.tunneledSurfaceFill,
+                            useLibass = uiState.useLibass,
+                            libassRenderMode = uiState.libassRenderMode,
+                            libassOverlayHidden = postPlayRecommendationState.isVisible,
+                            letterboxMaskEnabled = !(transparentLetterbox && playerSurfaceIsFullscreen),
+                            subtitleStyle = uiState.effectiveSubtitleStyle,
+                            assSubtitleStyle = uiState.effectiveAssSubtitleStyle,
+                            subtitleLiftPx = subtitleLiftPx,
+                            onBindSubtitleView = viewModel::bindExoSubtitleView,
+                            onSubtitleTextMetricsChanged = { subtitleTextMetrics = it },
+                            modifier = Modifier.fillMaxSize()
+                        )
                     }
+                }
+
+                if (!postPlayRecommendationState.isVisible) {
+                    val fallbackSubtitleTextSizePx = with(LocalDensity.current) {
+                        (SUBTITLE_BASE_TEXT_SP * renderedSubtitleStyle.size / 100f).sp.toPx()
+                    }
+                    StyledSubtitleOverlayHost(
+                        viewModel = viewModel,
+                        style = renderedSubtitleStyle,
+                        textSizePx = subtitleTextMetrics?.textSizePx ?: fallbackSubtitleTextSizePx,
+                        liftPx = subtitleLiftPx,
+                        modifier = Modifier.fillMaxSize()
+                    )
                 }
 
                 if (postPlayRecommendationState.canReturnToPlayer) {
@@ -1993,1012 +1295,889 @@ fun PlayerScreen(
             )
         }
 
-        // Keep recommendation trailers and the small video window outside the UI dim layer.
-        // Controls remain above that window, preserving the existing overlay ordering.
-        Box(Modifier.fillMaxSize().zIndex(3f).hdrOverlayDim(dimHdr)) {
-            LoadingOverlay(
-                visible = (uiState.showLoadingOverlay || uiState.showEpisodeAutoPlayLoadingOverlay) &&
-                    uiState.error == null && !postPlayRecommendationState.isVisible,
-                backdropUrl = uiState.backdrop,
-                logoUrl = uiState.logo,
-                title = uiState.title,
-                message = if (uiState.isEpisodeAutoPlaySearching) {
-                    stringResource(R.string.stream_finding_source).takeIf { uiState.showPlayerLoadingStatus }
-                } else {
-                    uiState.loadingMessage.takeIf { uiState.showPlayerLoadingStatus || uiState.isTorrentStream }
-                },
-                sourceLine = if (!uiState.showPlayerLoadingSource || uiState.isEpisodeAutoPlaySearching) null else run {
-                    val provider = resolveStreamProvider(
-                        streamName = uiState.currentStreamName,
-                        streamDescription = null,
-                        addonName = uiState.currentStreamAddonName,
-                        host = null
-                    )
-                    listOfNotNull(uiState.currentStreamAddonName?.takeIf { it.isNotBlank() }, provider)
-                        .distinct()
-                        .joinToString(" \u00b7 ")
-                        .takeIf { it.isNotBlank() }
-                },
-                filename = viewModel.currentFilename.takeIf {
-                    uiState.showPlayerLoadingSource && !uiState.isEpisodeAutoPlaySearching
-                },
-                progress = uiState.loadingProgress.takeUnless { uiState.isEpisodeAutoPlaySearching },
-                modifier = Modifier
-                    .fillMaxSize()
-                    .zIndex(2f)
-            )
-
-            if (uiState.playbackIssueReportsEnabled &&
-                uiState.showLoadingOverlay &&
-                uiState.error == null &&
-                uiState.loadingIssueReportVisible &&
-                !postPlayRecommendationState.isVisible
-            ) {
-                LoadingIssueReportAction(
-                    elapsedMs = uiState.loadingIssueElapsedMs,
-                    reportStatus = uiState.playbackIssueReportStatus,
-                    reportId = uiState.playbackIssueReportId,
-                    reportError = uiState.playbackIssueReportError,
-                    onReport = { viewModel.onEvent(PlayerEvent.OnReportPlaybackIssue) },
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = 72.dp)
-                        .zIndex(2.4f)
-                )
-            }
-
-            PauseOverlay(
-                visible = uiState.showPauseOverlay && uiState.error == null &&
-                    !uiState.showLoadingOverlay && !postPlayRecommendationState.isVisible && !prepareVisible,
-                onClose = { viewModel.onEvent(PlayerEvent.OnDismissPauseOverlay) },
-                title = uiState.title,
-                logo = uiState.logo,
-                episodeTitle = uiState.currentEpisodeTitle,
-                season = uiState.currentSeason,
-                episode = uiState.currentEpisode,
-                year = uiState.releaseYear,
-                type = uiState.contentType,
-                description = uiState.description,
-                cast = uiState.castMembers,
-                showClock = !uiState.isLive && uiState.osdClockEnabled,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .zIndex(2.5f)
-            )
-
-            StreamInfoOverlay(
-                visible = uiState.showStreamInfoOverlay && uiState.error == null &&
-                    !uiState.showLoadingOverlay && !postPlayRecommendationState.isVisible,
-                onClose = dismissStreamInfoOverlay,
-                data = uiState.streamInfoData,
-                hudEnabled = uiState.playerStatsHudEnabled,
-                hudButtonShown = uiState.playerStatsHudButtonAvailable,
-                onToggleHud = { viewModel.onEvent(PlayerEvent.OnTogglePlayerStatsHud) },
-                modifier = Modifier
-                    .fillMaxSize()
-                    .zIndex(2.6f)
-            )
-
-            PartyPanelOverlay(
-                visible = uiState.showPartyPanel && uiState.error == null &&
-                    !uiState.showLoadingOverlay && !postPlayRecommendationState.isVisible,
-                onDismiss = { viewModel.onEvent(PlayerEvent.OnDismissPartyPanel) },
-                modifier = Modifier
-                    .fillMaxSize()
-                    .zIndex(2.6f)
-            )
-
-            uiState.playerNotice?.takeIf { uiState.error == null }?.let { notice ->
-                NuvioNoticePill(
-                    text = notice,
-                    maxLines = 2,
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(
-                            start = NuvioTheme.spacing.xl,
-                            end = NuvioTheme.spacing.xl,
-                            top = if (partyState.isActive) NuvioTheme.spacing.xl + NuvioTheme.spacing.xxxl else NuvioTheme.spacing.xl,
-                        )
-                        .zIndex(2.8f)
-                )
-            }
-
-            if (partyState.isActive && uiState.error == null && !uiState.showLoadingOverlay && !uiState.showPartyPanel) {
-                if (partyState.hold == null) {
-                    PartyHostNotice(
-                        state = partyState,
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .padding(top = NuvioTheme.spacing.xl)
-                            .zIndex(2.2f)
-                    )
-                }
-                if (partyState.hold != null) {
-                    PartyHoldBanner(
-                        state = partyState,
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .padding(top = NuvioTheme.spacing.xl)
-                            .zIndex(2.2f)
-                    )
-                } else if (uiState.showControls && !uiState.showPauseOverlay) {
-                    PartyStatusChip(
-                        state = partyState,
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(start = 28.dp, top = NuvioTheme.spacing.xl)
-                            .zIndex(2.15f)
-                    )
-                }
-            }
-
-            if (uiState.playerStatsHudEnabled && uiState.playerStatsHudButtonAvailable && uiState.error == null) {
-                val hudBelowStrip = uiState.statsPanelCorner.isStrip && uiState.showPlaybackStatsOverlay
-                PlayerDebugStatsOverlay(
-                    viewModel = viewModel,
-                    modifier = Modifier
-                        .then(
-                            if (uiState.statsPanelCorner.isStart) {
-                                Modifier.align(Alignment.TopEnd).padding(end = NuvioTheme.spacing.xl, top = NuvioTheme.spacing.xl)
-                            } else {
-                                Modifier.align(Alignment.TopStart).padding(start = NuvioTheme.spacing.xl, top = NuvioTheme.spacing.xl)
-                            }
-                        )
-                        .offset { IntOffset(0, if (hudBelowStrip) statsOverlayHeightPx else 0) }
-                        .zIndex(2.75f)
-                )
-            }
-
-            // Torrent stats overlay (top-right corner)
-            TorrentOverlay(
-                visible = uiState.isTorrentStream && uiState.showTorrentStats &&
-                    !uiState.hideTorrentStats && uiState.error == null && !postPlayRecommendationState.isVisible,
-                downloadSpeed = uiState.torrentDownloadSpeed,
-                uploadSpeed = uiState.torrentUploadSpeed,
-                peers = uiState.torrentPeers,
-                seeds = uiState.torrentSeeds,
-                totalProgress = uiState.torrentTotalProgress,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = NuvioTheme.spacing.lg, end = NuvioTheme.spacing.lg)
-                    .zIndex(2.7f)
-            )
-
-            SeekThumbnailOverlayHost(uiState = uiState, viewModel = viewModel, modifier = Modifier.zIndex(2.65f))
-            if (!prepareVisible) {
-                SeekThumbnailProgressHint(
-                    uiState = uiState,
-                    modifier = Modifier.zIndex(2.65f),
-                    covered = shouldConfirmNextEpisodeOnEnd || postPlayRecommendationState.isVisible ||
-                        postPlayRecommendationState.isLoadingRecommendation
-                )
-            }
-
-            // Keep the selected HUD mode, but give utility sheets exclusive visual space.
-            val v2UtilityVisible = isV2 && (
-                uiState.showAudioOverlay || uiState.showSubtitleOverlay || uiState.showSubtitleStylePanel ||
-                    uiState.showSourcesPanel || uiState.showEpisodesPanel || uiState.showChaptersPanel || uiState.showSpeedDialog ||
-                    uiState.showStreamInfoOverlay || uiState.showSubtitleDelayOverlay || uiState.showSubtitleTimingDialog
-                )
-            val statsCorner = uiState.statsPanelCorner
-            val subtitlesShown = uiState.selectedSubtitleTrackIndex >= 0 || uiState.selectedAddonSubtitle != null
-            val statsBottomClearPx = if (statsCorner.isTop) {
-                0f
+        LoadingOverlay(
+            visible = (uiState.showLoadingOverlay || uiState.showEpisodeAutoPlayLoadingOverlay) &&
+                uiState.error == null && !postPlayRecommendationState.isVisible,
+            backdropUrl = uiState.backdrop,
+            logoUrl = uiState.logo,
+            title = uiState.title,
+            message = if (uiState.isEpisodeAutoPlaySearching) {
+                stringResource(R.string.stream_finding_source).takeIf { uiState.showPlayerLoadingStatus }
             } else {
-                statsBottomClearance(
-                    controlsPx = if (uiState.showControls) {
-                        maxOf(
-                            with(LocalDensity.current) { controlsSkipAnchor.toPx() },
-                            statsTitleClearance(
-                                panelOnLeft = statsCorner.isOnLeft(LocalLayoutDirection.current == LayoutDirection.Rtl),
-                                // The title hides while a skip interval is up; its last place must not keep the panel lifted.
-                                title = controlsTitleBlock.takeIf { uiState.activeSkipInterval == null },
-                                gapPx = with(LocalDensity.current) { NuvioTheme.spacing.sm.toPx() }
-                            ),
-                            statsTitleClearance(
-                                panelOnLeft = statsCorner.isOnLeft(LocalLayoutDirection.current == LayoutDirection.Rtl),
-                                title = controlsButtonBlock,
-                                gapPx = with(LocalDensity.current) { NuvioTheme.spacing.sm.toPx() }
-                            )
-                        )
-                    } else {
-                        0f
-                    },
-                    besidePx = when {
-                        statsCorner.isStart && skipButtonActuallyVisible -> skipClearancePx
-                        !statsCorner.isStart && postPlayOverlayMode != null -> postPlayClearancePx
-                        else -> 0f
-                    },
-                    seekPx = maxOf(
-                        if (seekOverlayVisible) seekClearancePx else 0f,
-                        if (subtitlesShown) {
-                            statsSubtitleClearance(
-                                screenHeightPx = LocalView.current.rootView.height.toFloat(),
-                                verticalOffset = uiState.subtitleStyle.verticalOffset,
-                                textSizePx = subtitleTextMetrics?.textSizePx ?: 0f,
-                                innerPaddingPx = subtitleTextMetrics?.innerPaddingPx ?: 0f,
-                                gapPx = with(LocalDensity.current) { NuvioTheme.spacing.sm.toPx() }
-                            )
-                        } else {
-                            0f
-                        }
-                    )
-                )
-            }
-            val statsAboveControls = statsBottomClearPx > 0f
-            PlaybackStatsOverlayHost(
+                uiState.loadingMessage.takeIf { uiState.showPlayerLoadingStatus || uiState.isTorrentStream }
+            },
+            progress = uiState.loadingProgress.takeUnless { uiState.isEpisodeAutoPlaySearching },
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(2f)
+        )
+
+        if (uiState.playbackIssueReportsEnabled &&
+            uiState.showLoadingOverlay &&
+            uiState.error == null &&
+            uiState.loadingIssueReportVisible &&
+            !postPlayRecommendationState.isVisible
+        ) {
+            LoadingIssueReportAction(
+                elapsedMs = uiState.loadingIssueElapsedMs,
+                reportStatus = uiState.playbackIssueReportStatus,
+                reportId = uiState.playbackIssueReportId,
+                reportError = uiState.playbackIssueReportError,
+                onReport = { viewModel.onEvent(PlayerEvent.OnReportPlaybackIssue) },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 72.dp)
+                    .zIndex(2.4f)
+            )
+        }
+
+        PauseOverlay(
+            visible = uiState.showPauseOverlay && uiState.error == null &&
+                !uiState.showLoadingOverlay && !postPlayRecommendationState.isVisible,
+            onClose = { viewModel.onEvent(PlayerEvent.OnDismissPauseOverlay) },
+            title = uiState.title,
+            logo = uiState.logo,
+            episodeTitle = uiState.currentEpisodeTitle,
+            season = uiState.currentSeason,
+            episode = uiState.currentEpisode,
+            year = uiState.releaseYear,
+            type = uiState.contentType,
+            description = uiState.description,
+            cast = uiState.castMembers,
+            showClock = !uiState.isLive,
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(2.5f)
+                .then(playerControlsDim)
+        )
+
+        StreamInfoOverlay(
+            visible = uiState.showStreamInfoOverlay && uiState.error == null &&
+                !uiState.showLoadingOverlay && !postPlayRecommendationState.isVisible,
+            onClose = dismissStreamInfoOverlay,
+            data = uiState.streamInfoData,
+            hudEnabled = uiState.playerStatsHudEnabled,
+            hudButtonShown = uiState.playerStatsHudButtonAvailable,
+            onToggleHud = { viewModel.onEvent(PlayerEvent.OnTogglePlayerStatsHud) },
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(2.6f)
+                .then(playerControlsDim)
+        )
+
+        if (uiState.playerStatsHudEnabled && uiState.playerStatsHudButtonAvailable && uiState.error == null) {
+            PlayerDebugStatsOverlay(
                 viewModel = viewModel,
-                sampling = uiState.showPlaybackStatsOverlay,
-                visible = uiState.showPlaybackStatsOverlay && uiState.error == null && !v2UtilityVisible,
-                corner = statsCorner,
-                hideWhenOverflowing = statsAboveControls,
                 modifier = Modifier
-                    .align(
-                        when (statsCorner) {
-                            StatsPanelCorner.TOP_END -> Alignment.TopEnd
-                            StatsPanelCorner.TOP_START -> Alignment.TopStart
-                            StatsPanelCorner.BOTTOM_END -> Alignment.BottomEnd
-                            StatsPanelCorner.BOTTOM_START -> Alignment.BottomStart
-                            StatsPanelCorner.ACROSS_TOP -> Alignment.TopCenter
+                    .align(Alignment.TopStart)
+                    .padding(start = NuvioTheme.spacing.xl, top = NuvioTheme.spacing.xl)
+                    .zIndex(2.75f)
+                    .then(playerControlsDim)
+            )
+        }
+
+        // Torrent stats overlay (top-right corner)
+        TorrentOverlay(
+            visible = uiState.isTorrentStream && uiState.showTorrentStats &&
+                !uiState.hideTorrentStats && uiState.error == null && !postPlayRecommendationState.isVisible,
+            downloadSpeed = uiState.torrentDownloadSpeed,
+            uploadSpeed = uiState.torrentUploadSpeed,
+            peers = uiState.torrentPeers,
+            seeds = uiState.torrentSeeds,
+            totalProgress = uiState.torrentTotalProgress,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = NuvioTheme.spacing.lg, end = NuvioTheme.spacing.lg)
+                .zIndex(2.7f)
+                .then(playerControlsDim)
+        )
+
+        // Buffering indicator — isolated in its own composable scope so that
+        // isBuffering state changes only recompose this small subtree instead
+        // of the entire PlayerScreen.
+        PlayerBufferingIndicator(
+            isBuffering = uiState.isBuffering && !postPlayRecommendationState.isVisible,
+            showLoadingOverlay = uiState.showLoadingOverlay,
+            isTorrentStream = uiState.isTorrentStream,
+            torrentBufferingMessage = uiState.torrentBufferingMessage,
+            torrentBufferingProgress = uiState.torrentBufferingProgress,
+            modifier = playerControlsDim
+        )
+
+        // Error state
+        if (uiState.error != null) {
+            ErrorOverlay(
+                message = uiState.error!!,
+                showPlayWithoutAudioAction = uiState.canPlayWithoutAudio,
+                onPlayWithoutAudio = { viewModel.onEvent(PlayerEvent.OnPlayWithoutAudio) },
+                showSwitchToMpvAction = uiState.showSwitchToMpvErrorAction &&
+                    uiState.internalPlayerEngine != InternalPlayerEngine.MVP_PLAYER,
+                onSwitchToMpv = { viewModel.onEvent(PlayerEvent.OnSwitchToMpvPlayer) },
+                showReportAction = uiState.playbackIssueReportsEnabled,
+                reportStatus = uiState.playbackIssueReportStatus,
+                reportId = uiState.playbackIssueReportId,
+                reportError = uiState.playbackIssueReportError,
+                onReport = { viewModel.onEvent(PlayerEvent.OnReportPlaybackIssue) },
+                onBack = exitPlayerFromError
+            )
+        }
+
+        val endPromptEpisode = nextEpisodeForEndPrompt.takeIf { shouldConfirmNextEpisodeOnEnd }
+        if (endPromptEpisode != null) {
+            NextEpisodeEndPromptOverlay(
+                nextEpisode = endPromptEpisode,
+                onContinue = continueToNextEpisodeFromEndPrompt,
+                onReturnToDetails = returnToDetailsFromEndPrompt,
+                modifier = playerControlsDim
+            )
+        }
+
+        val skipButtonBottomPaddingState = animateDpAsState(
+            targetValue = if (uiState.showControls) 122.dp else 30.dp,
+            animationSpec = tween(durationMillis = NuvioMotion.tokens.durations.fast),
+            label = "skipButtonBottomPadding"
+        )
+
+        // Skip Intro button (bottom-left, lifted when controls are visible)
+        val skipIntroCanFocus = isSkipIntroCanFocus(
+            subtitleOverlayVisible = uiState.showSubtitleOverlay,
+        )
+        SkipIntroButton(
+            interval = if (uiState.showPauseOverlay || uiState.showLoadingOverlay || postPlayRecommendationState.isVisible) {
+                null
+            } else {
+                uiState.activeSkipInterval
+            },
+            dismissed = uiState.skipIntervalDismissed,
+            targetsPostCredits = uiState.activeSkipTargetsPostCredits,
+            controlsVisible = uiState.showControls,
+            // Autoplay next-episode card owns focus; subtitle menu must keep D-pad focus (#2874).
+            suppressFocus = (uiState.postPlayMode is PostPlayMode.AutoPlay &&
+                postPlayRecommendationState.recommendation == null) || !skipIntroCanFocus,
+            canFocus = skipIntroCanFocus,
+            onSkip = {
+                if (uiState.showControls) {
+                    runCatching { playPauseFocusRequester.requestFocus() }
+                }
+                viewModel.onEvent(PlayerEvent.OnSkipIntro)
+            },
+            onDismiss = { viewModel.onEvent(PlayerEvent.OnDismissSkipIntro) },
+            onVisibilityChanged = { skipButtonActuallyVisible = it },
+            onFocused = { viewModel.scheduleHideControls() },
+            focusRequester = skipIntroFocusRequester,
+            downFocusRequester = if (uiState.showControls) progressBarFocusRequester else null,
+            upFocusRequester = if (uiState.showSubtitleDelayOverlay || uiState.showSubtitleTimingDialog) {
+                if (subtitleDelayFocusTarget == SubtitleDelayFocusTarget.RESET) {
+                    subtitleDelayResetFocusRequester
+                } else {
+                    subtitleDelaySyncLineFocusRequester
+                }
+            } else {
+                null
+            },
+            rightFocusRequester = if (uiState.postPlayMode is PostPlayMode.AutoPlay) nextEpisodeFocusRequester else null,
+            onHideControls = {
+                if (uiState.showControls) viewModel.hideControls()
+                else viewModel.onEvent(PlayerEvent.OnToggleControls)
+            },
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(start = NuvioTheme.spacing.xxl)
+                .offset { IntOffset(0, -skipButtonBottomPaddingState.value.roundToPx()) }
+                .zIndex(2.1f)
+                .then(playerControlsDim)
+                .reportSubtitleClearance(subtitleClearanceGapPx) { skipClearancePx.floatValue = it }
+        )
+        PostPlayOverlay(
+            mode = postPlayOverlayMode,
+            controlsVisible = uiState.showControls,
+            blurUnwatchedEpisodes = uiState.blurUnwatchedEpisodes,
+            nextEpisodeFocusRequester = nextEpisodeFocusRequester,
+            progressBarFocusRequester = if (uiState.showControls) progressBarFocusRequester else null,
+            leftFocusRequester = if (skipButtonActuallyVisible) skipIntroFocusRequester else null,
+            onPlayNext = { viewModel.onEvent(PlayerEvent.OnPlayNextEpisode) },
+            onContinueStillWatching = { viewModel.onEvent(PlayerEvent.OnStillWatchingContinue) },
+            onDismissStillWatching = { viewModel.onEvent(PlayerEvent.OnDismissStillWatchingPrompt) },
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 26.dp, bottom = if (uiState.showControls) 122.dp else 30.dp)
+                .zIndex(2.1f)
+                .then(playerControlsDim)
+                .reportSubtitleClearance(subtitleClearanceGapPx) { postPlayClearancePx = it },
+        )
+
+        // Parental guide overlay (shows when video first starts playing)
+        ParentalGuideOverlay(
+            warnings = uiState.parentalWarnings,
+            isVisible = uiState.showParentalGuide,
+            onAnimationComplete = {
+                viewModel.onEvent(PlayerEvent.OnParentalGuideHide)
+            },
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .then(playerControlsDim)
+        )
+
+        DisplayModeOverlay(
+            info = uiState.displayModeInfo,
+            isVisible = uiState.showDisplayModeInfo,
+            onAnimationComplete = {
+                viewModel.onEvent(PlayerEvent.OnHideDisplayModeInfo)
+            },
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .zIndex(2.2f)
+                .then(playerControlsDim)
+        )
+
+        val showClockOverlay = uiState.showControls &&
+            uiState.osdClockEnabled &&
+            uiState.error == null &&
+            !uiState.showLoadingOverlay &&
+            !uiState.showPauseOverlay &&
+            !uiState.showEpisodesPanel &&
+            !uiState.showSourcesPanel && !uiState.showChaptersPanel &&
+            !uiState.showPartyPanel &&
+            !uiState.showAudioOverlay &&
+            !uiState.showSubtitleOverlay &&
+            !uiState.showSubtitleStylePanel &&
+            !(uiState.showSpeedDialog || uiState.showDiscTitlesDialog) &&
+            !uiState.showMoreDialog &&
+            !uiState.showDisplayModeInfo &&
+            !postPlayRecommendationState.isVisible
+
+        AnimatedVisibility(
+            visible = showClockOverlay,
+            enter = fadeIn(animationSpec = tween(150)),
+            exit = fadeOut(animationSpec = tween(150)),
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(end = if (com.nuvio.tv.BuildConfig.STREAMMUX) 38.dp else 28.dp, top = NuvioTheme.spacing.xl)
+                .zIndex(2.15f)
+                .then(playerControlsDim)
+        ) {
+            PlayerClockOverlayHost(
+                viewModel = viewModel,
+                playbackSpeed = uiState.playbackSpeed
+            )
+        }
+
+        // Controls overlay
+        AnimatedVisibility(
+            visible = playerControlsVisible,
+            enter = fadeIn(animationSpec = tween(PLAYER_CONTROLS_FADE_DURATION_MS)),
+            exit = fadeOut(animationSpec = tween(PLAYER_CONTROLS_FADE_DURATION_MS)),
+            modifier = playerControlsDim
+        ) {
+            val context = LocalContext.current
+            PlayerControlsOverlay(
+                uiState = uiState,
+                playerBadges = playerBadges,
+                viewModel = viewModel,
+                subtitleReportingActive = playerControlsVisible,
+                onSubtitleClearanceChanged = {
+                    if (latestPlayerControlsVisible) subtitleControlsClearancePx = it
+                },
+                onSubtitleTitleBoundsChanged = { progressBarClearance, titleRight ->
+                    if (latestPlayerControlsVisible) {
+                        progressBarSubtitleClearancePx = progressBarClearance
+                        controlsTitleRightPx = titleRight
+                    }
+                },
+                playPauseFocusRequester = playPauseFocusRequester,
+                progressBarFocusRequester = progressBarFocusRequester,
+                streamInfoFocusRequester = streamInfoFocusRequester,
+                reportCodeVisible = reportCodeVisible,
+                progressBarUpFocusRequester = when {
+                    skipButtonActuallyVisible -> skipIntroFocusRequester
+                    uiState.postPlayMode is PostPlayMode.AutoPlay -> nextEpisodeFocusRequester
+                    else -> null
+                },
+                onPlayPause = { viewModel.onEvent(PlayerEvent.OnPlayPause) },
+                onPlayNextEpisode = { viewModel.onEvent(PlayerEvent.OnPlayNextEpisode) },
+                onSeekForward = { viewModel.onEvent(PlayerEvent.OnSeekForward) },
+                onSeekBackward = { viewModel.onEvent(PlayerEvent.OnSeekBackward) },
+                onSeekTo = { viewModel.onEvent(PlayerEvent.OnSeekTo(it)) },
+                onShowChaptersPanel = { viewModel.onEvent(PlayerEvent.OnShowChaptersPanel) },
+                onShowEpisodesPanel = { viewModel.onEvent(PlayerEvent.OnShowEpisodesPanel) },
+                onShowSourcesPanel = { viewModel.onEvent(PlayerEvent.OnShowSourcesPanel) },
+                onShowPartyPanel = if (partyAvailable && viewModel.canUseParty) {
+                    { viewModel.onEvent(PlayerEvent.OnShowPartyPanel) }
+                } else {
+                    null
+                },
+                partyActive = partyState.party != null,
+                onShowAudioDialog = { viewModel.onEvent(PlayerEvent.OnShowAudioOverlay) },
+                onShowSubtitleDialog = { viewModel.onEvent(PlayerEvent.OnShowSubtitleOverlay) },
+                onToggleSubtitles = { viewModel.onEvent(PlayerEvent.OnToggleSubtitles) },
+                onShowSpeedDialog = { viewModel.onEvent(PlayerEvent.OnShowSpeedDialog) },
+                onShowDiscTitles = { viewModel.onEvent(PlayerEvent.OnShowDiscTitles) },
+                onToggleAspectRatio = {
+                    Log.d("PlayerScreen", "onToggleAspectRatio called - dispatching event")
+                    viewModel.onEvent(PlayerEvent.OnToggleAspectRatio)
+                },
+                onSwitchPlayerEngine = { viewModel.onEvent(PlayerEvent.OnSwitchInternalPlayerEngine) },
+                onReportPlaybackIssue = { viewModel.onEvent(PlayerEvent.OnReportPlaybackIssue) },
+                onToggleMoreActions = {
+                    if (uiState.showMoreDialog) {
+                        viewModel.onEvent(PlayerEvent.OnDismissMoreDialog)
+                    } else {
+                        viewModel.onEvent(PlayerEvent.OnShowMoreDialog)
+                    }
+                },
+                onOpenInExternalPlayer = {
+                    if (!externalHandoffInProgress) {
+                        externalHandoffInProgress = true
+                        val timeline = viewModel.playbackTimeline.value
+                        val completed = !timeline.isLive &&
+                            timeline.duration > 0L &&
+                            (timeline.currentPosition.toFloat() / timeline.duration.toFloat()) >= WatchProgress.COMPLETED_THRESHOLD
+                        viewModel.launchInExternalPlayer(context, timeline.currentPosition) { launched ->
+                            externalHandoffInProgress = false
+                            if (launched && !exitDispatched) {
+                                exitDispatched = true
+                                val (focusSeason, focusEpisode) = uiState.returnFocusSeasonEpisode(completed)
+                                currentOnBackPress(
+                                    uiState.currentVideoId,
+                                    focusSeason,
+                                    focusEpisode,
+                                    autoPlayEnabledForBack,
+                                    completed
+                                )
+                            }
                         }
-                    )
-                    .then(if (statsCorner.isStrip) Modifier.fillMaxWidth() else Modifier)
-                    .padding(
-                        top = NuvioTheme.spacing.sm,
-                        bottom = when {
-                            statsCorner.isTop -> 0.dp
-                            statsAboveControls -> with(LocalDensity.current) { statsBottomClearPx.toDp() }
-                            else -> NuvioTheme.spacing.sm
-                        },
-                        start = if (statsCorner.isStart || statsCorner.isStrip) NuvioTheme.spacing.lg else 0.dp,
-                        end = if (statsCorner.isStart) 0.dp else NuvioTheme.spacing.lg
-                    )
-                    .onSizeChanged { statsOverlayHeightPx = it.height }
-                    .zIndex(2.7f)
-            )
-            val statsOverlayShown = uiState.showPlaybackStatsOverlay && uiState.error == null && !v2UtilityVisible
-
-            // Buffering indicator — isolated in its own composable scope so that
-            // isBuffering state changes only recompose this small subtree instead
-            // of the entire PlayerScreen.
-            PlayerBufferingIndicator(
-                isBuffering = uiState.isBuffering && !postPlayRecommendationState.isVisible,
-                showLoadingOverlay = uiState.showLoadingOverlay,
-                isTorrentStream = uiState.isTorrentStream,
-                torrentBufferingMessage = uiState.torrentBufferingMessage,
-                torrentBufferingProgress = uiState.torrentBufferingProgress
-            )
-
-            // Error state
-            if (uiState.error != null) {
-                val errorCard = uiState.errorCard.matching(uiState.error)
-                ErrorOverlay(
-                    message = uiState.error!!,
-                    title = errorCard?.title,
-                    facts = errorCard?.facts,
-                    onOtherSources = if (errorCard != null && !uiState.isLive) {
-                        ({ viewModel.onEvent(PlayerEvent.OnErrorOtherSources) })
-                    } else {
-                        null
-                    },
-                    showSwitchToMpvAction = uiState.showSwitchToMpvErrorAction &&
-                        uiState.internalPlayerEngine != InternalPlayerEngine.MVP_PLAYER,
-                    onSwitchToMpv = { viewModel.onEvent(PlayerEvent.OnSwitchToMpvPlayer) },
-                    showReportAction = uiState.playbackIssueReportsEnabled && errorCard?.sendAllowed != false,
-                    reportStatus = uiState.playbackIssueReportStatus,
-                    reportId = uiState.playbackIssueReportId,
-                    reportError = uiState.playbackIssueReportError,
-                    onReport = { viewModel.onEvent(PlayerEvent.OnReportPlaybackIssue) },
-                    onBack = exitPlayerFromError,
-                    onPlayWithoutAudio = if (uiState.canPlayWithoutAudio) {
-                        ({ viewModel.onEvent(PlayerEvent.OnPlayWithoutAudio) })
-                    } else {
-                        null
                     }
-                )
-            }
-
-            if (uiState.showReportPanel) {
-                ReportProblemPanel(
-                    started = uiState.reportPanelStarted,
-                    titleLabel = uiState.reportPanelTitle,
-                    keptMinutes = uiState.reportPanelKeptMinutes,
-                    status = uiState.playbackIssueReportStatus,
-                    reportId = uiState.playbackIssueReportId,
-                    followUrl = uiState.playbackIssueReportFollowUrl,
-                    error = uiState.playbackIssueReportError,
-                    onSend = { viewModel.onEvent(PlayerEvent.OnSendPlaybackIssue(it)) },
-                    onClose = { viewModel.onEvent(PlayerEvent.OnCloseReportPanel) },
-                    fileName = uiState.reportPanelFileName,
-                    source = uiState.reportPanelSource,
-                    afterRecording = uiState.reportPanelAfterRecording,
-                    recordingMs = uiState.reportPanelRecordingMs,
-                    recordingMarks = uiState.reportPanelRecordingMarks,
-                    check = uiState.reportPanelCheck,
-                    onTryOtherSource = { viewModel.onEvent(PlayerEvent.OnErrorOtherSources) },
-                    onOpenVideoSettings = exitToVideoSettings,
-                    onRecord = if (uiState.reportPanelStarted && !uiState.isLive && !recordingStatus.active) {
-                        ({ viewModel.onEvent(PlayerEvent.OnStartReportRecording) })
-                    } else {
-                        null
-                    }
-                )
-            }
-
-            if (recordingStatus.active && uiState.error == null) {
-                RecordingStrip(
-                    marks = recordingStatus.marks,
-                    markFocus = reportMarkFocusRequester,
-                    downFocus = if (uiState.showControls) progressBarFocusRequester else null,
-                    leaveWhenIdle = !uiState.showControls,
-                    onMark = { viewModel.onEvent(PlayerEvent.OnMarkReportProblem) },
-                    onStop = { viewModel.onEvent(PlayerEvent.OnStopReportRecording) },
-                    onInteraction = { if (uiState.showControls) viewModel.scheduleHideControls() },
-                    onLeave = { runCatching { containerFocusRequester.requestFocus() } },
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(
-                            top = with(LocalDensity.current) {
-                                val statsAbove = statsOverlayShown &&
-                                    (uiState.statsPanelCorner == StatsPanelCorner.TOP_END || uiState.statsPanelCorner.isStrip)
-                                val belowStats = NuvioTheme.spacing.lg + (if (statsAbove) statsOverlayHeightPx else 0).toDp()
-                                val belowClock = if (clockOverlayHeightPx > 0) {
-                                    val clockBelowStrip = statsOverlayShown && uiState.statsPanelCorner.isStrip
-                                    NuvioTheme.spacing.xl + clockOverlayHeightPx.toDp() + NuvioTheme.spacing.sm +
-                                        (if (clockBelowStrip) statsOverlayHeightPx else 0).toDp()
-                                } else {
-                                    0.dp
-                                }
-                                maxOf(belowStats, belowClock)
-                            },
-                            end = NuvioTheme.spacing.xxl
-                        )
-                        .zIndex(2.75f)
-                )
-            }
-
-            val endPromptEpisode = nextEpisodeForEndPrompt.takeIf { shouldConfirmNextEpisodeOnEnd }
-            if (endPromptEpisode != null) {
-                NextEpisodeEndPromptOverlay(
-                    nextEpisode = endPromptEpisode,
-                    onContinue = continueToNextEpisodeFromEndPrompt,
-                    onReturnToDetails = returnToDetailsFromEndPrompt
-                )
-            }
-
-            // When controls are visible the skip button must clear the scrubber and sit
-            // where the title block does (the title hides while a skip interval is active).
-            // PlayerControlsOverlay measures the exact clearance (flat AND letterbox-aware)
-            // and reports it here; 148.dp is a safe flat-case default for the first frame
-            // before measurement arrives.
-            val skipButtonBottomPadding = animateDpAsState(
-                targetValue = if (uiState.showControls) controlsSkipAnchor else 30.dp,
-                animationSpec = tween(durationMillis = NuvioMotion.tokens.durations.fast),
-                label = "skipButtonBottomPadding"
-            )
-
-            // Skip Intro button (bottom-left, lifted when controls are visible)
-            val skipIntroCanFocus = isSkipIntroCanFocus(
-                subtitleOverlayVisible = uiState.showSubtitleOverlay,
-            )
-            SkipIntroButton(
-                interval = if (uiState.showPauseOverlay || uiState.showLoadingOverlay || postPlayRecommendationState.isVisible) {
-                    null
-                } else {
-                    uiState.activeSkipInterval
+                }.takeUnless { uiState.isServerStream },
+                onShowStreamInfo = {
+                    restoreStreamInfoFocus = true
+                    viewModel.onEvent(PlayerEvent.OnShowStreamInfo)
                 },
-                dismissed = uiState.skipIntervalDismissed,
-                targetsPostCredits = uiState.activeSkipTargetsPostCredits,
-                controlsVisible = uiState.showControls,
-                // Autoplay next-episode card owns focus; subtitle menu must keep D-pad focus (#2874).
-                suppressFocus = (uiState.postPlayMode is PostPlayMode.AutoPlay &&
-                    postPlayRecommendationState.recommendation == null) || !skipIntroCanFocus,
-                canFocus = skipIntroCanFocus,
-                onSkip = { viewModel.onEvent(PlayerEvent.OnSkipIntro) },
-                onDismiss = { viewModel.onEvent(PlayerEvent.OnDismissSkipIntro) },
-                onVisibilityChanged = { skipButtonActuallyVisible = it },
-                onFocused = { viewModel.scheduleHideControls() },
-                focusRequester = skipIntroFocusRequester,
-                downFocusRequester = if (uiState.showControls) progressBarFocusRequester else null,
-                upFocusRequester = if (uiState.showSubtitleDelayOverlay || uiState.showSubtitleTimingDialog) {
-                    if (subtitleDelayFocusTarget == SubtitleDelayFocusTarget.RESET) {
-                        subtitleDelayResetFocusRequester
-                    } else {
-                        subtitleDelaySyncLineFocusRequester
-                    }
-                } else if (uiState.showControls) {
-                    // Controls visible: UP reaches the icon cluster (Info is its leftmost,
-                    // always-present button) instead of falling through to hide-controls,
-                    // which would trap focus on the Skip button. Nav becomes
-                    // scrubber -> skip -> cluster, cluster -> down -> scrubber.
-                    streamInfoFocusRequester
-                } else {
-                    null
+                onResetHideTimer = {
+                    viewModel.scheduleHideControls()
+                    viewModel.onUserInteraction()
                 },
-                rightFocusRequester = if (uiState.postPlayMode is PostPlayMode.AutoPlay) nextEpisodeFocusRequester else null,
-                onHideControls = {
-                    if (uiState.showControls) viewModel.hideControls()
-                    else viewModel.onEvent(PlayerEvent.OnToggleControls)
+                onHideControls = { viewModel.hideControls() },
+                onBack = { exitPlayer() },
+                skipButtonVisible = skipButtonActuallyVisible
+            )
+        }
+
+        // Aspect ratio indicator (floating pill)
+        AnimatedVisibility(
+            visible = uiState.showAspectRatioIndicator,
+            enter = fadeIn(animationSpec = tween(200)),
+            exit = fadeOut(animationSpec = tween(200)),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 80.dp)
+                .then(playerControlsDim)
+        ) {
+            AspectRatioIndicator(text = uiState.aspectRatioIndicatorText)
+        }
+
+        AnimatedVisibility(
+            visible = uiState.showStreamSourceIndicator,
+            enter = fadeIn(animationSpec = tween(NuvioMotion.tokens.durations.fast)),
+            exit = fadeOut(animationSpec = tween(NuvioMotion.tokens.durations.fast)),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 128.dp)
+                .then(playerControlsDim)
+        ) {
+            StreamSourceIndicator(text = uiState.streamSourceIndicatorText)
+        }
+
+        partyState.party?.let { party ->
+            val waitingNames = if (partyPlayback?.paused == true && partyPlayback?.waiting == true) {
+                PartySync.waitingMemberIds(party, emptySet())
+                    .filter { it != party.memberId }
+                    .mapNotNull { id -> party.member(id)?.displayName }
+            } else {
+                emptyList()
+            }
+            val noticeText = partyNotice?.let { notice -> partyNoticeText(notice) }
+            val partyPausedBehind = uiState.partyBehind && !uiState.isPlaying && !uiState.isBuffering
+            PartyStatusPill(
+                visible = (uiState.showControls || waitingNames.isNotEmpty() || !party.connected || noticeText != null || partyPausedBehind) &&
+                    !uiState.showPartyPanel && uiState.error == null,
+                members = party.members,
+                message = when {
+                    !party.connected -> stringResource(R.string.party_reconnecting)
+                    waitingNames.isNotEmpty() -> stringResource(R.string.party_waiting_for, waitingNames.joinToString())
+                    partyPlayback?.waiting == true -> stringResource(R.string.party_waiting)
+                    noticeText != null -> noticeText
+                    partyPausedBehind -> stringResource(R.string.party_paused_for_you)
+                    uiState.partyBehind -> uiState.partyBehindMs?.let { stringResource(R.string.party_behind, formatPlaybackTime(it)) }
+                    else -> null
                 },
                 modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .startAndBottomPadding(NuvioTheme.spacing.xxl, skipButtonBottomPadding)
-                    .zIndex(2.1f)
-                    .reportSubtitleClearance(subtitleClearanceGapPx) { skipClearancePx = it }
+                    .align(Alignment.TopCenter)
+                    .padding(top = 28.dp)
+                    .then(playerControlsDim)
             )
-            PostPlayOverlay(
-                mode = postPlayOverlayMode,
-                controlsVisible = uiState.showControls,
-                blurUnwatchedEpisodes = uiState.blurUnwatchedEpisodes,
-                nextEpisodeFocusRequester = nextEpisodeFocusRequester,
-                progressBarFocusRequester = if (uiState.showControls) progressBarFocusRequester else null,
-                leftFocusRequester = if (skipButtonActuallyVisible) skipIntroFocusRequester else null,
-                onPlayNext = { viewModel.onEvent(PlayerEvent.OnPlayNextEpisode) },
-                onContinueStillWatching = { viewModel.onEvent(PlayerEvent.OnStillWatchingContinue) },
-                onDismissStillWatching = { viewModel.onEvent(PlayerEvent.OnDismissStillWatchingPrompt) },
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 26.dp, bottom = if (uiState.showControls) 122.dp else 30.dp)
-                    .zIndex(2.1f)
-                    .reportSubtitleClearance(subtitleClearanceGapPx) { postPlayClearancePx = it },
+        }
+
+        AnimatedVisibility(
+            visible = uiState.showPlayerEngineSwitchInfo && uiState.error == null,
+            enter = fadeIn(animationSpec = tween(NuvioMotion.tokens.durations.fast)),
+            exit = fadeOut(animationSpec = tween(NuvioMotion.tokens.durations.fast)),
+            modifier = Modifier
+                .align(Alignment.Center)
+                .zIndex(2.35f)
+                .then(playerControlsDim)
+        ) {
+            PlayerEngineSwitchIndicator(
+                title = stringResource(R.string.player_engine_switching_title),
+                message = uiState.playerEngineSwitchInfoText
             )
+        }
 
-            // Parental guide overlay (shows when video first starts playing)
-            ParentalGuideOverlay(
-                warnings = uiState.parentalWarnings,
-                isVisible = uiState.showParentalGuide,
-                onAnimationComplete = {
-                    viewModel.onEvent(PlayerEvent.OnParentalGuideHide)
-                },
-                modifier = Modifier.align(Alignment.TopStart)
-            )
-
-            uiState.qmsHint?.let { reading ->
-                QmsHintDialog(
-                    reading = reading,
-                    onTurnOff = { viewModel.onEvent(PlayerEvent.OnQmsHintTurnOff) },
-                    onKeep = { viewModel.onEvent(PlayerEvent.OnQmsHintKeep) }
-                )
-            }
-
-            DisplayModeOverlay(
-                info = uiState.displayModeInfo,
-                // Gate on !showLoadingOverlay so the badge (and its 5 s timer)
-                // only start once the picture is up. Preflight AFR sets
-                // showDisplayModeInfo before playback begins; without this gate the
-                // timer runs and expires over the loading screen on slow (e.g.
-                // debrid) starts, so the badge is already gone by the time the
-                // first frame renders. Matches the StreamInfoOverlay gating above.
-                isVisible = uiState.showDisplayModeInfo && !uiState.showLoadingOverlay,
-                onAnimationComplete = {
-                    viewModel.onEvent(PlayerEvent.OnHideDisplayModeInfo)
-                },
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .zIndex(2.2f)
-            )
-
-            val showClockOverlay = uiState.showControls &&
-                (!isV2 || !uiState.showPlaybackStatsOverlay) &&
-                uiState.osdClockEnabled &&
+        // Seek-only overlay (progress bar + time) when controls are hidden
+        AnimatedVisibility(
+            visible = uiState.showSubtitleDelayOverlay &&
+                !uiState.showControls &&
                 uiState.error == null &&
                 !uiState.showLoadingOverlay &&
                 !uiState.showPauseOverlay &&
-                !uiState.showEpisodesPanel && !uiState.showChaptersPanel &&
-                !uiState.showSourcesPanel &&
+                !uiState.showSubtitleStylePanel &&
+                !uiState.showEpisodesPanel &&
+                !uiState.showSourcesPanel && !uiState.showChaptersPanel &&
+                !uiState.showPartyPanel &&
                 !uiState.showAudioOverlay &&
                 !uiState.showSubtitleOverlay &&
-                !uiState.showSubtitleStylePanel &&
-                !(uiState.showSpeedDialog || uiState.showDiscTitlesDialog) &&
-                !uiState.showMoreDialog &&
-                !uiState.showDisplayModeInfo &&
-                !postPlayRecommendationState.isVisible
-
-            AnimatedVisibility(
-                visible = showClockOverlay,
-                enter = fadeIn(animationSpec = tween(150)),
-                exit = fadeOut(animationSpec = tween(150)),
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(end = 28.dp, top = NuvioTheme.spacing.xl)
-                    .offset { IntOffset(0, if (statsCorner.isStrip && statsOverlayShown) statsOverlayHeightPx else 0) }
-                    .onSizeChanged { clockOverlayHeightPx = it.height }
-                    .zIndex(2.15f)
-            ) {
-                PlayerClockOverlayHost(
-                    viewModel = viewModel,
-                    playbackSpeed = uiState.playbackSpeed
-                )
-            }
-
-            // Controls overlay
-            AnimatedVisibility(
-                visible = playerControlsVisible,
-                enter = fadeIn(animationSpec = tween(PLAYER_CONTROLS_FADE_DURATION_MS)),
-                exit = fadeOut(animationSpec = tween(PLAYER_CONTROLS_FADE_DURATION_MS))
-            ) {
-                val context = LocalContext.current
-                PlayerControlsOverlay(
-                    uiState = uiState,
-                    playerBadges = playerBadges,
-                    viewModel = viewModel,
-                    v2Focus = v2Focus,
-                    customFocus = customFocus,
-                    customAvailable = customAvailable,
-                    customHasTimeline = customHasTimeline,
-                    containerFocusRequester = containerFocusRequester,
-                    playPauseFocusRequester = playPauseFocusRequester,
-                    progressBarFocusRequester = progressBarFocusRequester,
-                    streamInfoFocusRequester = streamInfoFocusRequester,
-                    reportCodeVisible = reportCodeVisible,
-                    progressBarUpFocusRequester = when {
-                        skipButtonActuallyVisible -> skipIntroFocusRequester
-                        uiState.postPlayMode is PostPlayMode.AutoPlay -> nextEpisodeFocusRequester
-                        recordingStatus.active -> reportMarkFocusRequester
-                        else -> null
-                    },
-                    onSkipAnchorChanged = { controlsSkipAnchor = it },
-                    onTitleBlockChanged = { controlsTitleBlock = it },
-                    onButtonBlockChanged = { controlsButtonBlock = it },
-                    subtitleReportingActive = playerControlsVisible,
-                    onSubtitleClearanceChanged = {
-                        if (latestPlayerControlsVisible) subtitleControlsClearancePx = it
-                    },
-                    onSubtitleTitleBoundsChanged = { progressBarClearance, titleLeft, titleRight, titleHidden ->
-                        if (latestPlayerControlsVisible) {
-                            progressBarSubtitleClearancePx = progressBarClearance
-                            controlsTitleHidden = titleHidden
-                            controlsTitleLeftPx = titleLeft
-                            controlsTitleRightPx = titleRight
-                        }
-                    },
-                    onPlayPause = { viewModel.onEvent(PlayerEvent.OnPlayPause) },
-                    onPlayNextEpisode = { viewModel.onEvent(PlayerEvent.OnPlayNextEpisode) },
-                    onSeekForward = { viewModel.onEvent(PlayerEvent.OnSeekForward) },
-                    onSeekBackward = { viewModel.onEvent(PlayerEvent.OnSeekBackward) },
-                    onSeekTo = { viewModel.onEvent(PlayerEvent.OnSeekTo(it)) },
-                    onShowEpisodesPanel = { viewModel.onEvent(PlayerEvent.OnShowEpisodesPanel) },
-                    onShowChaptersPanel = { viewModel.onEvent(PlayerEvent.OnShowChaptersPanel) },
-                    onShowSourcesPanel = { viewModel.onEvent(PlayerEvent.OnShowSourcesPanel) },
-                    onShowAudioDialog = { viewModel.onEvent(PlayerEvent.OnShowAudioOverlay) },
-                    onShowSubtitleDialog = { viewModel.onEvent(PlayerEvent.OnShowSubtitleOverlay) },
-                    onShowSpeedDialog = { viewModel.onEvent(PlayerEvent.OnShowSpeedDialog) },
-                    onShowDiscTitles = { viewModel.onEvent(PlayerEvent.OnShowDiscTitles) },
-                    onToggleAspectRatio = {
-                        Log.d("PlayerScreen", "onToggleAspectRatio called - dispatching event")
-                        viewModel.onEvent(PlayerEvent.OnToggleAspectRatio)
-                    },
-                    onSwitchPlayerEngine = { viewModel.onEvent(PlayerEvent.OnSwitchInternalPlayerEngine) },
-                    onReportPlaybackIssue = { viewModel.onEvent(PlayerEvent.OnReportPlaybackIssue) },
-                    onToggleMoreActions = {
-                        if (uiState.showMoreDialog) {
-                            viewModel.onEvent(PlayerEvent.OnDismissMoreDialog)
-                        } else {
-                            viewModel.onEvent(PlayerEvent.OnShowMoreDialog)
-                        }
-                    },
-                    onOpenInExternalPlayer = openInExternalPlayer,
-                    onShowStreamInfo = {
-                        restoreStreamInfoFocus = !isV2 && uiState.controlLayout == null
-                        viewModel.onEvent(PlayerEvent.OnShowStreamInfo)
-                    },
-                    onTogglePlaybackStats = { viewModel.onEvent(PlayerEvent.OnTogglePlaybackStats) },
-                    onResetHideTimer = {
-                        viewModel.scheduleHideControls()
-                        viewModel.onUserInteraction()
-                    },
-                    onHideControls = { viewModel.hideControls() },
-                    onBack = { exitPlayer() },
-                    skipButtonVisible = skipButtonActuallyVisible
-                )
-            }
-            if (controlsWarming && !playerControlsVisible) {
-                PlayerControlsWarmUp(uiState, viewModel, customAvailable, playerBadges, reportCodeVisible)
-            }
-
-            // Aspect ratio indicator (floating pill)
-            AnimatedVisibility(
-                visible = uiState.showAspectRatioIndicator,
-                enter = fadeIn(animationSpec = tween(200)),
-                exit = fadeOut(animationSpec = tween(200)),
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 80.dp)
-            ) {
-                AspectRatioIndicator(text = uiState.aspectRatioIndicatorText)
-            }
-
-            LaunchedEffect(remoteButtonBanner) {
-                if (remoteButtonBanner != null) {
-                    delay(REMOTE_BUTTON_BANNER_MS)
-                    remoteButtonBanner = null
-                }
-            }
-            AnimatedVisibility(
-                visible = remoteButtonBanner != null && !uiState.showAspectRatioIndicator,
-                enter = fadeIn(animationSpec = tween(200)),
-                exit = fadeOut(animationSpec = tween(200)),
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 80.dp)
-                    .zIndex(3f)
-            ) {
-                RemoteButtonBannerPill(text = remoteButtonBannerText)
-            }
-
-            AnimatedVisibility(
-                visible = uiState.showStreamSourceIndicator,
-                enter = fadeIn(animationSpec = tween(NuvioMotion.tokens.durations.fast)),
-                exit = fadeOut(animationSpec = tween(NuvioMotion.tokens.durations.fast)),
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 128.dp)
-            ) {
-                StreamSourceIndicator(text = uiState.streamSourceIndicatorText)
-            }
-
-            AnimatedVisibility(
-                visible = uiState.showPlayerEngineSwitchInfo && uiState.error == null,
-                enter = fadeIn(animationSpec = tween(NuvioMotion.tokens.durations.fast)),
-                exit = fadeOut(animationSpec = tween(NuvioMotion.tokens.durations.fast)),
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .zIndex(2.35f)
-            ) {
-                PlayerEngineSwitchIndicator(
-                    title = stringResource(R.string.player_engine_switching_title),
-                    message = uiState.playerEngineSwitchInfoText
-                )
-            }
-
-            // Seek-only overlay (progress bar + time) when controls are hidden
-            AnimatedVisibility(
-                visible = uiState.showSubtitleDelayOverlay &&
-                    !uiState.showControls &&
-                    uiState.error == null &&
-                    !uiState.showLoadingOverlay &&
-                    !uiState.showPauseOverlay &&
-                    !uiState.showSubtitleStylePanel &&
-                    !uiState.showEpisodesPanel && !uiState.showChaptersPanel &&
-                    !uiState.showSourcesPanel &&
-                    !uiState.showAudioOverlay &&
-                    !uiState.showSubtitleOverlay &&
-                    !uiState.showSubtitleTimingDialog &&
-                    !(uiState.showSpeedDialog || uiState.showDiscTitlesDialog),
-                enter = fadeIn(animationSpec = tween(120)),
-                exit = fadeOut(animationSpec = tween(120)),
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 44.dp)
-                    .zIndex(2.3f)
-            ) {
-                SubtitleDelayOverlay(
-                    subtitleDelayMs = uiState.subtitleDelayMs,
-                    isResetButtonFocused = subtitleDelayFocusTarget == SubtitleDelayFocusTarget.RESET,
-                    isSyncLineButtonFocused = subtitleDelayFocusTarget == SubtitleDelayFocusTarget.SYNC_LINE,
-                    isSliderFocused = subtitleDelayFocusTarget == SubtitleDelayFocusTarget.SLIDER,
-                    resetFocusRequester = subtitleDelayResetFocusRequester,
-                    syncLineFocusRequester = subtitleDelaySyncLineFocusRequester,
-                    onResetFocused = { subtitleDelayFocusTarget = SubtitleDelayFocusTarget.RESET },
-                    onSyncLineFocused = { subtitleDelayFocusTarget = SubtitleDelayFocusTarget.SYNC_LINE },
-                    onResetDelay = {
-                        viewModel.onEvent(PlayerEvent.OnResetSubtitleDelay())
-                        subtitleDelayFocusTarget = SubtitleDelayFocusTarget.SLIDER
-                    },
-                    onOpenSyncByLine = {
-                        subtitleDelayFocusTarget = SubtitleDelayFocusTarget.SLIDER
-                        // Card onClick already runs on confirm KEY_UP — no trailing release
-                        // to swallow. KEY_DOWN open (SYNC_LINE branch above) sets the flag.
-                        viewModel.onEvent(PlayerEvent.OnShowSubtitleTimingDialog)
-                    }
-                )
-            }
-
-            AnimatedVisibility(
-                visible = seekOverlayVisible,
-                enter = fadeIn(animationSpec = tween(150)),
-                exit = fadeOut(animationSpec = tween(150)),
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .reportSubtitleClearance(subtitleClearanceGapPx) { seekClearancePx = it }
-            ) {
-                SeekOverlayHost(viewModel = viewModel)
-            }
-
-            // Episodes/streams side panel (slides in from right)
-            AnimatedVisibility(
-                visible = uiState.showEpisodesPanel && uiState.error == null &&
-                    !uiState.showEpisodeAutoPlayLoadingOverlay,
-                enter = fadeIn(animationSpec = tween(120)),
-                exit = fadeOut(animationSpec = tween(120))
-            ) {
-                // Scrim (fades in/out, no slide)
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(scrimHeavy)
-                )
-            }
-
-            // Panel itself (slides in from right)
-            AnimatedVisibility(
-                visible = uiState.showEpisodesPanel && uiState.error == null &&
-                    !uiState.showEpisodeAutoPlayLoadingOverlay,
-                enter = slideInHorizontally(
-                    animationSpec = tween(220),
-                    initialOffsetX = { it.towardEnd(isRtl) }
-                ),
-                exit = slideOutHorizontally(
-                    animationSpec = tween(220),
-                    targetOffsetX = { it.towardEnd(isRtl) }
-                )
-            ) {
-                Box(modifier = Modifier.fillMaxSize()) {
-                    EpisodesSidePanel(
-                        uiState = uiState,
-                        episodesFocusRequester = episodesFocusRequester,
-                        streamsFocusRequester = streamsFocusRequester,
-                        onClose = { viewModel.onEvent(PlayerEvent.OnDismissEpisodesPanel) },
-                        onBackToEpisodes = { viewModel.onEvent(PlayerEvent.OnBackFromEpisodeStreams) },
-                        onReloadEpisodeStreams = { viewModel.onEvent(PlayerEvent.OnReloadEpisodeStreams) },
-                        onSeasonSelected = { viewModel.onEvent(PlayerEvent.OnEpisodeSeasonSelected(it)) },
-                        onAddonFilterSelected = { viewModel.onEvent(PlayerEvent.OnEpisodeAddonFilterSelected(it)) },
-                        onEpisodeSelected = { viewModel.onEvent(PlayerEvent.OnEpisodeSelected(it)) },
-                        onEpisodeManualPlay = {
-                            viewModel.onEvent(PlayerEvent.OnEpisodeSelected(it, manualSelection = true))
-                        },
-                        onStreamSelected = { viewModel.onEvent(PlayerEvent.OnEpisodeStreamSelected(it)) },
-                        modifier = Modifier.align(Alignment.CenterEnd)
-                    )
-                }
-            }
-
-            AnimatedVisibility(
-                visible = uiState.showChaptersPanel && uiState.chapters.isNotEmpty() && uiState.error == null,
-                enter = fadeIn(animationSpec = tween(120)),
-                exit = fadeOut(animationSpec = tween(120))
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(scrimHeavy)
-                )
-            }
-            AnimatedVisibility(
-                visible = uiState.showChaptersPanel && uiState.chapters.isNotEmpty() && uiState.error == null,
-                enter = slideInHorizontally(animationSpec = tween(220), initialOffsetX = { it.towardEnd(isRtl) }),
-                exit = slideOutHorizontally(animationSpec = tween(220), targetOffsetX = { it.towardEnd(isRtl) })
-            ) {
-                Box(modifier = Modifier.fillMaxSize()) {
-                    ChaptersSidePanel(
-                        chapters = uiState.chapters,
-                        currentPositionMs = viewModel.playbackTimeline.value.playbackPosition,
-                        backdropUrl = uiState.backdrop,
-                        onChapterSelected = { viewModel.onEvent(PlayerEvent.OnSelectChapter(it.startMs)) },
-                        onClose = { viewModel.onEvent(PlayerEvent.OnDismissChaptersPanel) },
-                        modifier = Modifier.align(Alignment.CenterEnd)
-                    )
-                }
-            }
-
-            // Sources panel scrim
-            AnimatedVisibility(
-                visible = uiState.showSourcesPanel && uiState.error == null,
-                enter = fadeIn(animationSpec = tween(120)),
-                exit = fadeOut(animationSpec = tween(120))
-    ) {
-        Box(
+                !uiState.showSubtitleTimingDialog &&
+                !(uiState.showSpeedDialog || uiState.showDiscTitlesDialog),
+            enter = fadeIn(animationSpec = tween(120)),
+            exit = fadeOut(animationSpec = tween(120)),
             modifier = Modifier
-                .fillMaxSize()
-                        .background(scrimHeavy)
-                )
-            }
-
-            // Sources panel (slides in from right)
-            AnimatedVisibility(
-                visible = uiState.showSourcesPanel && uiState.error == null,
-                enter = slideInHorizontally(
-                    animationSpec = tween(220),
-                    initialOffsetX = { it.towardEnd(isRtl) }
-                ),
-                exit = slideOutHorizontally(
-                    animationSpec = tween(220),
-                    targetOffsetX = { it.towardEnd(isRtl) }
-                )
-            ) {
-                Box(modifier = Modifier.fillMaxSize()) {
-                    StreamSourcesSidePanel(
-                        uiState = uiState,
-                        currentFilename = viewModel.playerStreamFilename(),
-                        streamsFocusRequester = sourceStreamsFocusRequester,
-                        onClose = {
-                            if (uiState.currentStreamUrl.isNullOrBlank()) {
-                                exitPlayer()
-                            } else {
-                                viewModel.onEvent(PlayerEvent.OnDismissSourcesPanel)
-                            }
-                        },
-                        onReload = { viewModel.onEvent(PlayerEvent.OnReloadSourceStreams) },
-                        onAddonFilterSelected = { viewModel.onEvent(PlayerEvent.OnSourceAddonFilterSelected(it)) },
-                        onStreamSelected = { viewModel.onEvent(PlayerEvent.OnSourceStreamSelected(it)) },
-                        onExpandStreams = { viewModel.controller.expandSourceFilteredStreamsIfNeeded() },
-                        modifier = Modifier.align(Alignment.CenterEnd)
-                    )
-                }
-            }
-
-            // Subtitle style panel scrim
-            AnimatedVisibility(
-                visible = uiState.showSubtitleStylePanel && uiState.error == null,
-                enter = fadeIn(animationSpec = tween(120)),
-                exit = fadeOut(animationSpec = tween(120))
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(scrimLight)
-                )
-            }
-
-            // Subtitle style panel
-            AnimatedVisibility(
-                visible = uiState.showSubtitleStylePanel && uiState.error == null,
-                enter = slideInVertically(
-                    animationSpec = tween(220),
-                    initialOffsetY = { -it }
-                ),
-                exit = slideOutVertically(
-                    animationSpec = tween(220),
-                    targetOffsetY = { -it }
-                )
-            ) {
-                Box(
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    val isCurrentSubtitleAss = run {
-                        val addon = uiState.selectedAddonSubtitle
-                        if (addon != null) {
-                            val url = addon.url.lowercase(java.util.Locale.US)
-                            return@run url.contains(".ass") || url.contains(".ssa")
-                        }
-                        val track = uiState.subtitleTracks.getOrNull(uiState.selectedSubtitleTrackIndex)
-                        if (track != null) {
-                            val codec = track.codec?.lowercase(java.util.Locale.US).orEmpty()
-                            return@run codec.contains("ass") || codec.contains("ssa") || track.name.contains("ASS", ignoreCase = true)
-                        }
-                        false
-                    }
-                    val isUsingMpv = uiState.internalPlayerEngine == InternalPlayerEngine.MVP_PLAYER
-                    val isAssDisabled = isCurrentSubtitleAss
-
-                    SubtitleStyleSidePanel(
-                        subtitleStyle = uiState.editableSubtitleStyle,
-                        isEditingHdrStyle = uiState.isEditingHdrSubtitleStyle,
-                        onEvent = { if (!isAssDisabled || it is PlayerEvent.OnSetSubtitleAssSize) viewModel.onEvent(it) },
-                        isStyleDisabledByLibass = isAssDisabled,
-                        bitmapScaleAvailable = !isUsingMpv,
-                        bitmapTrack = uiState.selectedAddonSubtitle == null && isBitmapSubtitleCodec(
-                            uiState.subtitleTracks.getOrNull(uiState.selectedSubtitleTrackIndex)?.codec),
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                    )
-                }
-            }
-
-            // Audio track dialog
-            AudioSelectionOverlay(
-                visible = uiState.showAudioOverlay,
-                tracks = uiState.serverAudioTracks.ifEmpty { uiState.audioTracks },
-                selectedIndex = uiState.serverAudioTracks.firstOrNull { it.isSelected }?.index ?: uiState.selectedAudioTrackIndex,
-                audioDelayMs = uiState.audioDelayMs,
-                audioAmplificationDb = uiState.audioAmplificationDb,
-                isAmplificationAvailable = uiState.isAudioAmplificationAvailable,
-                nightMode = uiState.nightMode,
-                nightScheduleUntilMinute = uiState.nightScheduleUntilMinute,
-                persistAmplification = uiState.persistAudioAmplification,
-                centerMixLevelDb = uiState.centerMixLevelDb,
-                isCenterMixAvailable = uiState.isCenterMixAvailable,
-                dialogueBoostState = uiState.dialogueBoostState,
-                onTrackSelected = { viewModel.onEvent(PlayerEvent.OnSelectAudioTrack(it)) },
-                onAudioDelayChange = { viewModel.onEvent(PlayerEvent.OnSetAudioDelayMs(it)) },
-                onAmplificationChange = { viewModel.onEvent(PlayerEvent.OnSetAudioAmplificationDb(it)) },
-                onNightModeChange = { viewModel.onEvent(PlayerEvent.OnSetNightMode(it)) },
-                onPersistAmplificationChange = {
-                    viewModel.onEvent(PlayerEvent.OnSetPersistAudioAmplification(it))
-                },
-                onCenterMixLevelChange = {
-                    viewModel.onEvent(PlayerEvent.OnSetCenterMixLevelDb(it))
-                },
-                onDismiss = { viewModel.onEvent(PlayerEvent.OnDismissTransientOverlay) },
-                modifier = Modifier
-                    .fillMaxSize()
-                    .zIndex(2.6f)
-            )
-
-            SubtitleSelectionOverlay(
-                visible = uiState.showSubtitleOverlay,
-                internalTracks = uiState.serverSubtitleTracks.ifEmpty { uiState.subtitleTracks },
-                selectedInternalIndex = if (uiState.serverSubtitleTracks.isEmpty()) {
-                    uiState.selectedSubtitleTrackIndex
-                } else {
-                    uiState.serverSubtitleTracks.firstOrNull { it.isSelected }?.index ?: -1
-                },
-                addonSubtitles = uiState.addonSubtitles,
-                selectedAddonSubtitle = uiState.selectedAddonSubtitle,
-                subtitleStyle = uiState.editableSubtitleStyle,
-                isEditingHdrStyle = uiState.isEditingHdrSubtitleStyle,
+                .align(Alignment.TopCenter)
+                .padding(top = 44.dp)
+                .zIndex(2.3f)
+                .then(playerControlsDim)
+        ) {
+            SubtitleDelayOverlay(
                 subtitleDelayMs = uiState.subtitleDelayMs,
-                installedSubtitleAddonOrder = uiState.installedSubtitleAddonOrder,
-                isLoadingAddons = uiState.isLoadingAddonSubtitles,
-                useLibass = uiState.useLibass,
-                isUsingMpv = uiState.internalPlayerEngine == InternalPlayerEngine.MVP_PLAYER,
-                aiSubtitles = uiState.aiSubtitles,
-                onInternalTrackSelected = { viewModel.onEvent(PlayerEvent.OnSelectSubtitleTrack(it)) },
-                onAddonSubtitleSelected = { viewModel.onEvent(PlayerEvent.OnSelectAddonSubtitle(it)) },
-                onDisableSubtitles = { viewModel.onEvent(PlayerEvent.OnDisableSubtitles) },
-                onEvent = { viewModel.onEvent(it) },
-                onDismiss = { viewModel.onEvent(PlayerEvent.OnDismissTransientOverlay) },
-                modifier = Modifier
-                    .fillMaxSize()
-                    .zIndex(2.6f)
+                isResetButtonFocused = subtitleDelayFocusTarget == SubtitleDelayFocusTarget.RESET,
+                isSyncLineButtonFocused = subtitleDelayFocusTarget == SubtitleDelayFocusTarget.SYNC_LINE,
+                isSliderFocused = subtitleDelayFocusTarget == SubtitleDelayFocusTarget.SLIDER,
+                resetFocusRequester = subtitleDelayResetFocusRequester,
+                syncLineFocusRequester = subtitleDelaySyncLineFocusRequester,
+                onResetFocused = { subtitleDelayFocusTarget = SubtitleDelayFocusTarget.RESET },
+                onSyncLineFocused = { subtitleDelayFocusTarget = SubtitleDelayFocusTarget.SYNC_LINE },
+                onResetDelay = {
+                    viewModel.onEvent(PlayerEvent.OnResetSubtitleDelay())
+                    subtitleDelayFocusTarget = SubtitleDelayFocusTarget.SLIDER
+                },
+                onOpenSyncByLine = {
+                    subtitleDelayFocusTarget = SubtitleDelayFocusTarget.SLIDER
+                    // Card onClick already runs on confirm KEY_UP — no trailing release
+                    // to swallow. KEY_DOWN open (SYNC_LINE branch above) sets the flag.
+                    viewModel.onEvent(PlayerEvent.OnShowSubtitleTimingDialog)
+                }
             )
+        }
 
-            PlayerOverlayScaffold(
-                visible = uiState.showSubtitleTimingDialog &&
-                    uiState.error == null &&
-                    !uiState.showLoadingOverlay &&
-                    !uiState.showPauseOverlay &&
-                    !uiState.showEpisodesPanel && !uiState.showChaptersPanel &&
-                    !uiState.showSourcesPanel &&
-                    !uiState.showAudioOverlay &&
-                    !uiState.showSubtitleOverlay &&
-                    !uiState.showSubtitleStylePanel &&
-                    !uiState.showSubtitleDelayOverlay &&
-                    !(uiState.showSpeedDialog || uiState.showDiscTitlesDialog) &&
-                    !uiState.showMoreDialog,
-                onDismiss = { viewModel.onEvent(PlayerEvent.OnDismissSubtitleTimingDialog) },
+        AnimatedVisibility(
+            visible = seekOverlayVisible,
+            enter = fadeIn(animationSpec = tween(150)),
+            exit = fadeOut(animationSpec = tween(150)),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .reportSubtitleClearance(subtitleClearanceGapPx) { seekClearancePx = it }
+                .then(playerControlsDim)
+        ) {
+            SeekOverlayHost(
+                viewModel = viewModel,
+                chapters = uiState.chapters,
+                showChapterTitle = uiState.showChapterTitle
+            )
+        }
+
+        // Chapters side panel (slides in from right, over a scrim)
+        AnimatedVisibility(
+            visible = uiState.showChaptersPanel && uiState.chapters.isNotEmpty() && uiState.error == null,
+            enter = fadeIn(animationSpec = tween(120)),
+            exit = fadeOut(animationSpec = tween(120))
+        ) {
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .zIndex(2.35f),
-                captureKeys = false,
-                contentPadding = PaddingValues(top = 44.dp)
-            ) {
-                SubtitleTimingDialogHost(
-                    viewModel = viewModel,
-                    modifier = Modifier.align(Alignment.TopCenter),
-                    subtitleDelayMs = uiState.subtitleDelayMs,
-                    selectedAddonSubtitle = uiState.selectedAddonSubtitle,
-                    cues = uiState.subtitleAutoSyncCues,
-                    capturedVideoMs = uiState.subtitleAutoSyncCapturedVideoMs,
-                    statusMessage = uiState.subtitleAutoSyncStatus,
-                    errorMessage = uiState.subtitleAutoSyncError,
-                    isLoadingCues = uiState.subtitleAutoSyncLoading,
-                    onCaptureNow = { viewModel.onEvent(PlayerEvent.OnCaptureSubtitleAutoSyncTime) },
-                    onCueSelected = { cue ->
-                        viewModel.onEvent(PlayerEvent.OnApplySubtitleAutoSyncCue(cue.startTimeMs))
-                    }
-                )
-            }
-
-            if (uiState.showSpeedDialog) {
-                SpeedSelectionDialog(
-                    currentSpeed = uiState.playbackSpeed,
-                    onSpeedSelected = { viewModel.onEvent(PlayerEvent.OnSetPlaybackSpeed(it)) },
-                    onDismiss = { viewModel.onEvent(PlayerEvent.OnDismissTransientOverlay) },
-                    brightness = if (dimHdr) HDR_OVERLAY_COLOR_SCALE else 1f
-                )
-            }
-
-            if (uiState.showDiscTitlesDialog) {
-                DiscTitlesDialog(
-                    titles = uiState.discTitles,
-                    currentTitle = uiState.currentDiscTitle,
-                    onTitleSelected = { viewModel.onEvent(PlayerEvent.OnSelectDiscTitle(it)) },
-                    onDismiss = { viewModel.onEvent(PlayerEvent.OnDismissTransientOverlay) }
+                    .background(Color.Black.copy(alpha = 0.45f))
+            )
+        }
+        AnimatedVisibility(
+            visible = uiState.showChaptersPanel && uiState.chapters.isNotEmpty() && uiState.error == null,
+            enter = slideInHorizontally(animationSpec = tween(220), initialOffsetX = { it.towardEnd(isRtl) }),
+            exit = slideOutHorizontally(animationSpec = tween(220), targetOffsetX = { it.towardEnd(isRtl) }),
+            modifier = playerControlsDim
+        ) {
+            val chaptersTimeline by viewModel.playbackTimeline.collectAsState()
+            Box(modifier = Modifier.fillMaxSize()) {
+                ChaptersSidePanel(
+                    chapters = uiState.chapters,
+                    positionMs = chaptersTimeline.currentPosition,
+                    durationMs = chaptersTimeline.duration,
+                    focusRequester = chaptersFocusRequester,
+                    onChapterSelected = { viewModel.onEvent(PlayerEvent.OnSelectChapter(it)) },
+                    onClose = { viewModel.onEvent(PlayerEvent.OnDismissChaptersPanel) },
+                    modifier = Modifier.align(Alignment.CenterEnd)
                 )
             }
         }
-        ThumbnailPrepareOverlay(backdropUrl = uiState.backdrop, modifier = Modifier.zIndex(3.5f))
+
+        // Episodes/streams side panel (slides in from right)
+        AnimatedVisibility(
+            visible = uiState.showEpisodesPanel && uiState.error == null &&
+                !uiState.showEpisodeAutoPlayLoadingOverlay,
+            enter = fadeIn(animationSpec = tween(120)),
+            exit = fadeOut(animationSpec = tween(120))
+        ) {
+            // Scrim (fades in/out, no slide)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.45f))
+            )
+        }
+
+        // Panel itself (slides in from right)
+        AnimatedVisibility(
+            visible = uiState.showEpisodesPanel && uiState.error == null &&
+                !uiState.showEpisodeAutoPlayLoadingOverlay,
+            enter = slideInHorizontally(
+                animationSpec = tween(220),
+                initialOffsetX = { it.towardEnd(isRtl) }
+            ),
+            exit = slideOutHorizontally(
+                animationSpec = tween(220),
+                targetOffsetX = { it.towardEnd(isRtl) }
+            ),
+            modifier = playerControlsDim
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                EpisodesSidePanel(
+                    uiState = uiState,
+                    episodesFocusRequester = episodesFocusRequester,
+                    streamsFocusRequester = streamsFocusRequester,
+                    onClose = { viewModel.onEvent(PlayerEvent.OnDismissEpisodesPanel) },
+                    onBackToEpisodes = { viewModel.onEvent(PlayerEvent.OnBackFromEpisodeStreams) },
+                    onReloadEpisodeStreams = { viewModel.onEvent(PlayerEvent.OnReloadEpisodeStreams) },
+                    onSeasonSelected = { viewModel.onEvent(PlayerEvent.OnEpisodeSeasonSelected(it)) },
+                    onAddonFilterSelected = { viewModel.onEvent(PlayerEvent.OnEpisodeAddonFilterSelected(it)) },
+                    onEpisodeSelected = { viewModel.onEvent(PlayerEvent.OnEpisodeSelected(it)) },
+                    onEpisodeManualPlay = {
+                        viewModel.onEvent(PlayerEvent.OnEpisodeSelected(it, manualSelection = true))
+                    },
+                    onStreamSelected = { viewModel.onEvent(PlayerEvent.OnEpisodeStreamSelected(it)) },
+                    modifier = Modifier.align(Alignment.CenterEnd)
+                )
+            }
+        }
+
+        // Sources panel scrim
+        AnimatedVisibility(
+            visible = uiState.showSourcesPanel && uiState.error == null,
+            enter = fadeIn(animationSpec = tween(120)),
+            exit = fadeOut(animationSpec = tween(120))
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.45f))
+            )
+        }
+
+        // Sources panel (slides in from right)
+        AnimatedVisibility(
+            visible = uiState.showSourcesPanel && uiState.error == null,
+            enter = slideInHorizontally(
+                animationSpec = tween(220),
+                initialOffsetX = { it.towardEnd(isRtl) }
+            ),
+            exit = slideOutHorizontally(
+                animationSpec = tween(220),
+                targetOffsetX = { it.towardEnd(isRtl) }
+            ),
+            modifier = playerControlsDim
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                StreamSourcesSidePanel(
+                    uiState = uiState,
+                    currentFilename = viewModel.playerStreamFilename(),
+                    streamsFocusRequester = sourceStreamsFocusRequester,
+                    onClose = {
+                        if (uiState.currentStreamUrl.isNullOrBlank()) {
+                            exitPlayer()
+                        } else {
+                            viewModel.onEvent(PlayerEvent.OnDismissSourcesPanel)
+                        }
+                    },
+                    onReload = { viewModel.onEvent(PlayerEvent.OnReloadSourceStreams) },
+                    onAddonFilterSelected = { viewModel.onEvent(PlayerEvent.OnSourceAddonFilterSelected(it)) },
+                    onStreamSelected = { viewModel.onEvent(PlayerEvent.OnSourceStreamSelected(it)) },
+                    onExpandStreams = { viewModel.controller.expandSourceFilteredStreamsIfNeeded() },
+                    modifier = Modifier.align(Alignment.CenterEnd)
+                )
+            }
+        }
+
+        AnimatedVisibility(
+            visible = uiState.showPartyPanel && uiState.error == null,
+            enter = fadeIn(animationSpec = tween(120)),
+            exit = fadeOut(animationSpec = tween(120))
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.45f))
+            )
+        }
+
+        AnimatedVisibility(
+            visible = uiState.showPartyPanel && uiState.error == null,
+            enter = slideInHorizontally(
+                animationSpec = tween(220),
+                initialOffsetX = { it.towardEnd(isRtl) }
+            ),
+            exit = slideOutHorizontally(
+                animationSpec = tween(220),
+                targetOffsetX = { it.towardEnd(isRtl) }
+            ),
+            modifier = playerControlsDim
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                PartyPanel(
+                    state = partyState,
+                    profile = partyProfile,
+                    playerMedia = viewModel.partyMedia,
+                    isSupported = partyAvailable,
+                    canStart = partyCanUse,
+                    canShareStream = viewModel.currentPartyStream() != null,
+                    onStart = { viewModel.startParty() },
+                    onSwitchParty = { viewModel.switchParty() },
+                    onWatchWithParty = {
+                        partyState.party?.media?.let { media ->
+                            viewModel.onEvent(PlayerEvent.OnDismissPartyPanel)
+                            viewModel.stopAndRelease()
+                            onOpenPartyMedia(media)
+                        }
+                    },
+                    onLeave = {
+                        viewModel.onEvent(PlayerEvent.OnDismissPartyPanel)
+                        viewModel.party.leave()
+                    },
+                    onEnd = {
+                        viewModel.onEvent(PlayerEvent.OnDismissPartyPanel)
+                        viewModel.party.end()
+                    },
+                    onRemove = { member -> viewModel.party.removeMember(member.id) },
+                    onHostOnlyChange = { enabled -> viewModel.party.setHostOnly(enabled) },
+                    onSharingChange = { enabled -> viewModel.party.setSharing(enabled) },
+                    behindMs = if (uiState.partyBehind) uiState.partyBehindMs ?: 0L else null,
+                    onCatchUp = {
+                        viewModel.catchUpParty()
+                        viewModel.onEvent(PlayerEvent.OnDismissPartyPanel)
+                    },
+                    onClose = { viewModel.onEvent(PlayerEvent.OnDismissPartyPanel) },
+                    modifier = Modifier.align(Alignment.CenterEnd)
+                )
+            }
+        }
+
+        // Subtitle style panel scrim
+        AnimatedVisibility(
+            visible = uiState.showSubtitleStylePanel && uiState.error == null,
+            enter = fadeIn(animationSpec = tween(120)),
+            exit = fadeOut(animationSpec = tween(120))
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.35f))
+            )
+        }
+
+        // Subtitle style panel
+        AnimatedVisibility(
+            visible = uiState.showSubtitleStylePanel && uiState.error == null,
+            enter = slideInVertically(
+                animationSpec = tween(220),
+                initialOffsetY = { -it }
+            ),
+            exit = slideOutVertically(
+                animationSpec = tween(220),
+                targetOffsetY = { -it }
+            ),
+            modifier = playerControlsDim
+        ) {
+            Box(
+                modifier = Modifier.fillMaxSize()
+            ) {
+                val isUsingMpv = uiState.internalPlayerEngine == InternalPlayerEngine.MVP_PLAYER
+                val supportsAssStyleCustomization = uiState.isAssSubtitleSelected && isUsingMpv
+                val isAssStyleRestricted = uiState.isAssSubtitleStyleActive &&
+                    !(supportsAssStyleCustomization && uiState.editableSubtitleStyle.customizeAss)
+
+                SubtitleStyleSidePanel(
+                    subtitleStyle = uiState.editableSubtitleStyle,
+                    isEditingHdrStyle = uiState.isEditingHdrSubtitleStyle,
+                    onEvent = { event ->
+                        val allowed = !isAssStyleRestricted ||
+                            event is PlayerEvent.OnSetSubtitleSize ||
+                            (supportsAssStyleCustomization && event is PlayerEvent.OnSetSubtitleCustomizeAss)
+                        if (allowed) viewModel.onEvent(event)
+                    },
+                    isStyleDisabledByLibass = isAssStyleRestricted,
+                    supportsAssStyleCustomization = supportsAssStyleCustomization,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                )
+            }
+        }
+
+        // Audio track dialog
+        AudioSelectionOverlay(
+            visible = uiState.showAudioOverlay,
+            tracks = uiState.serverAudioTracks.ifEmpty { uiState.audioTracks },
+            selectedIndex = uiState.serverAudioTracks.firstOrNull { it.isSelected }?.index ?: uiState.selectedAudioTrackIndex,
+            audioDelayMs = uiState.audioDelayMs,
+            audioAmplificationDb = uiState.audioAmplificationDb,
+            isAmplificationAvailable = uiState.isAudioAmplificationAvailable,
+            persistAmplification = uiState.persistAudioAmplification,
+            centerMixLevelDb = uiState.centerMixLevelDb,
+            isCenterMixAvailable = uiState.isCenterMixAvailable,
+            nightMode = uiState.nightMode,
+            isNightModeAvailable = uiState.isNightModeAvailable,
+            onTrackSelected = { viewModel.onEvent(PlayerEvent.OnSelectAudioTrack(it)) },
+            onAudioDelayChange = { viewModel.onEvent(PlayerEvent.OnSetAudioDelayMs(it)) },
+            onAmplificationChange = { viewModel.onEvent(PlayerEvent.OnSetAudioAmplificationDb(it)) },
+            onPersistAmplificationChange = {
+                viewModel.onEvent(PlayerEvent.OnSetPersistAudioAmplification(it))
+            },
+            onCenterMixLevelChange = {
+                viewModel.onEvent(PlayerEvent.OnSetCenterMixLevelDb(it))
+            },
+            onNightModeChange = { viewModel.onEvent(PlayerEvent.OnSetNightMode(it)) },
+            onDismiss = { viewModel.onEvent(PlayerEvent.OnDismissTransientOverlay) },
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(2.6f)
+                .then(playerControlsDim)
+        )
+
+        SubtitleSelectionOverlay(
+            visible = uiState.showSubtitleOverlay,
+            internalTracks = uiState.serverSubtitleTracks.ifEmpty { uiState.subtitleTracks },
+            selectedInternalIndex = if (uiState.serverSubtitleTracks.isEmpty()) {
+                uiState.selectedSubtitleTrackIndex
+            } else {
+                uiState.serverSubtitleTracks.firstOrNull { it.isSelected }?.index ?: -1
+            },
+            addonSubtitles = uiState.addonSubtitles,
+            selectedAddonSubtitle = uiState.selectedAddonSubtitle,
+            subtitleStyle = uiState.editableSubtitleStyle,
+            isEditingHdrStyle = uiState.isEditingHdrSubtitleStyle,
+            subtitleDelayMs = uiState.subtitleDelayMs,
+            installedSubtitleAddonOrder = uiState.installedSubtitleAddonOrder,
+            isLoadingAddons = uiState.isLoadingAddonSubtitles,
+            useLibass = uiState.useLibass,
+            isUsingMpv = uiState.internalPlayerEngine == InternalPlayerEngine.MVP_PLAYER,
+            onInternalTrackSelected = { viewModel.onEvent(PlayerEvent.OnSelectSubtitleTrack(it)) },
+            onAddonSubtitleSelected = { viewModel.onEvent(PlayerEvent.OnSelectAddonSubtitle(it)) },
+            onDisableSubtitles = { viewModel.onEvent(PlayerEvent.OnDisableSubtitles) },
+            isSyncPanelOpen = uiState.subtitleSyncPanel != null,
+            onOpenSyncPanel = { viewModel.onEvent(PlayerEvent.OnOpenSubtitleSyncPanel) },
+            onEvent = { viewModel.onEvent(it) },
+            onDismiss = { viewModel.onEvent(PlayerEvent.OnDismissTransientOverlay) },
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(2.6f)
+                .then(playerControlsDim)
+        )
+
+        var lastSubtitleSyncPanel by remember { mutableStateOf<SubtitleSyncPanelState?>(null) }
+        uiState.subtitleSyncPanel?.let { lastSubtitleSyncPanel = it }
+        AnimatedVisibility(
+            visible = uiState.subtitleSyncPanel != null && uiState.showSubtitleOverlay && uiState.error == null,
+            enter = slideInHorizontally(animationSpec = tween(220), initialOffsetX = { it.towardEnd(isRtl) }),
+            exit = slideOutHorizontally(animationSpec = tween(220), targetOffsetX = { it.towardEnd(isRtl) }),
+            modifier = Modifier
+                .zIndex(2.7f)
+                .then(playerControlsDim)
+        ) {
+            val subtitleSyncTimeline by viewModel.playbackTimeline.collectAsState()
+            Box(modifier = Modifier.fillMaxSize()) {
+                lastSubtitleSyncPanel?.let { panel ->
+                    SubtitleSyncSidePanel(
+                        panel = panel,
+                        positionMs = subtitleSyncTimeline.currentPosition,
+                        userDelayMs = uiState.subtitleDelayMs,
+                        isOpen = uiState.subtitleSyncPanel != null,
+                        focusRequester = subtitleSyncFocusRequester,
+                        onAction = { viewModel.onEvent(PlayerEvent.OnApplySubtitleSyncAction(it)) },
+                        onClose = { viewModel.onEvent(PlayerEvent.OnDismissSubtitleSyncPanel) },
+                        modifier = Modifier.align(Alignment.CenterEnd)
+                    )
+                }
+            }
+        }
+
+        PlayerOverlayScaffold(
+            visible = uiState.showSubtitleTimingDialog &&
+                uiState.error == null &&
+                !uiState.showLoadingOverlay &&
+                !uiState.showPauseOverlay &&
+                !uiState.showEpisodesPanel &&
+                !uiState.showSourcesPanel && !uiState.showChaptersPanel &&
+                !uiState.showPartyPanel &&
+                !uiState.showAudioOverlay &&
+                !uiState.showSubtitleOverlay &&
+                !uiState.showSubtitleStylePanel &&
+                !uiState.showSubtitleDelayOverlay &&
+                !(uiState.showSpeedDialog || uiState.showDiscTitlesDialog) &&
+                !uiState.showMoreDialog,
+            onDismiss = { viewModel.onEvent(PlayerEvent.OnDismissSubtitleTimingDialog) },
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(2.35f)
+                .then(playerControlsDim),
+            captureKeys = false,
+            contentPadding = PaddingValues(top = 44.dp)
+        ) {
+            SubtitleTimingDialogHost(
+                viewModel = viewModel,
+                modifier = Modifier.align(Alignment.TopCenter),
+                subtitleDelayMs = uiState.subtitleDelayMs,
+                selectedAddonSubtitle = uiState.selectedAddonSubtitle,
+                cues = uiState.subtitleAutoSyncCues,
+                capturedVideoMs = uiState.subtitleAutoSyncCapturedVideoMs,
+                statusMessage = uiState.subtitleAutoSyncStatus,
+                errorMessage = uiState.subtitleAutoSyncError,
+                isLoadingCues = uiState.subtitleAutoSyncLoading,
+                onCaptureNow = { viewModel.onEvent(PlayerEvent.OnCaptureSubtitleAutoSyncTime) },
+                onCueSelected = { cue ->
+                    viewModel.onEvent(PlayerEvent.OnApplySubtitleAutoSyncCue(cue.startTimeMs))
+                }
+            )
+        }
+
+        if (uiState.showDiscTitlesDialog) {
+            DiscTitlesDialog(
+                titles = uiState.discTitles,
+                currentTitle = uiState.currentDiscTitle,
+                onTitleSelected = { viewModel.onEvent(PlayerEvent.OnSelectDiscTitle(it)) },
+                onDismiss = { viewModel.onEvent(PlayerEvent.OnDismissTransientOverlay) }
+            )
+        }
+
+        if (uiState.showSpeedDialog) {
+            SpeedSelectionDialog(
+                currentSpeed = uiState.playbackSpeed,
+                onSpeedSelected = { viewModel.onEvent(PlayerEvent.OnSetPlaybackSpeed(it)) },
+                onDismiss = { viewModel.onEvent(PlayerEvent.OnDismissTransientOverlay) },
+                brightness = uiState.playerControlsBrightness
+            )
+        }
     }
 }
 
@@ -3009,6 +2188,7 @@ private fun MpvPlayerSurface(
     isBuffering: Boolean,
     aspectMode: AspectMode,
     subtitleStyle: SubtitleStyleSettings,
+    assSubtitleStyle: SubtitleStyleSettings,
     subtitleLiftPx: Float,
     subtitleTrackKey: Any?,
     onSubtitleTextMetricsChanged: (SubtitleTextMetrics?) -> Unit,
@@ -3022,7 +2202,6 @@ private fun MpvPlayerSurface(
         NuvioMpvSurfaceView(context).apply {
             isFocusable = false
             isFocusableInTouchMode = false
-            keepScreenOn = true
         }
     }
 
@@ -3050,30 +2229,28 @@ private fun MpvPlayerSurface(
     }
 
     LaunchedEffect(mpvView, isPlaying, isBuffering) {
-        holdScreenOn(isPlaying || isBuffering, { mpvView.keepScreenOn }, { mpvView.keepScreenOn = it })
+        val shouldKeepScreenOn = isPlaying || isBuffering
+        if (mpvView.keepScreenOn != shouldKeepScreenOn) {
+            mpvView.keepScreenOn = shouldKeepScreenOn
+        }
     }
 
     LaunchedEffect(mpvView, aspectMode) {
         mpvView.applyAspectMode(aspectMode)
     }
 
-    LaunchedEffect(mpvView, subtitleStyle, subtitleLiftPx, subtitleTrackKey) {
+    LaunchedEffect(mpvView, subtitleStyle, assSubtitleStyle, subtitleLiftPx) {
         val height = mpvView.height
         mpvView.subtitleLiftFraction = if (subtitleLiftPx > 0f && height > 0) {
             (subtitleLiftPx / height).toDouble()
         } else {
             0.0
         }
-        mpvView.applySubtitleStyle(subtitleStyle)
-        // A styled track has its own size, and MPV reports the new track a moment after the switch.
-        delay(MPV_TRACK_SWITCH_RESTYLE_MS)
-        mpvView.applySubtitleStyle(subtitleStyle)
+        mpvView.applySubtitleStyle(subtitleStyle, assSubtitleStyle)
     }
 
     LaunchedEffect(mpvView, subtitleStyle, subtitleTrackKey) {
-        latestMetricsCallback(mpvView.refreshSubtitleTextMetrics(subtitleStyle))
-        delay(MPV_TRACK_SWITCH_RESTYLE_MS)
-        latestMetricsCallback(mpvView.refreshSubtitleTextMetrics(subtitleStyle))
+        latestMetricsCallback(mpvView.subtitleTextMetrics(subtitleStyle))
     }
 }
 
@@ -3088,9 +2265,10 @@ private fun ExoPlayerSurface(
     tunneledSurfaceFill: Boolean,
     useLibass: Boolean,
     libassRenderMode: LibassRenderMode,
+    libassOverlayHidden: Boolean,
     letterboxMaskEnabled: Boolean,
     subtitleStyle: SubtitleStyleSettings,
-    dimAssOnHdr: Boolean,
+    assSubtitleStyle: SubtitleStyleSettings,
     subtitleLiftPx: Float,
     onBindSubtitleView: (androidx.media3.ui.SubtitleView?) -> Unit = {},
     onSubtitleTextMetricsChanged: (SubtitleTextMetrics?) -> Unit = {},
@@ -3102,10 +2280,8 @@ private fun ExoPlayerSurface(
     val latestTunneledSurfaceFill by rememberUpdatedState(tunneledSurfaceFill)
     val latestBindSubtitleView by rememberUpdatedState(onBindSubtitleView)
     val latestSubtitleStyle by rememberUpdatedState(subtitleStyle)
+    val latestAssSubtitleStyle by rememberUpdatedState(assSubtitleStyle)
     val latestSubtitleLiftPx by rememberUpdatedState(subtitleLiftPx)
-    val latestDimAssOnHdr by rememberUpdatedState(dimAssOnHdr)
-    val latestUseLibass by rememberUpdatedState(useLibass)
-    val latestLibassRenderMode by rememberUpdatedState(libassRenderMode)
     val latestMetricsCallback by rememberUpdatedState(onSubtitleTextMetricsChanged)
     val playerView = remember(context, player) {
         PlayerView(context).apply {
@@ -3113,7 +2289,7 @@ private fun ExoPlayerSurface(
             isFocusable = false
             isFocusableInTouchMode = false
             descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
-            keepScreenOn = true
+            keepScreenOn = false
             resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
             setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
             enableComposeSurfaceSyncWorkaroundIfAvailable()
@@ -3127,7 +2303,7 @@ private fun ExoPlayerSurface(
         update = {
             it.syncLibassOverlay(
                 player = player,
-                enabled = useLibass,
+                enabled = useLibass && !libassOverlayHidden,
                 renderMode = libassRenderMode
             )
             it.syncLetterboxMask(
@@ -3173,7 +2349,6 @@ private fun ExoPlayerSurface(
                         tunneledSurfaceFill = latestTunneledSurfaceFill,
                         aspectMode = latestAspectMode
                     )
-                    controller.refreshVideoBottomFraction()
                 }
             }
 
@@ -3184,7 +2359,6 @@ private fun ExoPlayerSurface(
                         tunneledSurfaceFill = latestTunneledSurfaceFill,
                         aspectMode = latestAspectMode
                     )
-                    controller.refreshVideoBottomFraction()
                 }
             }
 
@@ -3194,14 +2368,9 @@ private fun ExoPlayerSurface(
                 playerView.post {
                     playerView.applySubtitleStyleIfNeeded(
                         latestSubtitleStyle,
-                        force = true,
-                        liftPx = latestSubtitleLiftPx,
-                        dimAssOnHdr = latestDimAssOnHdr
-                    )
-                    playerView.syncLibassOverlay(
-                        player = player,
-                        enabled = latestUseLibass,
-                        renderMode = latestLibassRenderMode
+                        latestAssSubtitleStyle,
+                        latestSubtitleLiftPx,
+                        force = true
                     )
                 }
             }
@@ -3216,36 +2385,6 @@ private fun ExoPlayerSurface(
         }
         onDispose {
             player.removeListener(listener)
-        }
-    }
-
-    // AM9 native FEL: the picture is on the hardware video plane below the UI, so the SurfaceView must be
-    // a transparent hole. With the default opaque format Android 14 shows a black "Background for
-    // SurfaceView" colour layer behind it, which covers the video plane (blank screen, DV logo only).
-    // Switch to TRANSLUCENT only while the amstream FEL decoder runs in transparent-hole mode (the fallback
-    // when the sideband stream could not be attached); opaque for the sideband mode
-    // (DECODER_NAME_SIDEBAND: HWC places the video plane in the SurfaceView's rect) and for MediaCodec.
-    DisposableEffect(player, playerView) {
-        val analyticsListener = object : androidx.media3.exoplayer.analytics.AnalyticsListener {
-            override fun onVideoDecoderInitialized(
-                eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
-                decoderName: String,
-                initializedTimestampMs: Long,
-                initializationDurationMs: Long
-            ) {
-                val nativeFel = decoderName == com.nuvio.tv.core.player.amlfel.AmlDvFelVideoRenderer.DECODER_NAME
-                val surfaceView = playerView.videoSurfaceView as? android.view.SurfaceView ?: return
-                playerView.post {
-                    if (playerView.player !== player || playerView.videoSurfaceView !== surfaceView) return@post
-                    surfaceView.holder.setFormat(
-                        if (nativeFel) android.graphics.PixelFormat.TRANSLUCENT else android.graphics.PixelFormat.OPAQUE
-                    )
-                }
-            }
-        }
-        player.addAnalyticsListener(analyticsListener)
-        onDispose {
-            player.removeAnalyticsListener(analyticsListener)
         }
     }
 
@@ -3266,10 +2405,13 @@ private fun ExoPlayerSurface(
     }
 
     LaunchedEffect(playerView, isPlaying, isBuffering) {
-        holdScreenOn(isPlaying || isBuffering, { playerView.keepScreenOn }, { playerView.keepScreenOn = it })
+        val shouldKeepScreenOn = isPlaying || isBuffering
+        if (playerView.keepScreenOn != shouldKeepScreenOn) {
+            playerView.keepScreenOn = shouldKeepScreenOn
+        }
     }
 
-    LaunchedEffect(playerView, player, aspectMode, tunnelingEnabled, tunneledSurfaceFill) {
+    LaunchedEffect(playerView, aspectMode, tunnelingEnabled, tunneledSurfaceFill) {
         playerView.syncExoSurfaceLayout(
             tunnelingEnabled = tunnelingEnabled,
             tunneledSurfaceFill = tunneledSurfaceFill,
@@ -3277,10 +2419,10 @@ private fun ExoPlayerSurface(
         )
     }
 
-    LaunchedEffect(playerView, player, useLibass, libassRenderMode) {
+    LaunchedEffect(playerView, player, useLibass, libassRenderMode, libassOverlayHidden) {
         playerView.syncLibassOverlay(
             player = player,
-            enabled = useLibass,
+            enabled = useLibass && !libassOverlayHidden,
             renderMode = libassRenderMode
         )
     }
@@ -3293,13 +2435,8 @@ private fun ExoPlayerSurface(
         }
     }
 
-    LaunchedEffect(playerView, subtitleStyle, subtitleLiftPx, dimAssOnHdr) {
-        playerView.applySubtitleStyleIfNeeded(subtitleStyle, liftPx = subtitleLiftPx, dimAssOnHdr = dimAssOnHdr)
-        if (!controller.isSidecarAddonSubtitleActive()) {
-            playerView.subtitleView?.setCues(player.currentCues.cues.map { controller.presentSubtitleCue(it) })
-        } else {
-            controller.renderSidecarCuesAtCurrentPosition()
-        }
+    LaunchedEffect(playerView, subtitleStyle, assSubtitleStyle, subtitleLiftPx) {
+        playerView.applySubtitleStyleIfNeeded(subtitleStyle, assSubtitleStyle, subtitleLiftPx)
     }
 }
 
@@ -3321,36 +2458,22 @@ private fun PlayerView.syncExoSurfaceLayout(
     tunneledSurfaceFill: Boolean,
     aspectMode: AspectMode
 ) {
-    val exoPlayer = player as? ExoPlayer
-    val cropAtDecoder = exoCropsAtDecoder(
-        tunnelingEnabled, aspectMode, exoPlayer?.videoSize?.pixelWidthHeightRatio ?: 1f
-    )
     val targetResizeMode = PlayerDisplayModeUtils.exoSurfaceResizeMode(
         tunnelingEnabled = tunnelingEnabled,
-        tunneledSurfaceFill = tunneledSurfaceFill,
-        cropAtDecoder = cropAtDecoder
+        tunneledSurfaceFill = tunneledSurfaceFill
     )
     if (resizeMode != targetResizeMode) {
         resizeMode = targetResizeMode
     }
-    val scalingMode = if (cropAtDecoder) {
-        C.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING
-    } else {
-        C.VIDEO_SCALING_MODE_SCALE_TO_FIT
-    }
-    if (exoPlayer != null && exoPlayer.videoScalingMode != scalingMode) {
-        exoPlayer.videoScalingMode = scalingMode
-    }
     val appliedAspectMode = aspectModeAppliedToExoSurface(tunnelingEnabled, aspectMode)
-    applyExoAspectMode(if (cropAtDecoder) AspectMode.ORIGINAL else appliedAspectMode)
+    applyExoAspectMode(appliedAspectMode)
     setTag(
         R.id.player_view_libass_geometry_context_tag,
         LibassOverlayGeometryContext(
             requestedAspectMode = aspectMode,
             appliedAspectMode = appliedAspectMode,
             tunnelingEnabled = tunnelingEnabled,
-            tunneledSurfaceFill = tunneledSurfaceFill,
-            cropAtDecoder = cropAtDecoder
+            tunneledSurfaceFill = tunneledSurfaceFill
         )
     )
     syncLibassOverlayGeometry()
@@ -3361,12 +2484,10 @@ private data class LibassOverlayGeometryContext(
     val requestedAspectMode: AspectMode,
     val appliedAspectMode: AspectMode,
     val tunnelingEnabled: Boolean,
-    val tunneledSurfaceFill: Boolean,
-    val cropAtDecoder: Boolean = false
+    val tunneledSurfaceFill: Boolean
 )
 
 private const val LIBASS_OVERLAY_GEOMETRY_TAG = "LibassOverlayGeometry"
-private const val MPV_TRACK_SWITCH_RESTYLE_MS = 400L
 
 private fun PlayerView.syncLibassOverlayGeometry() {
     val overlay = findViewById<android.widget.FrameLayout>(R.id.libass_overlay_container_gl)
@@ -3378,14 +2499,7 @@ private fun PlayerView.syncLibassOverlayGeometry() {
     val videoSize = exoPlayer?.videoSize
     val overlayWidth = overlay?.width ?: 0
     val overlayHeight = overlay?.height ?: 0
-    val frameBounds = contentFrame?.let(::transformedChildBoundsInParent)
-    // The decoder crops inside a screen-sized frame; styled subtitles keep the cropped picture's full size.
-    val videoBounds = if (context?.cropAtDecoder == true && frameBounds != null) {
-        croppedVideoBounds(frameBounds.width(), frameBounds.height(), readExoVideoAspectRatio(this))
-            ?.apply { offset(frameBounds.left, frameBounds.top) } ?: frameBounds
-    } else {
-        frameBounds
-    }
+    val videoBounds = contentFrame?.let(::transformedChildBoundsInParent)
     val margins = videoBounds?.let { libassOverlayMargins(overlayWidth, overlayHeight, it) }
 
     if (assOverlayView == null || assHandler == null || margins == null) {
@@ -3420,26 +2534,171 @@ private fun describeRect(rect: RectF?): String =
 
 private data class SubtitleAppliedConfig(
     val style: SubtitleStyleSettings,
+    val assSize: Int,
     val isAss: Boolean,
-    val liftPx: Float,
-    val dimAssOnHdr: Boolean
+    val liftPx: Float
 )
 
 private val SUBTITLE_CONTROLS_LIFT = 130.dp
 private val SUBTITLE_CONTROLS_GAP = 8.dp
 private val SUBTITLE_TITLE_MARGIN = 16.dp
-internal const val EXO_SUBTITLE_BASE_SP = 24f
 private const val EXO_SUBTITLE_INNER_PADDING_RATIO = 0.125f
 
 @Composable
-private fun Modifier.reportHorizontalEdges(key: String, edges: MutableMap<String, Pair<Float, Float>>): Modifier {
-    DisposableEffect(key, edges) {
-        onDispose { edges.remove(key) }
+private fun SubtitleLiftEffect(
+    viewModel: PlayerViewModel,
+    selectedSubtitleTrackIndex: Int,
+    selectedAddonSubtitle: Subtitle?,
+    renderedSubtitleStyle: SubtitleStyleSettings,
+    subtitleTextMetrics: SubtitleTextMetrics?,
+    previewConfiguredSubtitlePosition: Boolean,
+    playerControlsVisible: Boolean,
+    isPlaying: Boolean,
+    subtitleControlsClearancePx: Float,
+    progressBarSubtitleClearancePx: Float,
+    controlsTitleRightPx: Float,
+    fallbackSubtitleLiftPx: Float,
+    skipButtonActuallyVisible: Boolean,
+    skipClearancePx: FloatState,
+    postPlayVisible: Boolean,
+    postPlayClearancePx: Float,
+    seekOverlayVisible: Boolean,
+    seekClearancePx: Float,
+    onSubtitleLiftChanged: (Float) -> Unit
+) {
+    val latestOnSubtitleLiftChanged by rememberUpdatedState(onSubtitleLiftChanged)
+    val subtitleCueState by viewModel.controller.subtitleCueTracker.state.collectAsState()
+    val prescannedSubtitleTexts by viewModel.controller.subtitleCueTracker.prescannedTexts.collectAsState()
+    val styledSubtitleTypeface = rememberSubtitleTypeface(renderedSubtitleStyle.fontId)
+    val measuredSubtitleTextMetrics = remember(
+        subtitleTextMetrics,
+        renderedSubtitleStyle.usesStyledRenderer,
+        styledSubtitleTypeface
+    ) {
+        subtitleTextMetrics?.let { metrics ->
+            if (renderedSubtitleStyle.usesStyledRenderer) metrics.forStyledRenderer(styledSubtitleTypeface) else metrics
+        }
     }
-    return onGloballyPositioned {
-        val bounds = it.boundsInWindow()
-        edges[key] = bounds.left to bounds.right
+    val subtitleWidthKey = listOf(selectedSubtitleTrackIndex, selectedAddonSubtitle, measuredSubtitleTextMetrics)
+    var widestSubtitleBlockPx by remember(subtitleWidthKey) { mutableStateOf<Float?>(null) }
+    val subtitleMeasurePaint = remember { android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG) }
+    LaunchedEffect(subtitleWidthKey, prescannedSubtitleTexts) {
+        val metrics = measuredSubtitleTextMetrics ?: return@LaunchedEffect
+        val texts = prescannedSubtitleTexts
+        val widest = withContext(Dispatchers.Default) {
+            val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+            texts.maxOfOrNull { measureSubtitleBlockPx(paint, it, metrics) }
+        } ?: return@LaunchedEffect
+        widestSubtitleBlockPx = maxOf(widestSubtitleBlockPx ?: 0f, widest)
     }
+    LaunchedEffect(subtitleWidthKey, subtitleCueState) {
+        val metrics = measuredSubtitleTextMetrics ?: return@LaunchedEffect
+        if (!subtitleCueState.visible) return@LaunchedEffect
+        val width = if (subtitleCueState.hasBitmap) {
+            Float.MAX_VALUE
+        } else {
+            measureSubtitleBlockPx(subtitleMeasurePaint, subtitleCueState.text, metrics)
+        }
+        widestSubtitleBlockPx = maxOf(widestSubtitleBlockPx ?: 0f, width)
+    }
+    val subtitleTitleMarginPx = with(LocalDensity.current) { SUBTITLE_TITLE_MARGIN.toPx() }
+    val subtitleClearsControlsTitle = measuredSubtitleTextMetrics?.let {
+        subtitleClearsTitle(widestSubtitleBlockPx, it.centerXPx, controlsTitleRightPx, subtitleTitleMarginPx)
+    } == true
+    val effectiveControlsClearancePx = effectiveSubtitleControlsClearancePx(
+        fullClearancePx = subtitleControlsClearancePx,
+        progressBarClearancePx = progressBarSubtitleClearancePx,
+        clearsTitle = subtitleClearsControlsTitle
+    )
+    var heldControlsClearancePx by remember { mutableFloatStateOf(0f) }
+    val controlsClearanceMeasured = playerControlsVisible && subtitleControlsClearancePx > 0f
+    LaunchedEffect(controlsClearanceMeasured, effectiveControlsClearancePx) {
+        heldControlsClearancePx = if (controlsClearanceMeasured) {
+            maxOf(heldControlsClearancePx, effectiveControlsClearancePx)
+        } else {
+            0f
+        }
+    }
+    val targetSubtitleLiftPx = computeSubtitleLiftPx(
+        previewConfiguredPosition = previewConfiguredSubtitlePosition,
+        controlsVisible = controlsClearanceMeasured,
+        controlsClearancePx = maxOf(heldControlsClearancePx, effectiveControlsClearancePx),
+        fallbackControlsLiftPx = fallbackSubtitleLiftPx,
+        skipVisible = skipButtonActuallyVisible,
+        skipClearancePx = skipClearancePx.floatValue,
+        postPlayVisible = postPlayVisible,
+        postPlayClearancePx = postPlayClearancePx,
+        seekVisible = seekOverlayVisible,
+        seekClearancePx = seekClearancePx
+    )
+    var subtitleLiftPx by remember { mutableFloatStateOf(0f) }
+    var pendingDropCueVersion by remember { mutableStateOf<Long?>(null) }
+    var subtitleDropTimedOut by remember { mutableStateOf(false) }
+    var controlsHideAnimationFinished by remember { mutableStateOf(false) }
+    LaunchedEffect(playerControlsVisible) {
+        controlsHideAnimationFinished = false
+        if (!playerControlsVisible) {
+            delay(PLAYER_CONTROLS_FADE_DURATION_MS.toLong())
+            controlsHideAnimationFinished = true
+        }
+    }
+    val applySubtitleLiftImmediately = shouldApplySubtitleLiftImmediately(
+        isPlaying = isPlaying,
+        previewConfiguredPosition = previewConfiguredSubtitlePosition,
+        controlsVisible = playerControlsVisible || !controlsHideAnimationFinished
+    )
+    LaunchedEffect(
+        targetSubtitleLiftPx,
+        subtitleCueState,
+        applySubtitleLiftImmediately,
+        subtitleDropTimedOut
+    ) {
+        val decision = nextSubtitleLift(
+            targetLiftPx = targetSubtitleLiftPx,
+            appliedLiftPx = subtitleLiftPx,
+            cueVersion = subtitleCueState.version,
+            cueVisible = subtitleCueState.visible,
+            applyImmediately = applySubtitleLiftImmediately,
+            pendingDropCueVersion = pendingDropCueVersion,
+            dropTimedOut = subtitleDropTimedOut
+        )
+        subtitleLiftPx = decision.appliedLiftPx
+        latestOnSubtitleLiftChanged(decision.appliedLiftPx)
+        pendingDropCueVersion = decision.pendingDropCueVersion
+        if (decision.pendingDropCueVersion == null) subtitleDropTimedOut = false
+    }
+    LaunchedEffect(pendingDropCueVersion) {
+        if (pendingDropCueVersion != null) {
+            delay(SUBTITLE_LIFT_DROP_TIMEOUT_MS)
+            subtitleDropTimedOut = true
+        }
+    }
+}
+
+@Composable
+private fun StyledSubtitleOverlayHost(
+    viewModel: PlayerViewModel,
+    style: SubtitleStyleSettings,
+    textSizePx: Float,
+    liftPx: Float,
+    modifier: Modifier = Modifier
+) {
+    val styledSubtitleCues by viewModel.controller.styledSubtitles.cues.collectAsState()
+    StyledSubtitleOverlay(
+        cues = styledSubtitleCues,
+        style = style,
+        textSizePx = textSizePx,
+        liftPx = liftPx,
+        modifier = modifier
+    )
+}
+
+@Composable
+private fun Modifier.reportRightEdge(key: String, rights: MutableMap<String, Float>): Modifier {
+    DisposableEffect(key, rights) {
+        onDispose { rights.remove(key) }
+    }
+    return onGloballyPositioned { rights[key] = it.boundsInWindow().right }
 }
 
 private fun Modifier.reportSubtitleClearance(gapPx: Float, onClearance: (Float) -> Unit): Modifier =
@@ -3450,47 +2709,30 @@ private fun Modifier.reportSubtitleClearance(gapPx: Float, onClearance: (Float) 
         }
     }
 
-private fun PlayerView.isAssOrSsaSubtitleSelected(): Boolean {
-    val currentTracks = player?.currentTracks
-    if (currentTracks != null) {
-        for (group in currentTracks.groups) {
-            if (group.type != androidx.media3.common.C.TRACK_TYPE_TEXT) continue
-            for (index in 0 until group.length) {
-                if (!group.isTrackSelected(index)) continue
-                val format = group.getTrackFormat(index)
-                if (format.sampleMimeType == androidx.media3.common.MimeTypes.TEXT_SSA) return true
-                val hasAssCodec = format.codecs
-                    ?.split(',')
-                    ?.asSequence()
-                    ?.map { it.trim().lowercase(java.util.Locale.US) }
-                    ?.any { codec ->
-                        codec == androidx.media3.common.MimeTypes.TEXT_SSA ||
-                            codec == "s_text/ass" ||
-                            codec == "s_text/ssa" ||
-                            codec.endsWith("/x-ssa")
-                    } == true
-                if (hasAssCodec) return true
-            }
-        }
-    }
-    val sidecarKey = subtitleView?.getTag(R.id.player_view_sidecar_generation_tag) as? String
-    if (sidecarKey != null && (sidecarKey.contains(".ass", ignoreCase = true) || sidecarKey.contains(".ssa", ignoreCase = true))) {
-        return true
-    }
-    return false
-}
+private fun PlayerView.isAssOrSsaSubtitleSelected(): Boolean =
+    PlayerSubtitleUtils.isAssOrSsaSelected(
+        tracks = player?.currentTracks,
+        sidecarKey = subtitleView?.getTag(R.id.player_view_sidecar_generation_tag) as? String,
+        hasExternalLibassTrack = (player as? ExoPlayer)?.getAssHandlerCompat()?.hasExternalTrack() == true
+    )
 
-internal fun PlayerView.applySubtitleStyleIfNeeded(
+private fun PlayerView.applySubtitleStyleIfNeeded(
     subtitleStyle: SubtitleStyleSettings,
-    force: Boolean = false,
-    liftPx: Float = 0f,
-    dimAssOnHdr: Boolean = false
+    assSubtitleStyle: SubtitleStyleSettings,
+    liftPx: Float,
+    force: Boolean = false
 ) {
     val isAss = isAssOrSsaSubtitleSelected()
-    val config = SubtitleAppliedConfig(subtitleStyle, isAss, liftPx, isAss && dimAssOnHdr)
+    val config = SubtitleAppliedConfig(subtitleStyle, assSubtitleStyle.size, isAss, liftPx)
     if (!force && getTag(R.id.player_view_subtitle_style_tag) == config) {
         return
     }
+    (player as? ExoPlayer)?.getAssHandlerCompat()?.applyAssFontScaleCompat(
+        (assSubtitleStyle.size / 100f).coerceIn(0.5f, 3.0f)
+    )
+    findViewById<android.widget.FrameLayout>(R.id.libass_overlay_container_gl)
+        ?.findAssOverlayChild()
+        ?.invalidateSubtitles()
     val subView = subtitleView
     if (subView == null) {
         // SubtitleView not yet available (no track selected yet). Don't set the
@@ -3499,54 +2741,41 @@ internal fun PlayerView.applySubtitleStyleIfNeeded(
     }
     setTag(R.id.player_view_subtitle_style_tag, config)
     subView.apply {
-        if (isAss) {
-            applyEmbeddedAssStyle(dimHdr = dimAssOnHdr, sizePercent = subtitleStyle.assSize)
-            reportSubtitleTextMetrics()
-            return
-        }
-        val baseFontSize = EXO_SUBTITLE_BASE_SP
-        val scaledFontSize = baseFontSize * (subtitleStyle.size / 100f)
+        val scaledFontSize = SUBTITLE_BASE_TEXT_SP * (subtitleStyle.size / 100f)
         setFixedTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, scaledFontSize)
         setApplyEmbeddedFontSizes(false)
 
-        val typeface = resolvedSubtitleTypeface(context, subtitleStyle)
-        val edges = exoSubtitleEdges(subtitleStyle)
+        val typeface = if (subtitleStyle.bold) {
+            android.graphics.Typeface.DEFAULT_BOLD
+        } else {
+            android.graphics.Typeface.DEFAULT
+        }
+
+        val edgeType = if (subtitleStyle.outlineEnabled) {
+            androidx.media3.ui.CaptionStyleCompat.EDGE_TYPE_OUTLINE
+        } else {
+            androidx.media3.ui.CaptionStyleCompat.EDGE_TYPE_NONE
+        }
 
         setStyle(
             androidx.media3.ui.CaptionStyleCompat(
                 subtitleStyle.textColor,
-                edges.background,
+                subtitleStyle.backgroundColor,
                 android.graphics.Color.TRANSPARENT,
-                edges.edgeType,
-                edges.edgeColor,
+                edgeType,
+                subtitleStyle.outlineColor,
                 typeface
             )
         )
 
-        setApplyEmbeddedStyles(true)
+        setApplyEmbeddedStyles(!isAss)
 
-        val bottomPaddingFraction =
-            (0.06f + (subtitleStyle.verticalOffset / 250f)).coerceIn(0f, 0.4f)
         val applyPosition = {
-            val extraPadding = (height * (subtitleStyle.verticalOffset / 400f)).toInt().coerceAtLeast(0)
-            setPadding(paddingLeft, paddingTop, paddingRight, extraPadding)
-            val availableHeight = height - extraPadding
-            val fraction = if (liftPx > 0f && availableHeight > 0) {
-                maxOf(bottomPaddingFraction, (liftPx - extraPadding) / availableHeight).coerceIn(0f, 0.5f)
-            } else {
-                bottomPaddingFraction
-            }
-            setTag(R.id.subtitle_view_bottom_fraction_tag, fraction)
-            setBottomPaddingFraction(fraction)
+            val placement = subtitleBottomPlacement(height, subtitleStyle.verticalOffset, liftPx)
+            setPadding(paddingLeft, paddingTop, paddingRight, placement.paddingPx)
+            setBottomPaddingFraction(placement.fraction)
         }
-        if (height > 0) {
-            applyPosition()
-        } else {
-            post {
-                // Ignore padding queued before a newer track/style application.
-                if (this@applySubtitleStyleIfNeeded.getTag(R.id.player_view_subtitle_style_tag) === config) applyPosition()
-            }
-        }
+        if (height > 0) applyPosition() else post { applyPosition() }
     }
     if (subView.width > 0) reportSubtitleTextMetrics() else post { reportSubtitleTextMetrics() }
 }
@@ -3564,7 +2793,7 @@ private fun PlayerView.exoSubtitleTextMetrics(): SubtitleTextMetrics? {
     if (subView.width <= 0) return null
     val textSizePx = android.util.TypedValue.applyDimension(
         android.util.TypedValue.COMPLEX_UNIT_SP,
-        EXO_SUBTITLE_BASE_SP * (applied.style.size / 100f),
+        SUBTITLE_BASE_TEXT_SP * (applied.style.size / 100f),
         resources.displayMetrics
     )
     val innerPaddingPx = textSizePx * EXO_SUBTITLE_INNER_PADDING_RATIO
@@ -3583,22 +2812,27 @@ private fun PlayerView.exoSubtitleTextMetrics(): SubtitleTextMetrics? {
 private fun measureSubtitleBlockPx(
     paint: android.graphics.Paint,
     text: String,
-    metrics: SubtitleTextMetrics,
-    typeface: android.graphics.Typeface
+    metrics: SubtitleTextMetrics
 ): Float {
     paint.textSize = metrics.textSizePx
-    paint.typeface = typeface
+    paint.typeface = android.graphics.Typeface.create(
+        metrics.typeface ?: android.graphics.Typeface.DEFAULT,
+        if (metrics.bold) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL
+    )
     return subtitleBlockWidthPx(text, metrics) { paint.measureText(it) }
 }
 
 private fun PlayerView.syncLibassOverlay(
     player: ExoPlayer,
     enabled: Boolean,
-    renderMode: LibassRenderMode
+    renderMode: LibassRenderMode = LibassRenderMode.VIDEO_EFFECT
 ) {
     val containerId = R.id.libass_overlay_container_gl
     val overlayContainer = findViewById<android.widget.FrameLayout>(containerId) ?: return
-    val needsOverlay = enabled && renderMode == LibassRenderMode.OVERLAY && isAssOrSsaSubtitleSelected()
+    // Overlay is needed when libass is enabled AND the user chose OVERLAY mode.
+    // OVERLAY mode skips setVideoEffects entirely so HDR passthrough is preserved.
+    // VIDEO_EFFECT (default) draws subtitles onto the video frame - no overlay needed.
+    val needsOverlay = enabled && renderMode == LibassRenderMode.OVERLAY
     val boundPlayer = getTag(R.id.libass_overlay_bound_player) as? ExoPlayer
     val hasOverlayChild = overlayContainer.hasAssOverlayChild()
 
@@ -3607,7 +2841,7 @@ private fun PlayerView.syncLibassOverlay(
             overlayContainer.removeAssOverlayChildren()
         }
         if (boundPlayer != null) {
-            boundPlayer.getAssHandlerCompat()?.videoFrameCallback = recorderFrameCallback
+            boundPlayer.getAssHandlerCompat()?.videoFrameCallback = null
             setTag(R.id.libass_overlay_bound_player, null)
         }
         return
@@ -3623,7 +2857,7 @@ private fun PlayerView.syncLibassOverlay(
     // AssPositionRenderer provides position updates when VideoFrameMetadataListener
     // is not active (tunneled playback).
     val surfaceView = AssSubtitleSurfaceView(overlayContainer.context, assHandler)
-    assHandler.videoFrameCallback = player.assVideoFrameCallbackCompat { presentationTimeUs, releaseTimeNs ->
+    assHandler.videoFrameCallback = { presentationTimeUs, releaseTimeNs ->
         surfaceView.requestRender(presentationTimeUs, releaseTimeNs)
     }
     overlayContainer.addView(
@@ -3666,56 +2900,36 @@ private fun android.widget.FrameLayout.removeAssOverlayChildren() {
     }
 }
 
-/**
- * Remove ASS overlay views when hiding so the libass render thread stops.
- * [syncLibassOverlay] re-creates them on the next Compose update cycle.
- */
-private fun PlayerView.setAssOverlayVisibility(visibility: Int) {
-    if (visibility == android.view.View.GONE) {
-        for (containerId in intArrayOf(R.id.libass_overlay_container_gl)) {
-            val container = findViewById<android.widget.FrameLayout>(containerId) ?: continue
-            container.removeAssOverlayChildren()
-        }
-        setTag(R.id.libass_overlay_bound_player, null)
-        val player = player as? ExoPlayer ?: return
-        player.getAssHandlerCompat()?.videoFrameCallback = recorderFrameCallback
-    }
-}
-
 @Composable
 private fun PlayerControlsOverlay(
     uiState: PlayerUiState,
-    playerBadges: List<PlayerBadge>,
+    playerBadges: List<StreamBadge>,
     viewModel: PlayerViewModel,
-    v2Focus: V2PlayerFocusState,
-    customFocus: PlayerCustomFocusState,
-    customAvailable: Set<PlayerControlAction>,
-    customHasTimeline: Boolean,
-    containerFocusRequester: FocusRequester,
     playPauseFocusRequester: FocusRequester,
     progressBarFocusRequester: FocusRequester,
     streamInfoFocusRequester: FocusRequester,
     progressBarUpFocusRequester: FocusRequester? = null,
-    onSkipAnchorChanged: (Dp) -> Unit = {},
     onPlayPause: () -> Unit,
     onPlayNextEpisode: () -> Unit,
     onSeekForward: () -> Unit,
     onSeekBackward: () -> Unit,
     onSeekTo: (Long) -> Unit,
-    onShowEpisodesPanel: () -> Unit,
     onShowChaptersPanel: () -> Unit,
+    onShowEpisodesPanel: () -> Unit,
     onShowSourcesPanel: () -> Unit,
+    onShowPartyPanel: (() -> Unit)?,
+    partyActive: Boolean,
     onShowAudioDialog: () -> Unit,
     onShowSubtitleDialog: () -> Unit,
+    onToggleSubtitles: () -> Unit,
     onShowSpeedDialog: () -> Unit,
     onShowDiscTitles: () -> Unit,
     onToggleAspectRatio: () -> Unit,
     onSwitchPlayerEngine: () -> Unit,
     onReportPlaybackIssue: () -> Unit,
     onToggleMoreActions: () -> Unit,
-    onOpenInExternalPlayer: () -> Unit,
+    onOpenInExternalPlayer: (() -> Unit)?,
     onShowStreamInfo: () -> Unit,
-    onTogglePlaybackStats: () -> Unit,
     onResetHideTimer: () -> Unit,
     onHideControls: () -> Unit,
     onBack: () -> Unit,
@@ -3723,84 +2937,22 @@ private fun PlayerControlsOverlay(
     skipButtonVisible: Boolean = false,
     subtitleReportingActive: Boolean = true,
     onSubtitleClearanceChanged: (Float) -> Unit = {},
-    onSubtitleTitleBoundsChanged: (Float, Float, Float, Boolean) -> Unit = { _, _, _, _ -> },
-    onTitleBlockChanged: (ControlsTitleBlock?) -> Unit = {},
-    onButtonBlockChanged: (ControlsTitleBlock?) -> Unit = {}
+    onSubtitleTitleBoundsChanged: (Float, Float) -> Unit = { _, _ -> }
 ) {
-    val customIsV2 = LocalV2Appearance.current != null
-    val clearanceDensity = LocalDensity.current
-    val subtitleGapPx = with(clearanceDensity) { SUBTITLE_CONTROLS_GAP.toPx() }
+    val density = LocalDensity.current
+    val clearanceOffsetPx = with(density) { (NuvioTheme.spacing.xl - SUBTITLE_CONTROLS_GAP).toPx() }
+    val subtitleGapPx = with(density) { SUBTITLE_CONTROLS_GAP.toPx() }
     val latestClearanceCallback by rememberUpdatedState(onSubtitleClearanceChanged)
     val latestTitleBoundsCallback by rememberUpdatedState(onSubtitleTitleBoundsChanged)
-    val titleEdges = remember { mutableStateMapOf<String, Pair<Float, Float>>() }
+    val titleRights = remember { mutableStateMapOf<String, Float>() }
     var progressBarClearancePx by remember { mutableFloatStateOf(0f) }
-    val titleLeftPx = titleEdges.values.minOfOrNull { it.first } ?: 0f
-    val titleRightPx = titleEdges.values.maxOfOrNull { it.second } ?: 0f
+    val titleRightPx = titleRights.values.maxOrNull() ?: 0f
     var controlsClearancePx by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(subtitleReportingActive, controlsClearancePx) {
         if (subtitleReportingActive && controlsClearancePx > 0f) latestClearanceCallback(controlsClearancePx)
     }
-    val titleHidden = uiState.activeSkipInterval != null
-    LaunchedEffect(subtitleReportingActive, progressBarClearancePx, titleLeftPx, titleRightPx, titleHidden) {
-        if (subtitleReportingActive) {
-            latestTitleBoundsCallback(progressBarClearancePx, titleLeftPx, titleRightPx, titleHidden)
-        }
-    }
-    // The deck layouts measure the room above the scrubber for the Skip button; subtitles use the same line.
-    val reportSkipAnchor: (Dp) -> Unit = { anchor ->
-        onSkipAnchorChanged(anchor)
-        controlsClearancePx = with(clearanceDensity) { (anchor + SUBTITLE_CONTROLS_GAP).toPx() }
-    }
-    var showEngineSwitchConfirm by remember { mutableStateOf(false) }
-    val requestEngineSwitch: () -> Unit = { showEngineSwitchConfirm = true }
-    if (showEngineSwitchConfirm) {
-        LaunchedEffect(Unit) {
-            while (true) {
-                onResetHideTimer()
-                delay(1_000L)
-            }
-        }
-        EngineSwitchConfirmDialog(
-            switchingToMpv = uiState.internalPlayerEngine != InternalPlayerEngine.MVP_PLAYER,
-            onConfirm = {
-                showEngineSwitchConfirm = false
-                onSwitchPlayerEngine()
-            },
-            onDismiss = { showEngineSwitchConfirm = false }
-        )
-    }
-    uiState.controlLayout?.let { layout ->
-        PlayerCustomControls(uiState, viewModel, layout, customAvailable, customFocus,
-            progressBarFocusRequester, progressBarUpFocusRequester, containerFocusRequester, customHasTimeline,
-            playerBadges,
-            reportSkipAnchor, V2PlayerActions(
-                playPause = onPlayPause, playNext = onPlayNextEpisode, seekToStart = {
-                    onSeekTo(0L)
-                    if (!customIsV2 && !uiState.isPlaying && !uiState.isExoBufferingWithPlayIntent) onPlayPause()
-                }, episodes = onShowEpisodesPanel, chapters = onShowChaptersPanel, sources = onShowSourcesPanel,
-                audio = onShowAudioDialog, subtitles = onShowSubtitleDialog, speed = onShowSpeedDialog,
-                aspect = onToggleAspectRatio, engine = requestEngineSwitch, report = onReportPlaybackIssue,
-                more = onToggleMoreActions, external = onOpenInExternalPlayer, info = onShowStreamInfo,
-                stats = onTogglePlaybackStats, interaction = onResetHideTimer, hide = onHideControls,
-                party = { viewModel.onEvent(PlayerEvent.OnShowPartyPanel) }), reportCodeVisible,
-            onTitleBlockChanged = onTitleBlockChanged)
-        return
-    }
-    if (LocalV2Appearance.current != null) {
-        V2PlayerControls(
-            uiState, viewModel, v2Focus, playPauseFocusRequester, progressBarFocusRequester,
-            streamInfoFocusRequester, progressBarUpFocusRequester, reportSkipAnchor,
-            V2PlayerActions(
-                playPause = onPlayPause, playNext = onPlayNextEpisode, seekToStart = { onSeekTo(0L) },
-                episodes = onShowEpisodesPanel, chapters = onShowChaptersPanel, sources = onShowSourcesPanel,
-                audio = onShowAudioDialog, subtitles = onShowSubtitleDialog, speed = onShowSpeedDialog,
-                aspect = onToggleAspectRatio, engine = requestEngineSwitch, report = onReportPlaybackIssue,
-                more = onToggleMoreActions, external = onOpenInExternalPlayer, info = onShowStreamInfo,
-                stats = onTogglePlaybackStats, interaction = onResetHideTimer, hide = onHideControls,
-                discTitles = onShowDiscTitles
-            ), reportCodeVisible, playerBadges, onTitleBlockChanged
-        )
-        return
+    LaunchedEffect(subtitleReportingActive, progressBarClearancePx, titleRightPx) {
+        if (subtitleReportingActive) latestTitleBoundsCallback(progressBarClearancePx, titleRightPx)
     }
     val customPlayPainter = rememberRawSvgPainter(R.raw.ic_player_play)
     val customPausePainter = rememberRawSvgPainter(R.raw.ic_player_pause)
@@ -3809,23 +2961,29 @@ private fun PlayerControlsOverlay(
     val customSourcePainter = rememberRawSvgPainter(R.raw.ic_player_source)
     val customAspectPainter = rememberRawSvgPainter(R.raw.ic_player_aspect_ratio)
     val customEpisodesPainter = rememberRawSvgPainter(R.raw.ic_player_episodes)
-
-    val density = LocalDensity.current
-    val clearanceOffsetPx = with(density) { (NuvioTheme.spacing.xl - SUBTITLE_CONTROLS_GAP).toPx() }
-    val rootView = LocalView.current
-    val videoBottomFraction = viewModel.controller.videoBottomFractionState.value
-    val bandDp = videoBottomFraction?.let { f ->
-        if (f > 0.5f && f < 0.995f && rootView.height > 0) {
-            with(density) { ((1f - f) * rootView.height).toDp() }
-        } else {
-            null
-        }
+    var showEngineSwitchConfirm by remember { mutableStateOf(false) }
+    val isLivePlayback = uiState.isLive
+    val progressUpTarget = if (isLivePlayback) {
+        progressBarUpFocusRequester ?: playPauseFocusRequester
+    } else {
+        progressBarFocusRequester
     }
-    val letterboxActive = bandDp != null && bandDp >= 64.dp &&
-        uiState.resizeMode == AspectRatioFrameLayout.RESIZE_MODE_FIT &&
-        letterboxBandVisible(uiState.tunnelingEnabled, uiState.tunneledSurfaceFill, uiState.aspectMode)
-    var belowBarHeightPx by remember { mutableStateOf(0) }
-    val shade = com.nuvio.tv.ui.v2.components.arcPageColor(Color.Black)
+    val topGradientBrush = remember {
+        Brush.verticalGradient(
+            colors = listOf(
+                Color.Black.copy(alpha = 0.7f),
+                Color.Transparent
+            )
+        )
+    }
+    val bottomGradientBrush = remember {
+        Brush.verticalGradient(
+            colors = listOf(
+                Color.Transparent,
+                Color.Black.copy(alpha = 0.8f)
+            )
+        )
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         // Top gradient
@@ -3834,52 +2992,8 @@ private fun PlayerControlsOverlay(
                 .fillMaxWidth()
                 .height(150.dp)
                 .align(Alignment.TopCenter)
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            shade.copy(alpha = 0.7f),
-                            Color.Transparent
-                        )
-                    )
-                )
+                .background(topGradientBrush)
         )
-
-        // playerMetaChips
-        uiState.streamInfoData?.let { info ->
-            Row(
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(start = NuvioTheme.spacing.xxl, top = NuvioTheme.spacing.xl),
-                horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.xs),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                val resChip = if (info.videoWidth != null && info.videoHeight != null) {
-                    formatResolution(info.videoWidth, info.videoHeight).substringAfter("(").removeSuffix(")")
-                } else null
-                val sizeChip = info.fileSize?.let { bytes ->
-                    if (bytes >= 1_073_741_824L) "%.1f GB".format(bytes / 1_073_741_824.0)
-                    else "%.0f MB".format(bytes / 1_048_576.0)
-                }
-                val audioChip = info.audioCodec?.let { codec ->
-                    info.audioChannels?.let { ch -> "$codec $ch" } ?: codec
-                }
-                listOfNotNull(resChip, sizeChip, audioChip).forEach { label ->
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .arcSurface(SurfaceKind.PLAIN, RoundedCornerShape(999.dp), Color.White.copy(alpha = 0.12f))
-                            .padding(horizontal = NuvioTheme.spacing.sm, vertical = 3.dp)
-                    ) {
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.9f),
-                            maxLines = 1
-                        )
-                    }
-                }
-            }
-        }
 
         // Bottom gradient
         Box(
@@ -3887,14 +3001,7 @@ private fun PlayerControlsOverlay(
                 .fillMaxWidth()
                 .height(200.dp)
                 .align(Alignment.BottomCenter)
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color.Transparent,
-                            shade.copy(alpha = 0.8f)
-                        )
-                    )
-                )
+                .background(bottomGradientBrush)
         )
 
         Column(
@@ -3908,383 +3015,420 @@ private fun PlayerControlsOverlay(
                         controlsClearancePx = (rootHeight - top - clearanceOffsetPx).coerceAtLeast(0f)
                     }
                 }
-                .padding(start = NuvioTheme.spacing.xxl, end = NuvioTheme.spacing.xxl, top = NuvioTheme.spacing.xl, bottom = 48.dp)
+                .padding(horizontal = if (com.nuvio.tv.BuildConfig.STREAMMUX) stream.streammux.tv.look.Gauge.Margin else NuvioTheme.spacing.xxl, vertical = NuvioTheme.spacing.xl)
         ) {
             val skipIntroVisible = uiState.activeSkipInterval != null
-            val hasEpisodeContext = uiState.currentSeason != null && uiState.currentEpisode != null
-            val hasSubtitleControl = uiState.subtitleTracks.isNotEmpty() || uiState.addonSubtitles.isNotEmpty()
-            val hasAudioControl = uiState.audioTracks.isNotEmpty()
-            val showNextEpisodeButton = uiState.nextEpisode?.hasAired == true &&
-                (uiState.postPlayMode as? PostPlayMode.AutoPlay)?.let {
-                    !it.searching && it.countdownSec == null
-                } != false
+            val besideTitle = remember { FocusRequester() }
+            val hasTracks = uiState.audioTracks.isNotEmpty() || uiState.subtitleTracks.isNotEmpty() || uiState.addonSubtitles.isNotEmpty()
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Bottom
-            ) {
-                Box(modifier = Modifier.weight(1f)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+            Box(Modifier.weight(1f)) {
+
             androidx.compose.animation.AnimatedVisibility(
                 visible = !skipIntroVisible,
                 enter = fadeIn(animationSpec = tween(NuvioMotion.tokens.durations.fast)),
                 exit = fadeOut(animationSpec = tween(NuvioMotion.tokens.durations.fast))
             ) {
-                Column(modifier = Modifier.fillMaxWidth().hideUnderSeekThumbnails().reportControlsTitleBlock(onTitleBlockChanged)) {
+                Column(modifier = Modifier.fillMaxWidth()) {
                     val displayName = if (uiState.currentSeason != null && uiState.currentEpisode != null) {
                         uiState.contentName ?: uiState.title
                     } else {
                         uiState.title
                     }
 
-                    val titleLogo = uiState.logo
-                    var titleLogoFailed by remember(titleLogo) { mutableStateOf(false) }
-                    if (!titleLogo.isNullOrBlank() && !titleLogoFailed && !com.nuvio.tv.ui.components.titlesAsText()) {
-                        AsyncImage(
-                            model = ImageRequest.Builder(LocalContext.current)
-                                .data(titleLogo)
-                                .memoryCacheKey(titleLogo)
-                                .build(),
-                            contentDescription = displayName,
-                            contentScale = ContentScale.Fit,
-                            alignment = Alignment.BottomStart,
-                            modifier = Modifier
-                                .sizeIn(maxWidth = 340.dp, maxHeight = 72.dp)
-                                .reportHorizontalEdges("name", titleEdges),
-                            onError = { titleLogoFailed = true }
+                    if (com.nuvio.tv.BuildConfig.STREAMMUX && uiState.currentSeason != null && uiState.currentEpisode != null) Text(
+                        text = listOfNotNull(
+                            stringResource(R.string.season_episode_format, uiState.currentSeason, uiState.currentEpisode),
+                            uiState.currentEpisodeTitle?.takeIf { it.isNotBlank() }?.localizeEpisodeTitle(LocalContext.current)
+                        ).joinToString(" · "),
+                        modifier = Modifier.reportRightEdge("episode", titleRights),
+                        style = stream.streammux.tv.look.Type.info,
+                        color = stream.streammux.tv.look.Tone.Info,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = displayName,
+                        modifier = Modifier.reportRightEdge("name", titleRights),
+                        style = if (com.nuvio.tv.BuildConfig.STREAMMUX) stream.streammux.tv.look.Type.style(23f, 30f, androidx.compose.ui.text.font.FontWeight.Bold) else MaterialTheme.typography.headlineMedium,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+
+                    if (!com.nuvio.tv.BuildConfig.STREAMMUX && uiState.currentSeason != null && uiState.currentEpisode != null) {
+                        val seasonEpisodeCode = stringResource(
+                            R.string.season_episode_format,
+                            uiState.currentSeason,
+                            uiState.currentEpisode
                         )
-                    } else {
+                        val appContext = LocalContext.current
+                        val localizedEpisodeTitle = uiState.currentEpisodeTitle
+                            ?.takeIf { it.isNotBlank() }
+                            ?.localizeEpisodeTitle(appContext)
+                        val episodeInfo = if (localizedEpisodeTitle != null) {
+                            "$seasonEpisodeCode • $localizedEpisodeTitle"
+                        } else {
+                            seasonEpisodeCode
+                        }
                         Text(
-                            text = displayName,
-                            modifier = Modifier.reportHorizontalEdges("name", titleEdges),
-                            style = com.nuvio.tv.ui.components.titleStyle(MaterialTheme.typography.headlineMedium),
-                            color = Color.White,
+                            text = episodeInfo,
+                            modifier = Modifier.reportRightEdge("episode", titleRights),
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                textDirection = (localizedEpisodeTitle ?: seasonEpisodeCode).contentTextDirection()
+                            ),
+                            color = Color.White.copy(alpha = 0.9f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-
-                    DisposableEffect(titleEdges) {
-                        onDispose { titleEdges.remove("episode") }
-                    }
-                    PlayerSecondaryMetadata(
-                        uiState,
-                        chapter = rememberCurrentChapter(viewModel, uiState.chapters),
-                        onTextEdgesInWindow = { left, right -> titleEdges["episode"] = left to right }
-                    )
 
                     if (playerBadges.isNotEmpty()) {
                         PlayerBadges(
                             badges = playerBadges,
                             modifier = Modifier
                                 .padding(vertical = NuvioTheme.spacing.xs)
-                                .reportHorizontalEdges("badges", titleEdges)
+                                .reportRightEdge("badges", titleRights)
+                        )
+                    }
+
+                    if (!com.nuvio.tv.BuildConfig.STREAMMUX && !uiState.releaseYear.isNullOrBlank()) {
+                        Text(
+                            text = uiState.releaseYear.orEmpty(),
+                            modifier = Modifier.reportRightEdge("year", titleRights),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color.White.copy(alpha = 0.68f)
                         )
                     }
                 }
             }
+            }
+            if (com.nuvio.tv.BuildConfig.STREAMMUX) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                val toBar = { runCatching { (if (isLivePlayback) playPauseFocusRequester else progressBarFocusRequester).requestFocus() }; Unit }
+                val above = { if (progressBarUpFocusRequester != null) runCatching { progressBarUpFocusRequester.requestFocus() } else onHideControls() }
+                val withSubtitles = uiState.subtitleTracks.isNotEmpty() || uiState.addonSubtitles.isNotEmpty()
+                if (withSubtitles) ControlButton(
+                    icon = Icons.Default.ClosedCaption, iconPainter = customSubtitlePainter, contentDescription = stringResource(R.string.cd_subtitles),
+                    onClick = onShowSubtitleDialog, onLongClick = onToggleSubtitles, focusRequester = besideTitle,
+                    onUpKey = { above() }, onDownKey = toBar, onFocused = onResetHideTimer
+                )
+                if (uiState.audioTracks.isNotEmpty()) ControlButton(
+                    icon = Icons.AutoMirrored.Filled.VolumeUp, iconPainter = customAudioPainter, contentDescription = stringResource(R.string.cd_audio_tracks),
+                    onClick = onShowAudioDialog, focusRequester = if (withSubtitles) null else besideTitle,
+                    onUpKey = { above() }, onDownKey = toBar, onFocused = onResetHideTimer
+                )
+            }
+            }
+
+            Spacer(modifier = Modifier.height(NuvioTheme.spacing.md))
+
+            if (!isLivePlayback) {
+                // Progress bar — always LTR regardless of locale
+                DisposableEffect(Unit) {
+                    onDispose { progressBarClearancePx = 0f }
+                }
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    // Column: the host stacks the chapter title above the bar.
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onGloballyPositioned { coordinates ->
+                                val rootHeight = coordinates.findRootCoordinates().size.height
+                                if (rootHeight > 0) {
+                                    progressBarClearancePx =
+                                        (rootHeight - coordinates.boundsInRoot().top + subtitleGapPx).coerceAtLeast(0f)
+                                }
+                            }
+                    ) {
+                        PlayerControlsProgressBarHost(
+                            viewModel = viewModel,
+                            chapters = uiState.chapters,
+                            showChapterTitle = uiState.showChapterTitle,
+                            focusRequester = progressBarFocusRequester,
+                            upFocusRequester = if (com.nuvio.tv.BuildConfig.STREAMMUX && hasTracks) besideTitle else progressBarUpFocusRequester,
+                            downFocusRequester = playPauseFocusRequester,
+                            onUpKey = onHideControls,
+                            onFocused = onResetHideTimer,
+                            onClick = onPlayPause,
+                            paused = !uiState.isPlaying && !uiState.isExoBufferingWithPlayIntent
+                        )
+                    }
                 }
 
-                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                    Row(
-                        modifier = Modifier.reportControlsSideBlock(onButtonBlockChanged),
-                        horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.xs),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                Spacer(modifier = Modifier.height(NuvioTheme.spacing.lg))
+            } else {
+                Spacer(modifier = Modifier.height(NuvioTheme.spacing.lg))
+            }
+
+            // Control buttons row — always LTR regardless of locale
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(if (com.nuvio.tv.BuildConfig.STREAMMUX) 12.dp else NuvioTheme.spacing.xs),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val hasEpisodeContext = uiState.currentSeason != null && uiState.currentEpisode != null
+                    val hasSubtitleControl = !com.nuvio.tv.BuildConfig.STREAMMUX && (uiState.subtitleTracks.isNotEmpty() || uiState.addonSubtitles.isNotEmpty())
+                    val hasAudioControl = !com.nuvio.tv.BuildConfig.STREAMMUX && uiState.audioTracks.isNotEmpty()
+                    val showNextEpisodeButton = uiState.nextEpisode?.hasAired == true &&
+                        (uiState.postPlayMode as? PostPlayMode.AutoPlay)?.let {
+                            !it.searching && it.countdownSec == null
+                        } != false
+
+                    val canPause = uiState.isPlaying || uiState.isExoBufferingWithPlayIntent
+                    ControlButton(
+                        icon = if (canPause) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        iconPainter = if (canPause) customPausePainter else customPlayPainter,
+                        contentDescription = if (canPause) stringResource(R.string.cd_pause) else stringResource(R.string.cd_play),
+                        onClick = onPlayPause,
+                        focusRequester = playPauseFocusRequester,
+                        upFocusRequester = progressUpTarget,
+                        onDownKey = onHideControls,
+                        onFocused = onResetHideTimer
+                    )
+
+                    if (showNextEpisodeButton) {
                         ControlButton(
-                            icon = Icons.Default.Info,
-                            contentDescription = stringResource(R.string.cd_playback_stats),
-                            onClick = onTogglePlaybackStats,
-                            focusRequester = streamInfoFocusRequester,
-                            downFocusRequester = progressBarFocusRequester,
-                            onUpKey = onHideControls,
+                            icon = Icons.Default.SkipNext,
+                            contentDescription = stringResource(R.string.next_episode_label),
+                            named = true,
+                            onClick = onPlayNextEpisode,
+                            upFocusRequester = progressUpTarget,
+                            onDownKey = onHideControls,
                             onFocused = onResetHideTimer
                         )
-                        if (hasAudioControl) {
+                    }
+
+                    if (hasSubtitleControl) {
                         ControlButton(
-                            icon = Icons.Default.Speaker,
-                            contentDescription = stringResource(R.string.cd_audio_tracks),
-                            onClick = onShowAudioDialog,
-                            downFocusRequester = progressBarFocusRequester,
-                            onUpKey = onHideControls,
-                            onFocused = onResetHideTimer
-                        )
-                        }
-                        if (hasSubtitleControl) {
-                        ControlButton(
-                            icon = Icons.Default.Chat,
+                            icon = Icons.Default.ClosedCaption,
+                            iconPainter = customSubtitlePainter,
                             contentDescription = stringResource(R.string.cd_subtitles),
                             onClick = onShowSubtitleDialog,
-                            downFocusRequester = progressBarFocusRequester,
-                            onUpKey = onHideControls,
+                            onLongClick = onToggleSubtitles,
+                            upFocusRequester = progressUpTarget,
+                            onDownKey = onHideControls,
                             onFocused = onResetHideTimer
                         )
-                        }
+                    }
+
+                    if (hasAudioControl) {
                         ControlButton(
-                            icon = Icons.Default.Cloud,
-                            contentDescription = stringResource(R.string.cd_sources),
-                            onClick = onShowSourcesPanel,
-                            downFocusRequester = progressBarFocusRequester,
-                            onUpKey = onHideControls,
+                            icon = Icons.AutoMirrored.Filled.VolumeUp,
+                            iconPainter = customAudioPainter,
+                            contentDescription = stringResource(R.string.cd_audio_tracks),
+                            onClick = onShowAudioDialog,
+                            upFocusRequester = progressUpTarget,
+                            onDownKey = onHideControls,
                             onFocused = onResetHideTimer
                         )
-                        // In the main row: a disc's extras are easy to miss behind the more-actions button.
-                        if (uiState.offersDiscTitles) {
-                            ControlButton(
-                                icon = Icons.Default.Album,
-                                contentDescription = stringResource(R.string.player_disc_titles),
-                                onClick = onShowDiscTitles,
-                                downFocusRequester = progressBarFocusRequester,
-                                onUpKey = onHideControls,
-                                onFocused = onResetHideTimer
-                            )
-                        }
-                        AnimatedVisibility(
-                            visible = uiState.showMoreDialog,
-                            enter = slideInHorizontally(
-                                animationSpec = tween(NuvioMotion.tokens.durations.fast),
-                                initialOffsetX = { it / 2 }
-                            ) + fadeIn(animationSpec = tween(NuvioMotion.tokens.durations.fast)),
-                            exit = slideOutHorizontally(
-                                animationSpec = tween(160),
-                                targetOffsetX = { it / 2 }
-                            ) + fadeOut(animationSpec = tween(160))
+                    }
+
+                    if (uiState.chapters.isNotEmpty() && !isLivePlayback) {
+                        ControlButton(
+                            icon = Icons.AutoMirrored.Filled.Toc,
+                            contentDescription = stringResource(R.string.player_chapters),
+                            onClick = onShowChaptersPanel,
+                            upFocusRequester = progressUpTarget,
+                            onDownKey = onHideControls,
+                            onFocused = onResetHideTimer
+                        )
+                    }
+
+                    ControlButton(
+                        icon = Icons.Default.SwapHoriz,
+                        iconPainter = customSourcePainter,
+                        contentDescription = stringResource(R.string.cd_sources),
+                        named = true,
+                        onClick = onShowSourcesPanel,
+                        upFocusRequester = progressUpTarget,
+                        onDownKey = onHideControls,
+                        onFocused = onResetHideTimer
+                    )
+
+                    // In the main row: a disc's extras are easy to miss behind the more-actions button.
+                    if (uiState.discTitles.size > 1 && uiState.internalPlayerEngine != InternalPlayerEngine.MVP_PLAYER) {
+                        ControlButton(
+                            icon = Icons.Default.Album,
+                            contentDescription = stringResource(R.string.player_disc_titles),
+                            onClick = onShowDiscTitles,
+                            upFocusRequester = progressUpTarget,
+                            onDownKey = onHideControls,
+                            onFocused = onResetHideTimer
+                        )
+                    }
+
+                    if (hasEpisodeContext) {
+                        ControlButton(
+                            icon = Icons.AutoMirrored.Filled.List,
+                            iconPainter = customEpisodesPainter,
+                            contentDescription = stringResource(R.string.cd_episodes),
+                            named = true,
+                            onClick = onShowEpisodesPanel,
+                            upFocusRequester = progressUpTarget,
+                            onDownKey = onHideControls,
+                            onFocused = onResetHideTimer
+                        )
+                    }
+
+                    if (onShowPartyPanel != null) {
+                        ControlButton(
+                            icon = Icons.Rounded.Groups,
+                            contentDescription = stringResource(R.string.party_title),
+                            onClick = onShowPartyPanel,
+                            upFocusRequester = progressUpTarget,
+                            onDownKey = onHideControls,
+                            onFocused = onResetHideTimer,
+                            contentColor = if (partyActive) NuvioTheme.colors.Secondary else Color.White
+                        )
+                    }
+
+                    val moreDialogRtl = isRtlLayout()
+                    AnimatedVisibility(
+                        visible = uiState.showMoreDialog,
+                        enter = slideInHorizontally(
+                            animationSpec = tween(NuvioMotion.tokens.durations.fast),
+                            initialOffsetX = { (it / 2).towardEnd(moreDialogRtl) }
+                        ) + fadeIn(animationSpec = tween(NuvioMotion.tokens.durations.fast)),
+                        exit = slideOutHorizontally(
+                            animationSpec = tween(160),
+                            targetOffsetX = { (it / 2).towardEnd(moreDialogRtl) }
+                        ) + fadeOut(animationSpec = tween(160))
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(if (com.nuvio.tv.BuildConfig.STREAMMUX) 12.dp else NuvioTheme.spacing.xs),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.xs),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                        ControlButton(
-                            icon = Icons.Default.Speed,
-                            contentDescription = stringResource(R.string.cd_playback_speed),
-                            onClick = onShowSpeedDialog,
-                            downFocusRequester = progressBarFocusRequester,
-                            onUpKey = onHideControls,
-                            onFocused = onResetHideTimer
-                        )
-                        ControlButton(
-                            icon = Icons.Default.AspectRatio,
-                            iconPainter = customAspectPainter,
-                            contentDescription = stringResource(R.string.cd_aspect_ratio),
-                            onClick = onToggleAspectRatio,
-                            downFocusRequester = progressBarFocusRequester,
-                            onUpKey = onHideControls,
-                            onFocused = onResetHideTimer
-                        )
-                        if (!uiState.isServerStream) {
                             ControlButton(
-                                icon = Icons.AutoMirrored.Filled.OpenInNew,
-                                contentDescription = stringResource(R.string.cd_open_external_player),
-                                onClick = onOpenInExternalPlayer,
-                                downFocusRequester = progressBarFocusRequester,
-                                onUpKey = onHideControls,
+                                icon = Icons.Default.Speed,
+                                contentDescription = stringResource(R.string.cd_playback_speed),
+                                onClick = {
+                                    onShowSpeedDialog()
+                                },
+                                upFocusRequester = progressUpTarget,
+                                onDownKey = onHideControls,
                                 onFocused = onResetHideTimer
                             )
-                        }
-                        ControlButton(
-                            icon = Icons.Default.SwapHoriz,
-                            contentDescription = stringResource(R.string.cd_switch_player_engine),
-                            onClick = requestEngineSwitch,
-                            downFocusRequester = progressBarFocusRequester,
-                            onUpKey = onHideControls,
-                            onFocused = onResetHideTimer
-                        )
+                            ControlButton(
+                                icon = Icons.Default.AspectRatio,
+                                iconPainter = customAspectPainter,
+                                contentDescription = stringResource(R.string.cd_aspect_ratio),
+                                onClick = {
+                                    onToggleAspectRatio()
+                                },
+                                upFocusRequester = progressUpTarget,
+                                onDownKey = onHideControls,
+                                onFocused = onResetHideTimer
+                            )
+                            ControlButton(
+                                icon = Icons.Default.SwapHoriz,
+                                contentDescription = stringResource(R.string.cd_switch_player_engine),
+                                onClick = { showEngineSwitchConfirm = true },
+                                upFocusRequester = progressUpTarget,
+                                onDownKey = onHideControls,
+                                onFocused = onResetHideTimer
+                            )
+                            onOpenInExternalPlayer?.let { openInExternalPlayer ->
+                                ControlButton(
+                                    icon = Icons.AutoMirrored.Filled.OpenInNew,
+                                    contentDescription = stringResource(R.string.cd_open_external_player),
+                                    onClick = openInExternalPlayer,
+                                    upFocusRequester = progressUpTarget,
+                                    onDownKey = onHideControls,
+                                    onFocused = onResetHideTimer
+                                )
+                            }
+                            ControlButton(
+                                icon = Icons.Default.Info,
+                                contentDescription = stringResource(R.string.cd_stream_info),
+                                onClick = {
+                                    onShowStreamInfo()
+                                },
+                                focusRequester = streamInfoFocusRequester,
+                                upFocusRequester = progressUpTarget,
+                                onDownKey = onHideControls,
+                                onFocused = onResetHideTimer
+                            )
                             if (uiState.playbackIssueReportsEnabled) {
                                 ReportControlButton(
                                     reportId = uiState.playbackIssueReportId,
                                     showReportId = reportCodeVisible,
                                     onClick = onReportPlaybackIssue,
-                                    enabled = !uiState.playbackIssueReportStatus.isReportBusyOrDone,
-                                    upFocusRequester = progressBarFocusRequester,
+                                    enabled = uiState.playbackIssueReportStatus != PlaybackIssueReportStatus.Sending &&
+                                        uiState.playbackIssueReportStatus != PlaybackIssueReportStatus.Sent,
+                                    upFocusRequester = progressUpTarget,
                                     onDownKey = onHideControls,
                                     onFocused = onResetHideTimer
                                 )
                             }
-                            }
                         }
-                        ControlButton(
-                            icon = if (uiState.showMoreDialog) Icons.AutoMirrored.Filled.KeyboardArrowLeft else Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                            contentDescription = if (uiState.showMoreDialog) stringResource(R.string.cd_close_more_actions) else stringResource(R.string.cd_more_actions),
-                            onClick = onToggleMoreActions,
-                            downFocusRequester = progressBarFocusRequester,
-                            onUpKey = onHideControls,
-                            onFocused = onResetHideTimer
-                        )
                     }
-                }
-            }
 
-            Spacer(modifier = Modifier.height(NuvioTheme.spacing.xs))
-
-            // Progress bar — always LTR regardless of locale
-            DisposableEffect(Unit) {
-                onDispose { progressBarClearancePx = 0f }
-            }
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .onGloballyPositioned { coordinates ->
-                            val rootHeight = coordinates.findRootCoordinates().size.height
-                            if (rootHeight > 0) {
-                                progressBarClearancePx =
-                                    (rootHeight - coordinates.boundsInRoot().top + subtitleGapPx).coerceAtLeast(0f)
-                            }
-                        }
-                ) {
-                    PlayerControlsProgressBarHost(
-                        viewModel = viewModel,
-                        focusRequester = progressBarFocusRequester,
-                        upFocusRequester = progressBarUpFocusRequester ?: streamInfoFocusRequester,
-                        downFocusRequester = playPauseFocusRequester,
-                        onUpKey = onHideControls,
-                        onFocused = onResetHideTimer,
-                        onClick = onPlayPause
+                    ControlButton(
+                        icon = if (uiState.showMoreDialog) {
+                            Icons.AutoMirrored.Filled.KeyboardArrowLeft
+                        } else {
+                            Icons.AutoMirrored.Filled.KeyboardArrowRight
+                        },
+                        contentDescription = if (uiState.showMoreDialog) stringResource(R.string.cd_close_more_actions) else stringResource(R.string.cd_more_actions),
+                        onClick = onToggleMoreActions,
+                        upFocusRequester = progressUpTarget,
+                        onDownKey = onHideControls,
+                        onFocused = onResetHideTimer
                     )
                 }
-            }
 
-            val edgeGap = if (bandDp != null && letterboxActive && belowBarHeightPx > 0) {
-                (bandDp - with(density) { belowBarHeightPx.toDp() } - 48.dp).coerceAtLeast(NuvioTheme.spacing.xs)
-            } else {
-                NuvioTheme.spacing.xs
-            }
-
-            // Report where the Skip button's bottom should sit so it clears the scrubber
-            // and aligns with the title-block bottom (title hides while skipping). Stack
-            // from the screen bottom: 48dp column pad + below-bar block + edgeGap + the
-            // 20dp scrubber + the xs spacer above it. Only report once measured, so the
-            // first frame keeps PlayerScreen's safe default instead of a too-low value.
-            if (belowBarHeightPx > 0) {
-                val skipAnchor = 48.dp + with(density) { belowBarHeightPx.toDp() } +
-                    edgeGap + 20.dp + NuvioTheme.spacing.xs
-                LaunchedEffect(skipAnchor) { onSkipAnchorChanged(skipAnchor) }
-            }
-            Spacer(modifier = Modifier.height(edgeGap))
-
-            Column(modifier = Modifier.onSizeChanged { belowBarHeightPx = it.height }) {
-            PlayerControlsTimeTextHost(viewModel = viewModel)
-
-            Spacer(modifier = Modifier.height(NuvioTheme.spacing.sm))
-
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.sm),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    val canPause = uiState.isPlaying || uiState.isExoBufferingWithPlayIntent
-                    PillControlButton(
-                        icon = if (canPause) Icons.Default.Pause else Icons.Default.PlayArrow,
-                        iconPainter = if (canPause) customPausePainter else customPlayPainter,
-                        label = if (canPause) stringResource(R.string.player_pill_pause) else stringResource(R.string.player_pill_play),
-                        onClick = onPlayPause,
-                        focusRequester = playPauseFocusRequester,
-                        upFocusRequester = progressBarFocusRequester,
-                        onDownKey = onHideControls,
-                        onFocused = onResetHideTimer
-                    )
-                    PillControlButton(
-                        icon = Icons.Default.RestartAlt,
-                        label = stringResource(R.string.player_pill_restart),
-                        onClick = { onSeekTo(0L); if (!canPause) onPlayPause() },
-                        upFocusRequester = progressBarFocusRequester,
-                        onDownKey = onHideControls,
-                        onFocused = onResetHideTimer
-                    )
-                    if (hasEpisodeContext) {
-                    PillControlButton(
-                        icon = Icons.AutoMirrored.Filled.List,
-                        iconPainter = customEpisodesPainter,
-                        label = stringResource(R.string.player_pill_episodes),
-                        onClick = onShowEpisodesPanel,
-                        upFocusRequester = progressBarFocusRequester,
-                        onDownKey = onHideControls,
-                        onFocused = onResetHideTimer
-                    )
-                    }
-                    if (uiState.chapters.isNotEmpty()) {
-                    PillControlButton(
-                        icon = Icons.Default.Bookmarks,
-                        label = stringResource(R.string.player_chapters),
-                        onClick = onShowChaptersPanel,
-                        upFocusRequester = progressBarFocusRequester,
-                        onDownKey = onHideControls,
-                        onFocused = onResetHideTimer
-                    )
-                    }
-                    if (showNextEpisodeButton) {
-                    PillControlButton(
-                        icon = Icons.Default.SkipNext,
-                        label = stringResource(R.string.player_pill_next_episode),
-                        onClick = onPlayNextEpisode,
-                        upFocusRequester = progressBarFocusRequester,
-                        onDownKey = onHideControls,
-                        onFocused = onResetHideTimer
-                    )
-                    }
-                }
+                // Right side - Time display only
+                if (!com.nuvio.tv.BuildConfig.STREAMMUX || isLivePlayback) PlayerControlsTimeTextHost(viewModel = viewModel)
             }
             }
         }
     }
-}
 
-@Composable
-private fun EngineSwitchConfirmDialog(
-    switchingToMpv: Boolean,
-    onConfirm: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    val confirmFocusRequester = remember { FocusRequester() }
-    LaunchedEffect(Unit) {
-        runCatching { confirmFocusRequester.requestFocus() }
-    }
-    val targetEngine = stringResource(
-        if (switchingToMpv) R.string.playback_engine_mvplayer else R.string.playback_engine_exoplayer
-    )
-    NuvioDialog(
-        onDismiss = onDismiss,
-        title = stringResource(R.string.player_engine_switch_title, targetEngine),
-        subtitle = stringResource(R.string.player_engine_switch_message)
-    ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.sm)) {
-            DialogButton(
-                text = stringResource(R.string.action_switch),
-                onClick = onConfirm,
-                isPrimary = true,
-                modifier = Modifier.focusRequester(confirmFocusRequester)
-            )
-            DialogButton(
-                text = stringResource(R.string.action_cancel),
-                onClick = onDismiss,
-                isPrimary = false
-            )
+    if (showEngineSwitchConfirm) {
+        val targetEngine = if (uiState.internalPlayerEngine == InternalPlayerEngine.MVP_PLAYER) {
+            R.string.playback_engine_exoplayer
+        } else {
+            R.string.playback_engine_mvplayer
         }
+        ConfirmDialog(
+            title = stringResource(R.string.player_engine_switch_title, stringResource(targetEngine)),
+            message = stringResource(R.string.player_engine_switch_message),
+            confirmLabel = stringResource(R.string.action_switch),
+            onConfirm = {
+                showEngineSwitchConfirm = false
+                onSwitchPlayerEngine()
+            },
+            onDismiss = { showEngineSwitchConfirm = false }
+        )
     }
 }
 
-/** A tap moves 10 s; a key repeat means the key is held and the cursor glides. */
-private fun scrubEvent(event: KeyEvent, forward: Boolean): PlayerEvent =
-    if (event.repeatCount == 0) PlayerEvent.OnPreviewSeekBy(PlayerScrubRates.tapDeltaMs(forward))
-    else PlayerEvent.OnScrubHold(forward, event.downTime, event.eventTime)
-
 @Composable
-internal fun PlayerControlsProgressBarHost(
+private fun PlayerControlsProgressBarHost(
     viewModel: PlayerViewModel,
+    chapters: List<PlayerChapter>,
+    showChapterTitle: Boolean,
     focusRequester: FocusRequester,
     upFocusRequester: FocusRequester? = null,
     downFocusRequester: FocusRequester? = null,
     onUpKey: (() -> Unit)? = null,
     onFocused: (() -> Unit)? = null,
     onClick: (() -> Unit)? = null,
-    warming: Boolean = false
+    paused: Boolean = false
 ) {
     val playbackTimeline by viewModel.playbackTimeline.collectAsState()
-    val gliding = ScrubGlide.active
-    val chapterFractions = rememberChapterFractions(viewModel, playbackTimeline.duration)
 
+    if (showChapterTitle) {
+        ChapterTitle(chapters = chapters, positionMs = playbackTimeline.currentPosition)
+    }
     ProgressBar(
-        currentPosition = if (gliding) ScrubGlide.positionMs else playbackTimeline.currentPosition,
-        playbackPosition = playbackTimeline.playbackPosition,
+        chapters = chapters,
+        currentPosition = playbackTimeline.currentPosition,
         duration = playbackTimeline.duration,
         onSeekPreview = { delta ->
             viewModel.onEvent(PlayerEvent.OnPreviewSeekBy(delta))
@@ -4292,44 +3436,36 @@ internal fun PlayerControlsProgressBarHost(
         onSeekCommit = {
             viewModel.onEvent(PlayerEvent.OnCommitPreviewSeek)
         },
-        onScrubHold = { forward, downTime, eventTime ->
-            viewModel.onEvent(PlayerEvent.OnScrubHold(forward, downTime, eventTime))
-        },
-        gliding = gliding,
         focusRequester = focusRequester,
         upFocusRequester = upFocusRequester,
         downFocusRequester = downFocusRequester,
         onUpKey = onUpKey,
         onFocused = onFocused,
         onClick = onClick,
-        bufferedPosition = playbackTimeline.bufferedPosition,
-        chapterFractions = chapterFractions,
-        warming = warming
+        bufferedPosition = playbackTimeline.bufferedPosition
+    )
+    if (com.nuvio.tv.BuildConfig.STREAMMUX) stream.streammux.tv.look.PlayerTimes(
+        formatTime(playbackTimeline.currentPosition),
+        "-" + formatTime((playbackTimeline.duration - playbackTimeline.currentPosition).coerceAtLeast(0L)),
+        if (playbackTimeline.duration > 0) (playbackTimeline.currentPosition.toFloat() / playbackTimeline.duration).coerceIn(0f, 1f) else 0f,
+        paused
     )
 }
 
 @Composable
-internal fun PlayerControlsTimeTextHost(viewModel: PlayerViewModel) {
+private fun PlayerControlsTimeTextHost(viewModel: PlayerViewModel) {
     val playbackTimeline by viewModel.playbackTimeline.collectAsState()
-    val shownPosition = if (ScrubGlide.active) ScrubGlide.positionMs else playbackTimeline.currentPosition
-    val remainingMs = (playbackTimeline.duration - shownPosition).coerceAtLeast(0L)
-
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = formatSeekTime(shownPosition),
-            style = MaterialTheme.typography.bodyMedium,
-            color = Color.White.copy(alpha = 0.9f)
-        )
-        Text(
-            text = "-" + formatSeekTime(remainingMs),
-            style = MaterialTheme.typography.bodyMedium,
-            color = Color.White.copy(alpha = 0.9f)
-        )
+    val timeText = if (playbackTimeline.isLive) {
+        stringResource(R.string.player_live_watched, formatTime(playbackTimeline.watchedDurationMs))
+    } else {
+        "${formatTime(playbackTimeline.currentPosition)} / ${formatTime(playbackTimeline.duration)}"
     }
+
+    Text(
+        text = timeText,
+        style = MaterialTheme.typography.bodyMedium,
+        color = Color.White.copy(alpha = 0.9f)
+    )
 }
 
 @Composable
@@ -4366,7 +3502,7 @@ private fun ReportControlButton(
                 color = Color.White,
                 maxLines = 1,
                 modifier = Modifier
-                    .arcSurface(SurfaceKind.PLAIN, RoundedCornerShape(5.dp), Color.Black.copy(alpha = 0.78f))
+                    .background(Color.Black.copy(alpha = 0.78f), RoundedCornerShape(5.dp))
                     .padding(horizontal = 8.dp, vertical = 3.dp)
             )
         }
@@ -4374,66 +3510,7 @@ private fun ReportControlButton(
 }
 
 @Composable
-internal fun PillControlButton(
-    icon: ImageVector,
-    iconPainter: Painter? = null,
-    label: String,
-    onClick: () -> Unit,
-    focusRequester: FocusRequester? = null,
-    upFocusRequester: FocusRequester? = null,
-    onDownKey: (() -> Unit)? = null,
-    onFocused: (() -> Unit)? = null,
-    modifier: Modifier = Modifier,
-    labelMaxLines: Int = Int.MAX_VALUE
-) {
-    val isV2 = LocalV2Appearance.current != null
-    Button(
-        onClick = onClick,
-        modifier = modifier
-            .nuvioControlSurface(RoundedCornerShape(50))
-            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
-            .then(
-                if (upFocusRequester != null) Modifier.focusProperties { up = upFocusRequester }
-                else Modifier
-            )
-            .onPreviewKeyEvent { keyEvent ->
-                if (keyEvent.nativeKeyEvent.action != KeyEvent.ACTION_DOWN) {
-                    false
-                } else when (keyEvent.nativeKeyEvent.keyCode) {
-                    KeyEvent.KEYCODE_DPAD_UP -> {
-                        if (upFocusRequester != null) {
-                            try { upFocusRequester.requestFocus() } catch (_: Exception) {}
-                            true
-                        } else false
-                    }
-                    KeyEvent.KEYCODE_DPAD_DOWN -> {
-                        if (onDownKey != null) { onDownKey.invoke(); true } else false
-                    }
-                    else -> false
-                }
-            }
-            .onFocusChanged { if (it.isFocused) onFocused?.invoke() },
-        colors = ButtonDefaults.colors(
-            containerColor = if (isV2) Color.Transparent else Color.White.copy(alpha = 0.14f),
-            focusedContainerColor = if (isV2) Color.Transparent else Color.White,
-            contentColor = Color.White,
-            focusedContentColor = if (isV2) Color.White else Color.Black
-        ),
-        scale = if (isV2) ButtonDefaults.scale(focusedScale = 1f) else ButtonDefaults.scale(),
-        shape = ButtonDefaults.shape(shape = RoundedCornerShape(50))
-    ) {
-        if (iconPainter != null) {
-            Icon(painter = iconPainter, contentDescription = null, modifier = Modifier.size(18.dp))
-        } else {
-            Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(18.dp))
-        }
-        Spacer(modifier = Modifier.width(8.dp))
-        Text(text = label, style = MaterialTheme.typography.labelLarge, maxLines = labelMaxLines, overflow = TextOverflow.Ellipsis)
-    }
-}
-
-@Composable
-internal fun ControlButton(
+private fun ControlButton(
     icon: ImageVector,
     iconPainter: Painter? = null,
     contentDescription: String,
@@ -4442,63 +3519,70 @@ internal fun ControlButton(
     focusRequester: FocusRequester? = null,
     upFocusRequester: FocusRequester? = null,
     enabled: Boolean = true,
-    downFocusRequester: FocusRequester? = null,
-    onUpKey: (() -> Unit)? = null,
     onDownKey: (() -> Unit)? = null,
+    onUpKey: (() -> Unit)? = null,
+    /** Written out instead of drawn, for the actions a drawing does not explain. */
+    named: Boolean = false,
     onFocused: (() -> Unit)? = null,
-    modifier: Modifier = Modifier
+    contentColor: Color = Color.White
 ) {
-    var isFocused by remember { mutableStateOf(false) }
-
-    IconButton(
-        onClick = onClick,
-        onLongClick = onLongClick,
-        enabled = enabled,
-        modifier = modifier
-            .size(NuvioTheme.spacing.xxxl)
-            .then(with(com.nuvio.tv.ui.v2.components.ObsidianGlass) { Modifier.originalButtonRing(CircleShape) })
+    val keys = Modifier
             .then(
                 if (focusRequester != null) Modifier.focusRequester(focusRequester)
                 else Modifier
             )
             .then(
-                if (upFocusRequester != null || downFocusRequester != null) {
-                    Modifier.focusProperties {
-                        upFocusRequester?.let { up = it }
-                        downFocusRequester?.let { down = it }
-                    }
+                if (upFocusRequester != null) {
+                    Modifier.focusProperties { up = upFocusRequester }
                 } else {
                     Modifier
                 }
             )
             .onPreviewKeyEvent { keyEvent ->
-                if (keyEvent.nativeKeyEvent.action != KeyEvent.ACTION_DOWN) {
+                if (
+                    upFocusRequester != null &&
+                    keyEvent.nativeKeyEvent.action == KeyEvent.ACTION_DOWN &&
+                    keyEvent.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_UP
+                ) {
+                    try {
+                        upFocusRequester.requestFocus()
+                    } catch (_: Exception) {}
+                    true
+                } else if (
+                    onDownKey != null &&
+                    keyEvent.nativeKeyEvent.action == KeyEvent.ACTION_DOWN &&
+                    keyEvent.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_DOWN
+                ) {
+                    onDownKey.invoke()
+                    true
+                } else if (
+                    onUpKey != null &&
+                    keyEvent.nativeKeyEvent.action == KeyEvent.ACTION_DOWN &&
+                    keyEvent.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_UP
+                ) {
+                    onUpKey.invoke()
+                    true
+                } else {
                     false
-                } else when (keyEvent.nativeKeyEvent.keyCode) {
-                    KeyEvent.KEYCODE_DPAD_UP -> {
-                        if (upFocusRequester != null) {
-                            try { upFocusRequester.requestFocus() } catch (_: Exception) {}
-                            true
-                        } else if (onUpKey != null) { onUpKey.invoke(); true } else false
-                    }
-                    KeyEvent.KEYCODE_DPAD_DOWN -> {
-                        if (downFocusRequester != null) {
-                            try { downFocusRequester.requestFocus() } catch (_: Exception) {}
-                            true
-                        } else if (onDownKey != null) { onDownKey.invoke(); true } else false
-                    }
-                    else -> false
                 }
             }
             .onFocusChanged {
-                isFocused = it.isFocused
                 if (it.isFocused) onFocused?.invoke()
-            },
+            }
+    if (com.nuvio.tv.BuildConfig.STREAMMUX && named) return stream.streammux.tv.look.Pill(onClick, keys, rest = Color.White.copy(alpha = .13f)) {
+        Text(contentDescription, style = stream.streammux.tv.look.Type.style(12.5f, 16f, androidx.compose.ui.text.font.FontWeight.SemiBold), maxLines = 1)
+    }
+    IconButton(
+        onClick = onClick,
+        onLongClick = onLongClick,
+        enabled = enabled,
+        modifier = Modifier.size(if (com.nuvio.tv.BuildConfig.STREAMMUX) stream.streammux.tv.look.Gauge.Control else NuvioTheme.spacing.xxxl).then(keys),
+        scale = if (com.nuvio.tv.BuildConfig.STREAMMUX) IconButtonDefaults.scale(focusedScale = 1f) else IconButtonDefaults.scale(),
         colors = IconButtonDefaults.colors(
-            containerColor = Color.Transparent,
-            focusedContainerColor = com.nuvio.tv.ui.v2.components.arcFilmControlFocusFill(Color.White),
-            contentColor = Color.White,
-            focusedContentColor = com.nuvio.tv.ui.v2.components.arcControlFocusContent(Color.Black)
+            containerColor = if (com.nuvio.tv.BuildConfig.STREAMMUX) Color.White.copy(alpha = .13f) else Color.Transparent,
+            focusedContainerColor = Color.White,
+            contentColor = contentColor,
+            focusedContentColor = Color.Black
         ),
         shape = IconButtonDefaults.shape(shape = CircleShape)
     ) {
@@ -4506,13 +3590,13 @@ internal fun ControlButton(
             Icon(
                 painter = iconPainter,
                 contentDescription = contentDescription,
-                modifier = Modifier.size(NuvioTheme.spacing.xl)
+                modifier = Modifier.size(if (com.nuvio.tv.BuildConfig.STREAMMUX) 17.dp else NuvioTheme.spacing.xl)
             )
         } else {
             Icon(
                 imageVector = icon,
                 contentDescription = contentDescription,
-                modifier = Modifier.size(28.dp)
+                modifier = Modifier.size(if (com.nuvio.tv.BuildConfig.STREAMMUX) 19.dp else 28.dp)
             )
         }
     }
@@ -4524,8 +3608,6 @@ private fun ProgressBar(
     duration: Long,
     onSeekPreview: (Long) -> Unit,
     onSeekCommit: () -> Unit,
-    onScrubHold: (forward: Boolean, downTime: Long, eventTime: Long) -> Unit = { _, _, _ -> },
-    gliding: Boolean = false,
     focusRequester: FocusRequester? = null,
     upFocusRequester: FocusRequester? = null,
     downFocusRequester: FocusRequester? = null,
@@ -4534,24 +3616,18 @@ private fun ProgressBar(
     onClick: (() -> Unit)? = null,
     /** Position (ms) up to which content is buffered. Pass 0 to skip the overlay. */
     bufferedPosition: Long = 0L,
-    playbackPosition: Long = currentPosition,
-    chapterFractions: List<Float> = emptyList(),
-    warming: Boolean = false
+    /** Each chapter after the first gets a mark where it starts. */
+    chapters: List<PlayerChapter> = emptyList()
 ) {
-    val v2ProgressBrush = if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) {
-        com.nuvio.tv.ui.theme.createThemeBrush(com.nuvio.tv.ui.v2.appearance.v2AccentColors())
-    } else androidx.compose.ui.graphics.SolidColor(Color.White)
-    val geometry = PlaybackTimelineGeometry.from(playbackPosition, currentPosition, bufferedPosition, duration)
-    val progress = geometry.played
-    val bufferedProgress = geometry.buffered
-    // A glide moves every frame on its own; a tap or the landing after a glide eases in.
-    val animatedPreview by animateFloatAsState(
-        targetValue = geometry.preview,
-        animationSpec = if (gliding) snap() else tween(150, easing = FastOutSlowInEasing),
-        label = "seekPreview"
-    )
-    val previewFraction = if (gliding) geometry.preview else animatedPreview
+    val accentBrush = NuvioTheme.palette.accentBrush()
     val seekBarLabel = stringResource(R.string.cd_seek_bar)
+    val progress = if (duration > 0) {
+        (currentPosition.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
+    } else 0f
+
+    val bufferedProgress = if (duration > 0 && bufferedPosition > currentPosition) {
+        (bufferedPosition.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
+    } else 0f
 
     val animatedProgress by animateFloatAsState(
         targetValue = progress,
@@ -4560,16 +3636,15 @@ private fun ProgressBar(
     )
     val animatedBufferedProgress by animateFloatAsState(
         targetValue = bufferedProgress,
-        animationSpec = tween(100),
+        animationSpec = tween(200),
         label = "bufferedProgress"
     )
     var isFocused by remember { mutableStateOf(false) }
 
-    BoxWithConstraints(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(20.dp)
-            .onGloballyPositioned { if (!warming) SeekBarAnchor.bounds = it.boundsInRoot() }
+            .height(NuvioTheme.spacing.md)
             .then(
                 if (focusRequester != null) Modifier.focusRequester(focusRequester)
                 else Modifier
@@ -4588,7 +3663,7 @@ private fun ProgressBar(
                 isFocused = it.isFocused
                 if (it.isFocused) onFocused?.invoke()
             }
-            .focusable(enabled = !warming)
+            .focusable()
             .semantics {
                 contentDescription = seekBarLabel
                 progressBarRangeInfo = ProgressBarRangeInfo(progress, 0f..1f)
@@ -4617,8 +3692,8 @@ private fun ProgressBar(
                         KeyEvent.KEYCODE_ENTER,
                         KeyEvent.KEYCODE_NUMPAD_ENTER -> {
                             if (onClick != null) {
-                                // Holding OK must not toggle on every repeat.
-                                if (PauseOnTimeline.firstPress(keyEvent.nativeKeyEvent.action, keyEvent.nativeKeyEvent.repeatCount)) onClick()
+                                // Ignore key-repeat so holding OK doesn't toggle repeatedly.
+                                if (keyEvent.nativeKeyEvent.repeatCount == 0) onClick()
                                 true
                             } else {
                                 false
@@ -4649,15 +3724,22 @@ private fun ProgressBar(
                                 false
                             }
                         }
-                        // A tap moves 10 s, a held key glides, as on the hidden-controls path.
-                        KeyEvent.KEYCODE_DPAD_LEFT,
+                        KeyEvent.KEYCODE_DPAD_LEFT -> {
+                            onSeekPreview(
+                                PlayerScrubRates.deltaMsForKeyRepeat(
+                                    repeatCount = keyEvent.nativeKeyEvent.repeatCount,
+                                    forward = false
+                                )
+                            )
+                            true
+                        }
                         KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                            val forward = keyEvent.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT
-                            if (keyEvent.nativeKeyEvent.repeatCount == 0) {
-                                onSeekPreview(PlayerScrubRates.tapDeltaMs(forward))
-                            } else {
-                                onScrubHold(forward, keyEvent.nativeKeyEvent.downTime, keyEvent.nativeKeyEvent.eventTime)
-                            }
+                            onSeekPreview(
+                                PlayerScrubRates.deltaMsForKeyRepeat(
+                                    repeatCount = keyEvent.nativeKeyEvent.repeatCount,
+                                    forward = true
+                                )
+                            )
                             true
                         }
                         else -> false
@@ -4665,124 +3747,100 @@ private fun ProgressBar(
                 } else {
                     false
                 }
-            }
+            },
+        contentAlignment = Alignment.Center
     ) {
-        val trackWidth = maxWidth
-        val trackHeight by animateDpAsState(
-            targetValue = if (isFocused) 8.dp else 4.dp,
-            animationSpec = tween(160),
-            label = "trackHeight"
-        )
         Box(
             modifier = Modifier
-                .align(Alignment.CenterStart)
                 .fillMaxWidth()
-                .height(trackHeight)
-                .clip(RoundedCornerShape(50))
-                .background(Color.White.copy(alpha = if (isFocused) 0.24f else 0.18f))
-                // Neutral buffer tint remains distinct from both the dim track and themed played fill.
+                .height(if (com.nuvio.tv.BuildConfig.STREAMMUX) (if (isFocused) 9.dp else 6.dp) else if (isFocused) NuvioTheme.spacing.md else NuvioTheme.spacing.sm)
+                .clip(RoundedCornerShape(3.dp))
+                .background(
+                    if (com.nuvio.tv.BuildConfig.STREAMMUX) Color.White.copy(alpha = .20f)
+                    else if (isFocused) Color.White.copy(alpha = 0.45f)
+                    else Color.White.copy(alpha = 0.3f)
+                )
                 .playerProgressFill(
                     progress = { animatedProgress },
                     bufferedProgress = { animatedBufferedProgress },
-                    bufferedColor = Color.White,
-                    playedBrush = v2ProgressBrush
+                    bufferedColor = NuvioTheme.colors.Secondary,
+                    playedBrush = if (com.nuvio.tv.BuildConfig.STREAMMUX) androidx.compose.ui.graphics.SolidColor(Color.White.copy(alpha = if (isFocused) .95f else .62f)) else accentBrush
                 )
-                .chapterGaps(chapterFractions)
-        ) {
-        // A lighter fill between playback and the seek cursor shows how far the seek goes.
-        if (geometry.isPreviewing) {
-            val rewinding = previewFraction < animatedProgress
-            Box(
-                modifier = Modifier
-                    .fillMaxHeight()
-                    .offset(x = trackWidth * minOf(animatedProgress, previewFraction))
-                    .width(trackWidth * abs(previewFraction - animatedProgress))
-                    .then(
-                        if (rewinding) Modifier.background(Color.Black.copy(alpha = 0.45f))
-                        else Modifier.background(v2ProgressBrush, alpha = 0.45f)
-                    )
-            )
-        }
-        }
-        if (geometry.hasDuration) {
-            val markerSize = if (isFocused && !geometry.isPreviewing) 12.dp else 8.dp
-            Box(
-                modifier = Modifier.align(Alignment.CenterStart)
-                    .offset {
-                        val track = trackWidth.toPx()
-                        val marker = markerSize.toPx()
-                        IntOffset(
-                            (track * animatedProgress - marker / 2).coerceIn(0f, (track - marker).coerceAtLeast(0f)).roundToInt(),
-                            0
-                        )
-                    }
-                    .size(markerSize).clip(CircleShape).background(Color.White)
-            )
-            if (geometry.isPreviewing) {
-                // A hollow seek cursor leaves the solid marker at actual playback.
-                Box(
-                    modifier = Modifier.align(Alignment.CenterStart)
-                        .offset {
-                            val track = trackWidth.toPx()
-                            val cursor = 12.dp.toPx()
-                            IntOffset(
-                                (track * previewFraction - cursor / 2).coerceIn(0f, (track - cursor).coerceAtLeast(0f)).roundToInt(),
-                                0
+                // Chapter marks, drawn over the fill.
+                .drawBehind {
+                    if (chapters.isNotEmpty() && duration > 0) {
+                        val markWidth = 2.dp.toPx()
+                        chapters.forEach { chapter ->
+                            val fraction = chapter.startMs.toFloat() / duration.toFloat()
+                            if (fraction <= 0f || fraction >= 1f) return@forEach
+                            drawRect(
+                                color = Color.Black.copy(alpha = 0.6f),
+                                topLeft = Offset(size.width * fraction - markWidth / 2f, 0f),
+                                size = Size(markWidth, size.height)
                             )
                         }
-                        .size(12.dp).border(2.dp, Color.White, CircleShape)
-                )
-            }
-        }
+                    }
+                }
+        )
     }
+}
+
+/** The name of the chapter at [positionMs], or "Chapter N" when the file gives it none. */
+@Composable
+private fun ChapterTitle(chapters: List<PlayerChapter>, positionMs: Long) {
+    val index = PlayerChapters.indexAt(chapters, positionMs)
+    if (index < 0) return
+    Text(
+        text = chapters[index].title ?: stringResource(R.string.player_chapter_number, index + 1),
+        style = MaterialTheme.typography.bodyMedium,
+        color = Color.White.copy(alpha = 0.9f),
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.padding(bottom = NuvioTheme.spacing.xs)
+    )
 }
 
 @Composable
 private fun SeekOverlay(
     currentPosition: Long,
     duration: Long,
-    playbackPosition: Long = currentPosition,
     bufferedPosition: Long = 0L,
-    gliding: Boolean = false,
-    chapterFractions: List<Float> = emptyList(),
-    chapterText: String? = null
+    chapters: List<PlayerChapter> = emptyList(),
+    showChapterTitle: Boolean = true
 ) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = NuvioTheme.spacing.xxl, vertical = NuvioTheme.spacing.xl)
+            .then(
+                if (com.nuvio.tv.BuildConfig.STREAMMUX) with(stream.streammux.tv.look.SeekBarPlace) { Modifier.seekBar() }
+                else Modifier.padding(horizontal = NuvioTheme.spacing.xxl, vertical = NuvioTheme.spacing.xl)
+            )
     ) {
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            if (showChapterTitle) {
+                ChapterTitle(chapters = chapters, positionMs = currentPosition)
+            }
             ProgressBar(
                 currentPosition = currentPosition,
                 duration = duration,
                 onSeekPreview = {},
                 onSeekCommit = {},
-                gliding = gliding,
-                playbackPosition = playbackPosition,
                 bufferedPosition = bufferedPosition,
-                chapterFractions = chapterFractions
+                chapters = chapters
             )
 
-            Spacer(modifier = Modifier.height(NuvioTheme.spacing.md))
+            if (com.nuvio.tv.BuildConfig.STREAMMUX) stream.streammux.tv.look.PlayerTimes(
+                formatTime(currentPosition), "-" + formatTime((duration - currentPosition).coerceAtLeast(0L)),
+                if (duration > 0) (currentPosition.toFloat() / duration).coerceIn(0f, 1f) else 0f, paused = false
+            ) else Spacer(modifier = Modifier.height(NuvioTheme.spacing.md))
 
-            Row(
+            if (!com.nuvio.tv.BuildConfig.STREAMMUX) Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md, Alignment.End),
+                horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (chapterText != null) {
-                    Text(
-                        text = chapterText,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = Color.White.copy(alpha = 0.9f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
                 Text(
-                    text = "${formatSeekTime(currentPosition)} / ${formatSeekTime(duration)}",
+                    text = "${formatTime(currentPosition)} / ${formatTime(duration)}",
                     style = MaterialTheme.typography.bodyMedium,
                     color = Color.White.copy(alpha = 0.9f)
                 )
@@ -4792,18 +3850,19 @@ private fun SeekOverlay(
 }
 
 @Composable
-private fun SeekOverlayHost(viewModel: PlayerViewModel) {
+private fun SeekOverlayHost(
+    viewModel: PlayerViewModel,
+    chapters: List<PlayerChapter>,
+    showChapterTitle: Boolean
+) {
     val playbackTimeline by viewModel.playbackTimeline.collectAsState()
-    val gliding = ScrubGlide.active
 
     SeekOverlay(
-        currentPosition = if (gliding) ScrubGlide.positionMs else playbackTimeline.currentPosition,
-        playbackPosition = playbackTimeline.playbackPosition,
+        currentPosition = playbackTimeline.currentPosition,
         duration = playbackTimeline.duration,
         bufferedPosition = playbackTimeline.bufferedPosition,
-        gliding = gliding,
-        chapterFractions = rememberChapterFractions(viewModel, playbackTimeline.duration),
-        chapterText = rememberSeekChapter(viewModel)?.takeUnless { SeekThumbnailOverlay.visible }?.let { chapterLabel(it) }
+        chapters = chapters,
+        showChapterTitle = showChapterTitle
     )
 }
 
@@ -4811,7 +3870,8 @@ private fun SeekOverlayHost(viewModel: PlayerViewModel) {
 private fun PlayerClockOverlay(
     currentPosition: Long,
     duration: Long,
-    playbackSpeed: Float
+    playbackSpeed: Float,
+    isLive: Boolean = false
 ) {
     var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
     val context = LocalContext.current
@@ -4835,7 +3895,6 @@ private fun PlayerClockOverlay(
         "--:--"
     }
 
-    val clockShadow = playerClockShadow(LocalDensity.current.density)
     Column(
         modifier = Modifier
             .padding(horizontal = NuvioTheme.spacing.xxs, vertical = NuvioTheme.spacing.xxs),
@@ -4844,21 +3903,18 @@ private fun PlayerClockOverlay(
         Text(
             text = timeFormatter.format(Date(nowMs)),
             style = MaterialTheme.typography.bodyMedium.copy(
-                fontSize = PLAYER_CLOCK_FONT_SIZE,
-                fontWeight = FontWeight.SemiBold,
-                shadow = clockShadow
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold
             ),
             color = Color.White.copy(alpha = 0.96f)
         )
-        Text(
-            text = stringResource(R.string.player_ends_at, endTimeText),
-            style = MaterialTheme.typography.bodyMedium.copy(
-                fontSize = PLAYER_ENDS_AT_FONT_SIZE,
-                fontWeight = FontWeight.Medium,
-                shadow = clockShadow
-            ),
-            color = Color.White.copy(alpha = PLAYER_ENDS_AT_ALPHA)
-        )
+        if (!isLive) {
+            Text(
+                text = stringResource(R.string.player_ends_at, endTimeText),
+                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 10.sp),
+                color = Color.White.copy(alpha = 0.78f)
+            )
+        }
     }
 }
 
@@ -4869,7 +3925,8 @@ private fun PlayerClockOverlayHost(viewModel: PlayerViewModel, playbackSpeed: Fl
     PlayerClockOverlay(
         currentPosition = playbackTimeline.currentPosition,
         duration = playbackTimeline.duration,
-        playbackSpeed = playbackSpeed
+        playbackSpeed = playbackSpeed,
+        isLive = playbackTimeline.isLive
     )
 }
 
@@ -4904,69 +3961,17 @@ private fun SubtitleTimingDialogHost(
     )
 }
 
-private const val REMOTE_BUTTON_BANNER_MS = 1_800L
-
-/** A fresh instance per press, so the same text shown twice restarts its timer. */
-private class RemoteButtonBanner(val text: String)
-
-/** The button whose key-down ran a job; its repeats and release belong to that job, whatever opens meanwhile. */
-private class RemoteKeyClaim {
-    private var keyCode = KeyEvent.KEYCODE_UNKNOWN
-    private var binding: RemoteButtonBinding? = null
-
-    fun claim(keyCode: Int, binding: RemoteButtonBinding) {
-        this.keyCode = keyCode
-        this.binding = binding
-    }
-
-    fun bindingFor(keyCode: Int): RemoteButtonBinding? = binding?.takeIf { keyCode == this.keyCode }
-
-    fun release() {
-        keyCode = KeyEvent.KEYCODE_UNKNOWN
-        binding = null
-    }
-}
-
-private fun remoteLanguageMatches(trackLanguage: String?, wanted: String): Boolean {
-    val track = trackLanguage?.lowercase()?.takeIf { it.isNotBlank() } ?: return false
-    val want = wanted.lowercase().takeIf { it.length >= 2 } ?: return false
-    return track == want || track.substringBefore('-') == want.substringBefore('-') ||
-        track.take(2) == want.take(2)
-}
-
-private fun TrackInfo.remoteLabel(): String = buildString {
-    append(name.ifBlank { language.orEmpty() })
-    val details = listOfNotNull(
-        codec?.takeIf { it.isNotBlank() },
-        channelCount?.let { if (it > 2) "${it - 1}.1" else if (it == 2) "2.0" else null }
-    )
-    if (details.isNotEmpty() && name.isNotBlank()) append(" · ").append(details.joinToString(" "))
-}
-
-@Composable
-private fun RemoteButtonBannerPill(text: String) {
-    Box(
-        modifier = Modifier.arcSurface(SurfaceKind.PLAIN, RoundedCornerShape(NuvioTheme.spacing.xl), Color.Black.copy(alpha = 0.85f))
-            .padding(horizontal = 20.dp, vertical = NuvioTheme.spacing.md)
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.titleMedium.copy(
-                fontSize = 18.sp,
-                fontWeight = FontWeight.SemiBold
-            ),
-            color = Color.White
-        )
-    }
-}
-
 @Composable
 private fun AspectRatioIndicator(text: String) {
     val customAspectPainter = rememberRawSvgPainter(R.raw.ic_player_aspect_ratio)
 
     // Floating pill indicator for aspect ratio changes
     Row(
-        modifier = Modifier.arcSurface(SurfaceKind.PLAIN, RoundedCornerShape(NuvioTheme.spacing.xl), Color.Black.copy(alpha = 0.85f))
+        modifier = Modifier
+            .background(
+                color = Color.Black.copy(alpha = 0.85f),
+                shape = RoundedCornerShape(NuvioTheme.spacing.xl)
+            )
             .padding(horizontal = 20.dp, vertical = NuvioTheme.spacing.md),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically
@@ -5006,7 +4011,11 @@ private fun AspectRatioIndicator(text: String) {
 @Composable
 private fun StreamSourceIndicator(text: String) {
     Row(
-        modifier = Modifier.arcSurface(SurfaceKind.PLAIN, RoundedCornerShape(20.dp), Color.Black.copy(alpha = 0.82f))
+        modifier = Modifier
+            .background(
+                color = Color.Black.copy(alpha = 0.82f),
+                shape = RoundedCornerShape(20.dp)
+            )
             .padding(horizontal = 14.dp, vertical = NuvioTheme.spacing.sm),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -5028,7 +4037,7 @@ private fun PlayerEngineSwitchIndicator(
     Column(
         modifier = Modifier
             .clip(RoundedCornerShape(20.dp))
-            .then(Modifier.arcSurface(SurfaceKind.PLAIN, RoundedCornerShape(20.dp), Color.Black.copy(alpha = 0.86f)))
+            .background(Color.Black.copy(alpha = 0.86f))
             .padding(horizontal = 22.dp, vertical = NuvioTheme.spacing.lg),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -5081,14 +4090,13 @@ private fun SubtitleDelayOverlay(
 ) {
     val fraction = ((subtitleDelayMs - SUBTITLE_DELAY_MIN_MS).toFloat() /
         (SUBTITLE_DELAY_MAX_MS - SUBTITLE_DELAY_MIN_MS).toFloat()).coerceIn(0f, 1f)
-    val sliderAccent = if (isSliderFocused) NuvioTheme.colors.Secondary else Color.White
+    val sliderAccent = if (isSliderFocused) Color(0xFF4AA3FF) else Color.White
 
     Column(
         modifier = Modifier
             .fillMaxWidth(0.6f)
-            .then(RoundedCornerShape(if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) 20.dp else 26.dp).let { shape ->
-                Modifier.arcSurface(SurfaceKind.PLAYER_PANEL, shape, Color(0xCC0F0F0F))
-            })
+            .clip(RoundedCornerShape(26.dp))
+            .background(Color(0xCC0F0F0F))
             .padding(horizontal = 26.dp, vertical = 20.dp)
     ) {
         Row(
@@ -5156,10 +4164,6 @@ private fun SubtitleDelayOverlay(
 
         Spacer(modifier = Modifier.height(NuvioTheme.spacing.lg))
 
-        // Nuvio Original's Standard Look keeps its own light buttons, which grow with the card; the other looks draw their control.
-        val ownTiming = LocalV2Appearance.current == null && com.nuvio.tv.ui.v2.components.arcLook() == com.nuvio.tv.ui.v2.components.ArcLook.STANDARD
-        val timingRest = Color.White.copy(alpha = 0.11f)
-        val timingLit = Color.White.copy(alpha = 0.22f)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -5169,19 +4173,20 @@ private fun SubtitleDelayOverlay(
                 onClick = onResetDelay,
                 modifier = Modifier
                     .weight(1f)
-                    .then(if (ownTiming) Modifier else Modifier.arcControl(isResetButtonFocused, RoundedCornerShape(NuvioTheme.radii.md), Color.Transparent))
                     .focusRequester(resetFocusRequester)
                     .onFocusChanged { focusState ->
                         if (focusState.isFocused) {
                             onResetFocused()
                         }
                     },
-                colors = if (ownTiming) {
-                    CardDefaults.colors(containerColor = if (isResetButtonFocused) timingLit else timingRest, focusedContainerColor = timingLit)
-                } else {
-                    CardDefaults.colors(containerColor = Color.Transparent, focusedContainerColor = Color.Transparent)
-                },
-                scale = if (ownTiming) CardDefaults.scale() else CardDefaults.scale(focusedScale = 1f),
+                colors = CardDefaults.colors(
+                    containerColor = if (isResetButtonFocused) {
+                        Color.White.copy(alpha = 0.22f)
+                    } else {
+                        Color.White.copy(alpha = 0.11f)
+                    },
+                    focusedContainerColor = Color.White.copy(alpha = 0.22f)
+                ),
                 shape = CardDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md))
             ) {
                 Box(
@@ -5193,7 +4198,7 @@ private fun SubtitleDelayOverlay(
                     Text(
                         text = stringResource(R.string.subtitle_delay_reset),
                         style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                        color = if (isResetButtonFocused) com.nuvio.tv.ui.v2.components.arcControlFocusContent(Color.White) else Color.White,
+                        color = Color.White,
                         textAlign = TextAlign.Center,
                         maxLines = 1
                     )
@@ -5204,19 +4209,20 @@ private fun SubtitleDelayOverlay(
                 onClick = onOpenSyncByLine,
                 modifier = Modifier
                     .weight(1f)
-                    .then(if (ownTiming) Modifier else Modifier.arcControl(isSyncLineButtonFocused, RoundedCornerShape(NuvioTheme.radii.md), Color.Transparent))
                     .focusRequester(syncLineFocusRequester)
                     .onFocusChanged { focusState ->
                         if (focusState.isFocused) {
                             onSyncLineFocused()
                         }
                     },
-                colors = if (ownTiming) {
-                    CardDefaults.colors(containerColor = if (isSyncLineButtonFocused) timingLit else timingRest, focusedContainerColor = timingLit)
-                } else {
-                    CardDefaults.colors(containerColor = Color.Transparent, focusedContainerColor = Color.Transparent)
-                },
-                scale = if (ownTiming) CardDefaults.scale() else CardDefaults.scale(focusedScale = 1f),
+                colors = CardDefaults.colors(
+                    containerColor = if (isSyncLineButtonFocused) {
+                        Color.White.copy(alpha = 0.22f)
+                    } else {
+                        Color.White.copy(alpha = 0.11f)
+                    },
+                    focusedContainerColor = Color.White.copy(alpha = 0.22f)
+                ),
                 shape = CardDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md))
             ) {
                 Box(
@@ -5228,7 +4234,7 @@ private fun SubtitleDelayOverlay(
                     Text(
                         text = stringResource(R.string.player_sync_line),
                         style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                        color = if (isSyncLineButtonFocused) com.nuvio.tv.ui.v2.components.arcControlFocusContent(Color.White) else Color.White,
+                        color = Color.White,
                         textAlign = TextAlign.Center,
                         maxLines = 1
                     )
@@ -5236,20 +4242,6 @@ private fun SubtitleDelayOverlay(
             }
         }
     }
-}
-
-@Composable
-internal fun rememberRawSvgPainter(@RawRes iconRes: Int): Painter {
-    val context = LocalContext.current
-    val density = androidx.compose.ui.platform.LocalDensity.current
-    val sizePx = with(density) { NuvioTheme.spacing.xl.roundToPx() }
-    val request = remember(iconRes, context, sizePx) {
-        ImageRequest.Builder(context)
-            .data(iconRes)
-            .size(sizePx)
-            .build()
-    }
-    return rememberAsyncImagePainter(model = request)
 }
 
 @Composable
@@ -5269,14 +4261,13 @@ private fun LoadingIssueReportAction(
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(NuvioTheme.radii.lg))
-            .then(Modifier.arcSurface(SurfaceKind.PLAIN, RoundedCornerShape(NuvioTheme.radii.lg), Color.Black.copy(alpha = 0.72f)))
+            .background(Color.Black.copy(alpha = 0.72f))
             .padding(horizontal = NuvioTheme.spacing.lg, vertical = NuvioTheme.spacing.md),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.sm)
     ) {
         val reportMessage = when (reportStatus) {
             PlaybackIssueReportStatus.Sent -> stringResource(R.string.player_report_issue_sent, reportId.orEmpty())
-            PlaybackIssueReportStatus.Saved -> stringResource(R.string.report_saved)
             PlaybackIssueReportStatus.Failed -> reportError ?: stringResource(R.string.player_report_issue_failed)
             PlaybackIssueReportStatus.Sending -> stringResource(R.string.player_report_issue_sending)
             PlaybackIssueReportStatus.Idle -> {
@@ -5298,12 +4289,12 @@ private fun LoadingIssueReportAction(
             text = when (reportStatus) {
                 PlaybackIssueReportStatus.Sending -> stringResource(R.string.player_report_issue_sending_button)
                 PlaybackIssueReportStatus.Sent -> stringResource(R.string.player_report_issue_sent_button)
-                PlaybackIssueReportStatus.Saved -> stringResource(R.string.report_saved_title)
                 else -> stringResource(R.string.player_report_loading_issue)
             },
             onClick = onReport,
             isPrimary = false,
-            enabled = !reportStatus.isReportBusyOrDone,
+            enabled = reportStatus != PlaybackIssueReportStatus.Sending &&
+                reportStatus != PlaybackIssueReportStatus.Sent,
             modifier = Modifier.focusRequester(focusRequester)
         )
     }
@@ -5312,9 +4303,8 @@ private fun LoadingIssueReportAction(
 @Composable
 private fun ErrorOverlay(
     message: String,
-    title: String? = null,
-    facts: String? = null,
-    onOtherSources: (() -> Unit)? = null,
+    showPlayWithoutAudioAction: Boolean = false,
+    onPlayWithoutAudio: (() -> Unit)? = null,
     showSwitchToMpvAction: Boolean = false,
     onSwitchToMpv: (() -> Unit)? = null,
     showReportAction: Boolean,
@@ -5322,55 +4312,30 @@ private fun ErrorOverlay(
     reportId: String?,
     reportError: String?,
     onReport: () -> Unit,
-    onBack: () -> Unit,
-    onPlayWithoutAudio: (() -> Unit)? = null
+    onBack: () -> Unit
 ) {
+    val exitFocusRequester = remember { FocusRequester() }
+    val reportFocusRequester = remember { FocusRequester() }
+    val mpvFocusRequester = remember { FocusRequester() }
+    val playWithoutAudioFocusRequester = remember { FocusRequester() }
     val onSwitchMpvAction = onSwitchToMpv.takeIf { showSwitchToMpvAction }
-    val buttons = buildList {
-        if (onPlayWithoutAudio != null) {
-            add(ErrorOverlayButton("noaudio", stringResource(R.string.player_play_without_audio), onPlayWithoutAudio, primary = true))
-        }
-        if (onOtherSources != null) {
-            add(ErrorOverlayButton("sources", stringResource(R.string.player_error_other_sources), onOtherSources, primary = onPlayWithoutAudio == null))
-        }
-        if (onSwitchMpvAction != null) {
-            add(ErrorOverlayButton("mpv", stringResource(R.string.player_switch_to_mpv), onSwitchMpvAction, primary = onPlayWithoutAudio == null && onOtherSources == null))
-        }
-        if (showReportAction) {
-            add(
-                ErrorOverlayButton(
-                    key = "report",
-                    text = when (reportStatus) {
-                        PlaybackIssueReportStatus.Sending -> stringResource(R.string.player_report_issue_sending_button)
-                        PlaybackIssueReportStatus.Sent -> stringResource(R.string.player_report_issue_sent_button)
-                        PlaybackIssueReportStatus.Saved -> stringResource(R.string.report_saved_title)
-                        else -> stringResource(R.string.player_report_issue)
-                    },
-                    onClick = onReport,
-                    primary = false,
-                    enabled = !reportStatus.isReportBusyOrDone
-                )
-            )
-        }
-        add(
-            ErrorOverlayButton(
-                "back",
-                stringResource(R.string.player_go_back),
-                onBack,
-                primary = onPlayWithoutAudio == null && onOtherSources == null && onSwitchMpvAction == null
-            )
-        )
+    val onPlayWithoutAudioAction = onPlayWithoutAudio.takeIf { showPlayWithoutAudioAction }
+    val targetFocusRequester = when {
+        onPlayWithoutAudioAction != null -> playWithoutAudioFocusRequester
+        onSwitchMpvAction != null -> mpvFocusRequester
+        else -> exitFocusRequester
     }
-    val buttonKeys = buttons.joinToString { it.key }
-    val requesters = remember(buttonKeys) { buttons.map { FocusRequester() } }
-    val targetIndex = buttons.indexOfFirst { it.key == "noaudio" || it.key == "sources" || it.key == "mpv" }.takeIf { it >= 0 } ?: buttons.lastIndex
-    val targetFocusRequester = requesters[targetIndex]
 
-    var targetButtonPlaced by remember(buttonKeys) { mutableStateOf(false) }
-    var focusedButtons by remember(buttonKeys) { mutableStateOf(0) }
-    val hasOverlayFocus = focusedButtons != 0
+    var targetButtonPlaced by remember(onSwitchMpvAction != null, onPlayWithoutAudioAction != null) {
+        mutableStateOf(false)
+    }
+    var mpvFocused by remember(onSwitchMpvAction != null) { mutableStateOf(false) }
+    var reportFocused by remember(onSwitchMpvAction != null) { mutableStateOf(false) }
+    var playWithoutAudioFocused by remember(onPlayWithoutAudioAction != null) { mutableStateOf(false) }
+    var exitFocused by remember(onSwitchMpvAction != null) { mutableStateOf(false) }
+    val hasOverlayFocus = mpvFocused || reportFocused || playWithoutAudioFocused || exitFocused
 
-    LaunchedEffect(targetButtonPlaced, buttonKeys) {
+    LaunchedEffect(targetButtonPlaced, onSwitchMpvAction != null, onPlayWithoutAudioAction != null) {
         if (!targetButtonPlaced) return@LaunchedEffect
         val focused = targetFocusRequester.requestFocusAfterFrames(frames = 0)
         if (!focused) {
@@ -5403,38 +4368,20 @@ private fun ErrorOverlay(
             verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.lg)
         ) {
             Text(
-                text = title ?: stringResource(R.string.player_error_title),
+                text = stringResource(R.string.player_error_title),
                 style = MaterialTheme.typography.headlineMedium,
-                color = Color.White,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(horizontal = NuvioTheme.spacing.xxl)
+                color = Color.White
             )
 
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.sm),
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodyLarge,
+                color = Color.White.copy(alpha = 0.7f),
+                textAlign = TextAlign.Center,
                 modifier = Modifier
                     .padding(horizontal = NuvioTheme.spacing.xxl)
-                    .widthIn(max = ERROR_MESSAGE_MAX_WIDTH)
-            ) {
-                Text(
-                    text = message,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = Color.White.copy(alpha = 0.7f),
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
-                )
-                if (!facts.isNullOrBlank()) {
-                    Text(
-                        text = facts,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.5f),
-                        textAlign = TextAlign.Center,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
+                    .semantics { liveRegion = LiveRegionMode.Polite }
+            )
 
             Spacer(modifier = Modifier.height(NuvioTheme.spacing.lg))
 
@@ -5442,7 +4389,6 @@ private fun ErrorOverlay(
                 PlaybackIssueReportStatus.Idle -> null
                 PlaybackIssueReportStatus.Sending -> stringResource(R.string.player_report_issue_sending)
                 PlaybackIssueReportStatus.Sent -> stringResource(R.string.player_report_issue_sent, reportId.orEmpty())
-                PlaybackIssueReportStatus.Saved -> stringResource(R.string.report_saved)
                 PlaybackIssueReportStatus.Failed -> reportError ?: stringResource(R.string.player_report_issue_failed)
             }
             if (showReportAction && reportMessage != null) {
@@ -5450,8 +4396,8 @@ private fun ErrorOverlay(
                     text = reportMessage,
                     style = MaterialTheme.typography.bodyMedium,
                     color = when (reportStatus) {
-                        PlaybackIssueReportStatus.Sent, PlaybackIssueReportStatus.Saved -> NuvioTheme.colors.Secondary
-                        PlaybackIssueReportStatus.Failed -> NuvioTheme.colors.Error
+                        PlaybackIssueReportStatus.Sent -> NuvioTheme.colors.Secondary
+                        PlaybackIssueReportStatus.Failed -> Color(0xFFFF8A80)
                         else -> Color.White.copy(alpha = 0.7f)
                     },
                     textAlign = TextAlign.Center,
@@ -5465,39 +4411,88 @@ private fun ErrorOverlay(
                 horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.lg),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                buttons.forEachIndexed { index, button ->
+                if (onPlayWithoutAudioAction != null) {
                     PlayerOverlayButton(
-                        text = button.text,
-                        onClick = button.onClick,
-                        primary = button.primary,
-                        enabled = button.enabled,
+                        text = stringResource(R.string.player_play_without_audio),
+                        onClick = onPlayWithoutAudioAction,
+                        primary = onSwitchMpvAction == null,
                         modifier = Modifier
-                            .focusRequester(requesters[index])
-                            .then(if (index == targetIndex) Modifier.onPlaced { targetButtonPlaced = true } else Modifier)
-                            .onFocusChanged { state ->
-                                val bit = 1 shl index
-                                focusedButtons = if (state.isFocused) focusedButtons or bit else focusedButtons and bit.inv()
-                            }
+                            .focusRequester(playWithoutAudioFocusRequester)
+                            .onPlaced { targetButtonPlaced = true }
+                            .onFocusChanged { playWithoutAudioFocused = it.isFocused }
                             .focusProperties {
-                                start = if (index > 0) requesters[index - 1] else FocusRequester.Default
-                                end = if (index < buttons.lastIndex) requesters[index + 1] else FocusRequester.Default
+                                if (onSwitchMpvAction != null) start = mpvFocusRequester
+                                end = if (showReportAction) reportFocusRequester else exitFocusRequester
                             }
                     )
                 }
+                if (onSwitchMpvAction != null) {
+                    PlayerOverlayButton(
+                        text = stringResource(R.string.player_switch_to_mpv),
+                        onClick = onSwitchMpvAction,
+                        primary = true,
+                        modifier = Modifier
+                            .focusRequester(mpvFocusRequester)
+                            .onPlaced { targetButtonPlaced = true }
+                            .onFocusChanged { mpvFocused = it.isFocused }
+                            .focusProperties {
+                                end = when {
+                                    onPlayWithoutAudioAction != null -> playWithoutAudioFocusRequester
+                                    showReportAction -> reportFocusRequester
+                                    else -> exitFocusRequester
+                                }
+                            }
+                    )
+                }
+                if (showReportAction) {
+                    PlayerOverlayButton(
+                        text = when (reportStatus) {
+                            PlaybackIssueReportStatus.Sending -> stringResource(R.string.player_report_issue_sending_button)
+                            PlaybackIssueReportStatus.Sent -> stringResource(R.string.player_report_issue_sent_button)
+                            else -> stringResource(R.string.player_report_issue)
+                        },
+                        onClick = onReport,
+                        primary = false,
+                        enabled = reportStatus != PlaybackIssueReportStatus.Sending &&
+                            reportStatus != PlaybackIssueReportStatus.Sent,
+                        modifier = Modifier
+                            .focusRequester(reportFocusRequester)
+                            .onFocusChanged { reportFocused = it.isFocused }
+                            .focusProperties {
+                                start = when {
+                                    onPlayWithoutAudioAction != null -> playWithoutAudioFocusRequester
+                                    onSwitchMpvAction != null -> mpvFocusRequester
+                                    else -> FocusRequester.Default
+                                }
+                                end = exitFocusRequester
+                            }
+                    )
+                }
+                PlayerOverlayButton(
+                    text = stringResource(R.string.player_go_back),
+                    onClick = onBack,
+                    primary = onSwitchMpvAction == null,
+                    modifier = Modifier
+                        .focusRequester(exitFocusRequester)
+                        .onPlaced {
+                            if (onSwitchMpvAction == null && onPlayWithoutAudioAction == null) {
+                                targetButtonPlaced = true
+                            }
+                        }
+                        .onFocusChanged { exitFocused = it.isFocused }
+                        .focusProperties {
+                            start = when {
+                                showReportAction -> reportFocusRequester
+                                onPlayWithoutAudioAction != null -> playWithoutAudioFocusRequester
+                                onSwitchMpvAction != null -> mpvFocusRequester
+                                else -> FocusRequester.Default
+                            }
+                        }
+                )
             }
         }
     }
 }
-
-private data class ErrorOverlayButton(
-    val key: String,
-    val text: String,
-    val onClick: () -> Unit,
-    val primary: Boolean,
-    val enabled: Boolean = true
-)
-
-private val ERROR_MESSAGE_MAX_WIDTH = 720.dp
 
 @Composable
 internal fun PlayerOverlayButton(
@@ -5507,39 +4502,20 @@ internal fun PlayerOverlayButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true
 ) {
-    val isV2 = LocalV2Appearance.current != null
-    var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(if (isV2) 10.dp else NuvioTheme.spacing.xxl)
-    val pureBlack = com.nuvio.tv.ui.v2.components.arcLook() == com.nuvio.tv.ui.v2.components.ArcLook.PURE_BLACK
-    val floor = com.nuvio.tv.ui.v2.components.arcControlFloor()
+    val shape = RoundedCornerShape(NuvioTheme.spacing.xxl)
     Button(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.onFocusChanged { focused = it.isFocused }
-            .then(if (isV2) (if (pureBlack && !primary) Modifier else Modifier.nuvioV2Focus(focused, shape, hardwareShadow = false))
-                .nuvioGlass(GlassRole.CONTROL, focused, shape) else Modifier),
-        colors = if (isV2) ButtonDefaults.colors(
-            containerColor = if (primary) com.nuvio.tv.ui.v2.components.arcPrimaryFill() else floor,
-            focusedContainerColor = if (primary) com.nuvio.tv.ui.v2.components.arcPrimaryFill()
-                else com.nuvio.tv.ui.v2.components.arcControlFocusFill(floor),
-            contentColor = if (primary) com.nuvio.tv.ui.v2.components.arcPrimaryContent() else Color.White,
-            focusedContentColor = if (primary) com.nuvio.tv.ui.v2.components.arcPrimaryContent()
-                else com.nuvio.tv.ui.v2.components.arcControlFocusContent(Color.White)
-        ) else ButtonDefaults.colors(
-            containerColor = if (primary) Color.White else com.nuvio.tv.ui.v2.components.arcSurfaceColor(NuvioTheme.colors.BackgroundCard),
-            focusedContainerColor = if (primary) Color.White
-                else com.nuvio.tv.ui.v2.components.arcControlFocusFill(NuvioTheme.colors.Secondary),
+        modifier = modifier,
+        colors = ButtonDefaults.colors(
+            containerColor = if (primary) Color.White else NuvioTheme.colors.BackgroundCard,
+            focusedContainerColor = if (primary) Color.White else NuvioTheme.colors.Secondary,
             contentColor = if (primary) Color.Black else NuvioTheme.colors.TextPrimary,
-            focusedContentColor = if (primary) Color.Black
-                else com.nuvio.tv.ui.v2.components.arcControlFocusContent(NuvioTheme.colors.OnSecondary)
+            focusedContentColor = if (primary) Color.Black else NuvioTheme.colors.OnSecondary
         ),
         shape = ButtonDefaults.shape(shape = shape),
         border = ButtonDefaults.border(
-            border = if (!isV2 && pureBlack && !primary) Border(
-                border = BorderStroke(1.dp, com.nuvio.tv.ui.v2.appearance.PureBlackLook.Line),
-                shape = shape
-            ) else Border.None,
-            focusedBorder = if (isV2 || (pureBlack && !primary)) Border.None else Border(
+            focusedBorder = Border(
                 border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
                 shape = shape
             )
@@ -5566,7 +4542,6 @@ private fun SpeedSelectionDialog(
     onDismiss: () -> Unit,
     brightness: Float = 1f
 ) {
-    val isV2 = LocalV2Appearance.current != null
     val selectedIndex = remember(currentSpeed) {
         PLAYBACK_SPEEDS.indices.minByOrNull { index ->
             abs(PLAYBACK_SPEEDS[index] - currentSpeed)
@@ -5578,36 +4553,17 @@ private fun SpeedSelectionDialog(
     }
 
     LaunchedEffect(selectedIndex) {
-        if (isV2) {
-            listState.scrollToItem(selectedIndex)
-            repeat(2) { withFrameNanos { } }
-        }
         runCatching { speedFocusRequesters[selectedIndex].requestFocus() }
     }
 
-    if (isV2) {
-        NuvioSideSheet(onDismiss, requestInitialFocus = false) {
-            Text(stringResource(R.string.player_speed_title), style = MaterialTheme.typography.headlineSmall,
-                color = Color.White, modifier = Modifier.padding(bottom = 20.dp))
-            LazyColumn(state = listState, contentPadding = PaddingValues(vertical = NuvioTheme.spacing.sm), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                itemsIndexed(PLAYBACK_SPEEDS) { index, speed ->
-                    PlayerPanelRow(
-                        title = if (speed == 1f) stringResource(R.string.player_speed_normal) else "${speed}x",
-                        selected = speed == currentSpeed, onClick = { onSpeedSelected(speed) },
-                        modifier = Modifier.focusRequester(speedFocusRequesters[index])
-                    )
-                }
-            }
-        }
-        return
-    }
     Dialog(onDismissRequest = onDismiss) {
+        // The dialog is its own window, so the player's controls dim does not reach it.
         Box(
             modifier = Modifier
                 .playerControlsBrightness(brightness)
                 .width(300.dp)
-                .clip(RoundedCornerShape(NuvioTheme.radii.xxl))
-                .then(Modifier.arcSurface(SurfaceKind.POPUP, RoundedCornerShape(NuvioTheme.radii.xxl), Color.Black.copy(alpha = 0.85f)))
+                .clip(RoundedCornerShape(NuvioTheme.radii.xl))
+                .background(NuvioTheme.colors.BackgroundElevated)
         ) {
             Column(
                 modifier = Modifier.padding(NuvioTheme.spacing.xl)
@@ -5621,15 +4577,15 @@ private fun SpeedSelectionDialog(
 
                 LazyColumn(
                     state = listState,
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    contentPadding = PaddingValues(top = NuvioTheme.spacing.sm)
+                    verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.sm),
+                    contentPadding = PaddingValues(top = NuvioTheme.spacing.xs)
                 ) {
                     itemsIndexed(PLAYBACK_SPEEDS) { index, speed ->
-                        PlayerPanelRow(
-                            title = if (speed == 1f) stringResource(R.string.player_speed_normal) else "${speed}x",
-                            selected = speed == currentSpeed,
-                            onClick = { onSpeedSelected(speed) },
-                            modifier = Modifier.focusRequester(speedFocusRequesters[index])
+                        SpeedItem(
+                            modifier = Modifier.focusRequester(speedFocusRequesters[index]),
+                            speed = speed,
+                            isSelected = speed == currentSpeed,
+                            onClick = { onSpeedSelected(speed) }
                         )
                     }
                 }
@@ -5650,29 +4606,84 @@ private fun DiscTitlesDialog(
     }
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = selectedIndex)
     val focusRequesters = remember(titles.size) { titles.map { FocusRequester() } }
-    val openingFocusGiven = remember { mutableStateOf(false) }
 
-    NuvioDialog(
-        onDismiss = onDismiss,
-        title = stringResource(R.string.player_disc_titles)
-    ) {
-        // A disc can carry many titles: the list scrolls within the screen.
-        val maxListHeight = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.55f).dp
-        LazyColumn(
-            modifier = Modifier.heightIn(max = maxListHeight),
-            state = listState,
-            verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.xs),
-            contentPadding = PaddingValues(vertical = NuvioTheme.spacing.sm)
+    LaunchedEffect(selectedIndex) {
+        runCatching { focusRequesters[selectedIndex].requestFocus() }
+    }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Box(
+            modifier = Modifier
+                .width(460.dp)
+                .clip(RoundedCornerShape(NuvioTheme.radii.xl))
+                .background(NuvioTheme.colors.BackgroundElevated)
         ) {
-            itemsIndexed(titles) { index, title ->
-                // Asked from the row itself, once it is on screen: the current title opens focused.
-                if (index == selectedIndex && !openingFocusGiven.value) {
-                    LaunchedEffect(Unit) {
-                        runCatching { focusRequesters[index].requestFocus() }
-                        openingFocusGiven.value = true
+            Column(
+                modifier = Modifier.padding(NuvioTheme.spacing.xl)
+            ) {
+                Text(
+                    text = stringResource(R.string.player_disc_titles),
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = NuvioTheme.colors.TextPrimary,
+                    modifier = Modifier.padding(bottom = NuvioTheme.spacing.lg)
+                )
+
+                LazyColumn(
+                    // A disc can carry many titles: the list scrolls within the screen.
+                    modifier = Modifier.heightIn(max = 380.dp),
+                    state = listState,
+                    verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.sm),
+                    // Room for the focused card's border at either end of the list.
+                    contentPadding = PaddingValues(vertical = NuvioTheme.spacing.sm)
+                ) {
+                    itemsIndexed(titles) { index, title ->
+                        DiscTitleItem(
+                            modifier = Modifier.focusRequester(focusRequesters[index]),
+                            title = title,
+                            isSelected = title.name == currentTitle,
+                            onClick = { onTitleSelected(title.name) }
+                        )
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DiscTitleItem(
+    modifier: Modifier = Modifier,
+    title: DiscTitle,
+    isSelected: Boolean,
+    onClick: () -> Unit
+) {
+    Card(
+        onClick = onClick,
+        modifier = modifier.fillMaxWidth(),
+        colors = CardDefaults.colors(
+            containerColor = if (isSelected) NuvioTheme.colors.Secondary.copy(alpha = 0.2f) else NuvioTheme.colors.BackgroundCard,
+            focusedContainerColor = NuvioTheme.colors.FocusBackground
+        ),
+        shape = CardDefaults.shape(shape = RoundedCornerShape(NuvioTheme.radii.sm))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(NuvioTheme.spacing.lg),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
                 val minutes = (title.durationMs / 60_000L).toInt()
+                Text(
+                    text = if (title.isFeature) {
+                        stringResource(R.string.player_disc_title_feature, minutes)
+                    } else {
+                        stringResource(R.string.player_disc_title_extra, minutes)
+                    },
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = NuvioTheme.colors.TextPrimary
+                )
                 val details = buildList {
                     add(title.name.substringBeforeLast('.'))
                     add(pluralStringResource(R.plurals.player_disc_title_clips, title.clipCount, title.clipCount))
@@ -5680,25 +4691,137 @@ private fun DiscTitlesDialog(
                         add(title.audioLanguages.joinToString(", ") { it.uppercase(Locale.ROOT) })
                     }
                     if (title.subtitleLanguages.isNotEmpty()) {
-                        add(
-                            stringResource(
-                                R.string.player_disc_title_subtitles,
-                                title.subtitleLanguages.joinToString(", ") { it.uppercase(Locale.ROOT) }
-                            )
-                        )
+                        add(stringResource(R.string.player_disc_title_subtitles, title.subtitleLanguages.joinToString(", ") { it.uppercase(Locale.ROOT) }))
                     }
                 }
-                PlayerPanelRow(
-                    title = if (title.isFeature) {
-                        stringResource(R.string.player_disc_title_feature, minutes)
-                    } else {
-                        stringResource(R.string.player_disc_title_extra, minutes)
-                    },
-                    selected = title.name == currentTitle,
-                    onClick = { onTitleSelected(title.name) },
-                    modifier = Modifier.focusRequester(focusRequesters[index]),
-                    subtitle = details.joinToString(" · "),
-                    subtitleMaxLines = 2
+                Text(
+                    text = details.joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = NuvioTheme.colors.TextSecondary,
+                    maxLines = 2
+                )
+            }
+
+            if (isSelected) {
+                Icon(
+                    imageVector = Icons.Default.Check,
+                    contentDescription = null,
+                    tint = NuvioTheme.colors.Primary,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MoreActionsDialog(
+    onPlaybackSpeed: () -> Unit,
+    onToggleAspectRatio: () -> Unit,
+    onOpenInExternalPlayer: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        Box(
+            modifier = Modifier
+                .width(360.dp)
+                .clip(RoundedCornerShape(NuvioTheme.radii.xl))
+                .background(NuvioTheme.colors.BackgroundElevated)
+        ) {
+            Column(
+                modifier = Modifier.padding(NuvioTheme.spacing.xl),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.player_more_actions_title),
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = NuvioTheme.colors.TextPrimary,
+                    modifier = Modifier.padding(bottom = NuvioTheme.spacing.sm)
+                )
+
+                MoreActionItem(
+                    text = stringResource(R.string.player_more_speed),
+                    onClick = onPlaybackSpeed
+                )
+                MoreActionItem(
+                    text = stringResource(R.string.player_more_aspect_ratio),
+                    onClick = onToggleAspectRatio
+                )
+                MoreActionItem(
+                    text = stringResource(R.string.player_more_open_external),
+                    onClick = onOpenInExternalPlayer
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MoreActionItem(
+    text: String,
+    onClick: () -> Unit
+) {
+    var isFocused by remember { mutableStateOf(false) }
+
+    Card(
+        onClick = onClick,
+        modifier = Modifier
+            .fillMaxWidth()
+            .onFocusChanged { isFocused = it.isFocused },
+        colors = CardDefaults.colors(
+            containerColor = NuvioTheme.colors.BackgroundCard,
+            focusedContainerColor = NuvioTheme.colors.FocusBackground
+        ),
+        shape = CardDefaults.shape(shape = RoundedCornerShape(10.dp))
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodyLarge,
+            color = NuvioTheme.colors.TextPrimary,
+            modifier = Modifier.padding(horizontal = NuvioTheme.spacing.lg, vertical = 14.dp)
+        )
+    }
+}
+
+@Composable
+private fun SpeedItem(
+    modifier: Modifier = Modifier,
+    speed: Float,
+    isSelected: Boolean,
+    onClick: () -> Unit
+) {
+    var isFocused by remember { mutableStateOf(false) }
+
+    Card(
+        onClick = onClick,
+        modifier = modifier
+            .fillMaxWidth()
+            .onFocusChanged { isFocused = it.isFocused },
+        colors = CardDefaults.colors(
+            containerColor = if (isSelected) NuvioTheme.colors.Secondary.copy(alpha = 0.2f) else NuvioTheme.colors.BackgroundCard,
+            focusedContainerColor = NuvioTheme.colors.FocusBackground
+        ),
+        shape = CardDefaults.shape(shape = RoundedCornerShape(NuvioTheme.radii.sm))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(NuvioTheme.spacing.lg),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = if (speed == 1f) stringResource(R.string.player_speed_normal) else "${speed}x",
+                style = MaterialTheme.typography.bodyLarge,
+                color = if (isSelected) NuvioTheme.colors.Primary else NuvioTheme.colors.TextPrimary
+            )
+
+            if (isSelected) {
+                Icon(
+                    imageVector = Icons.Default.Check,
+                    contentDescription = stringResource(R.string.cd_selected),
+                    tint = NuvioTheme.colors.Secondary,
+                    modifier = Modifier.size(NuvioTheme.spacing.xl)
                 )
             }
         }
@@ -5716,14 +4839,14 @@ internal fun DialogButton(
     Button(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.nuvioControlSurface(RoundedCornerShape(NuvioTheme.radii.md)),
+        modifier = modifier,
         colors = ButtonDefaults.colors(
-            containerColor = if (LocalV2Appearance.current != null) Color.Transparent else if (isPrimary) NuvioTheme.colors.Secondary else NuvioTheme.colors.BackgroundCard,
-            contentColor = if (LocalV2Appearance.current != null) Color.White else if (isPrimary) NuvioTheme.colors.OnSecondary else NuvioTheme.colors.TextSecondary,
-            focusedContainerColor = if (LocalV2Appearance.current != null) Color.Transparent else if (isPrimary) NuvioTheme.colors.SecondaryVariant else NuvioTheme.colors.FocusBackground,
-            focusedContentColor = if (LocalV2Appearance.current != null) Color.White else if (isPrimary) NuvioTheme.colors.OnSecondaryVariant else NuvioTheme.colors.Primary
+            containerColor = if (isPrimary) NuvioTheme.colors.Secondary else NuvioTheme.colors.BackgroundCard,
+            contentColor = if (isPrimary) NuvioTheme.colors.OnSecondary else NuvioTheme.colors.TextSecondary,
+            focusedContainerColor = if (isPrimary) NuvioTheme.colors.SecondaryVariant else NuvioTheme.colors.FocusBackground,
+            focusedContentColor = if (isPrimary) NuvioTheme.colors.OnSecondaryVariant else NuvioTheme.colors.Primary
         ),
-        border = if (LocalV2Appearance.current != null) ButtonDefaults.border(border = Border.None, focusedBorder = Border.None) else ButtonDefaults.border(
+        border = ButtonDefaults.border(
             focusedBorder = Border(
                 border = if (isPrimary) {
                     BorderStroke(NuvioTheme.spacing.xxs, NuvioTheme.colors.SecondaryVariant)
@@ -5745,68 +4868,33 @@ internal fun DialogButton(
     }
 }
 
-private fun formatSubtitleDelay(delayMs: Int): String {
-    return String.format(Locale.US, "%+.3fs", delayMs / 1000f)
+@Composable
+private fun partyNoticeText(notice: PartyNotice): String = when (notice.action) {
+    PartyAction.Paused -> stringResource(R.string.party_action_paused, notice.name)
+    PartyAction.Resumed -> stringResource(R.string.party_action_resumed, notice.name)
+    PartyAction.Seeked -> stringResource(R.string.party_action_seeked, notice.name, formatTime(notice.positionMs))
+    PartyAction.Speed -> stringResource(R.string.party_action_speed, notice.name, formatSpeedLabel(notice.rate))
 }
 
-/**
- * Live playback stats overlay, sampled at ~1 Hz while [sampling]. The sample is read only
- * here, so a tick recomposes this host and the panel, not [PlayerScreen]. The owned TCP
- * probe runs separately so DNS/connect delays cannot stall these samples.
- */
-@Composable
-private fun PlaybackStatsOverlayHost(
-    viewModel: PlayerViewModel,
-    sampling: Boolean,
-    visible: Boolean,
-    corner: StatsPanelCorner,
-    hideWhenOverflowing: Boolean,
-    modifier: Modifier
-) {
-    var playbackStatsSample by remember { mutableStateOf<PlaybackStatsSample?>(null) }
-    val statsHostView = LocalView.current
-    LaunchedEffect(sampling) {
-        if (!sampling) {
-            playbackStatsSample = null
-            return@LaunchedEffect
-        }
-        pollPlaybackStats(probe = { viewModel.samplePing() }, engine = { viewModel.refreshUsenetStats() }, sample = { lastPingMs ->
-            val statsDisplay = statsHostView.display
-            // Active Display.Mode, not DisplayMetrics/Configuration: on Amlogic-class
-            // boxes the app framebuffer commonly renders at 1080p while HDMI outputs
-            // 4K: the metrics APIs report the framebuffer; Display.getMode() reports
-            // the negotiated output mode, the same object AFR switches through
-            // preferredDisplayModeId, so the row stays self-consistent with its dot.
-            val statsActiveMode = statsDisplay?.mode
-            val refreshRateHz = statsActiveMode?.refreshRate
-            // Modes on offer at the current resolution. When there is only one, no
-            // app-side mechanism can change the display rate: preferredDisplayModeId
-            // has nothing to switch to, so the HUD must not judge the rate as if the
-            // app could have fixed it.
-            val displayRateOptions = statsDisplay?.let { d ->
-                val active = d.mode
-                d.supportedModes.count {
-                    it.physicalWidth == active.physicalWidth &&
-                        it.physicalHeight == active.physicalHeight
-                }
-            }
-            playbackStatsSample = viewModel.samplePlaybackStats(
-                refreshRateHz,
-                displayRateOptions,
-                statsActiveMode?.physicalWidth,
-                statsActiveMode?.physicalHeight,
-                lastPingMs
-            )
-        })
+private fun formatSpeedLabel(rate: Float): String =
+    if (rate % 1f == 0f) "${rate.toInt()}x" else "${rate}x"
+
+internal fun formatTime(millis: Long): String {
+    if (millis <= 0) return "0:00"
+
+    val hours = TimeUnit.MILLISECONDS.toHours(millis)
+    val minutes = TimeUnit.MILLISECONDS.toMinutes(millis) % 60
+    val seconds = TimeUnit.MILLISECONDS.toSeconds(millis) % 60
+
+    return if (hours > 0) {
+        String.format("%d:%02d:%02d", hours, minutes, seconds)
+    } else {
+        String.format("%d:%02d", minutes, seconds)
     }
-    PlaybackStatsOverlay(
-        visible = visible,
-        sample = playbackStatsSample,
-        compact = false,
-        corner = corner,
-        hideWhenOverflowing = hideWhenOverflowing,
-        modifier = modifier
-    )
+}
+
+private fun formatSubtitleDelay(delayMs: Int): String {
+    return String.format(Locale.US, "%+.3fs", delayMs / 1000f)
 }
 
 /**
@@ -5869,17 +4957,3 @@ private fun PlayerBufferingIndicator(
         }
     }
 }
-
-/** A server check longer than this means playback already started: the own engine then never holds it. */
-private const val SERVER_CHECK_HOLD_LIMIT_MS = 3_000L
-
-/** padding(start, bottom) with the bottom read during layout, so the animation does not recompose the screen. */
-private fun Modifier.startAndBottomPadding(start: Dp, bottom: androidx.compose.runtime.State<Dp>): Modifier =
-    layout { measurable, constraints ->
-        val startPx = start.roundToPx()
-        val bottomPx = bottom.value.roundToPx()
-        val placeable = measurable.measure(constraints.offset(-startPx, -bottomPx))
-        layout(constraints.constrainWidth(placeable.width + startPx), constraints.constrainHeight(placeable.height + bottomPx)) {
-            placeable.placeRelative(startPx, 0)
-        }
-    }

@@ -1,26 +1,23 @@
 package com.nuvio.tv.core.player
 
+import android.os.Handler
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
-import androidx.media3.exoplayer.LoadControl
+import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.PlayerId
 import androidx.media3.exoplayer.trackselection.ExoTrackSelection
 import androidx.media3.exoplayer.upstream.Allocator
 import androidx.media3.exoplayer.upstream.DefaultAllocator
-import com.nuvio.tv.core.player.thumbnail.PlaybackBufferReserve
 
 /**
- * DefaultLoadControl with a byte target tied to the device memory budget. It is
- * built with the full budget and tightened at runtime, through the override
- * setter below, only for streams that really are DV7.
+ * DefaultLoadControl with a byte target tied to the device memory budget, and a back
+ * buffer / budget that can be adjusted at runtime once we know whether the stream is
+ * really DV7.
  *
- * The back buffer has no runtime override: media3's ExoPlayerImplInternal reads
- * getBackBufferDurationUs() and retainBackBufferFromKeyframe() once, in its
- * constructor, so it is fixed for the life of the player instance.
- *
- * Also the seek thumbnails' [PlaybackBufferReserve] (logic in [ReadAheadReserve], shared with
- * [ReservableLoadControl]).
+ * On a DV-capable display AUTO arms conversion for every file, but most never actually
+ * convert. So we build with the full budget and the user's back buffer, then tighten
+ * only for confirmed DV7 via the override setters below.
  */
 @UnstableApi
 class BitrateAwareLoadControl(
@@ -32,9 +29,8 @@ class BitrateAwareLoadControl(
     backBufferDurationMs: Int,
     retainBackBufferFromKeyframe: Boolean,
     /** Memory ceiling in bytes. */
-    budgetBytes: Long,
-    allocator: DefaultAllocator = DefaultAllocator(/* trimOnReset= */ false, C.DEFAULT_BUFFER_SEGMENT_SIZE, 64),
-    topUpPieceBytes: Long = BufferTopUp.DEFAULT_PIECE_BYTES
+    private val budgetBytes: Long,
+    allocator: DefaultAllocator = DefaultAllocator(/* trimOnReset= */ true, C.DEFAULT_BUFFER_SEGMENT_SIZE, 64)
 ) : DefaultLoadControl(
     allocator,
     minBufferMs,
@@ -45,41 +41,53 @@ class BitrateAwareLoadControl(
     prioritizeTimeOverSizeThresholds,
     backBufferDurationMs,
     retainBackBufferFromKeyframe
-), PlaybackBufferReserve, BufferBudgetControl, StartCushionControl {
+) {
 
-    override val bufferAllocator: DefaultAllocator = allocator
+    // Effective back buffer (µs) when >= 0, else the constructed value.
+    @Volatile
+    private var backBufferOverrideUs: Long = -1L
 
-    override val stopTrim: AllocatorStopTrim = AllocatorStopTrim(allocator)
-
-    override fun onStopped(playerId: PlayerId) {
-        super.onStopped(playerId)
-        stopTrim.onPlayerGone()
+    /**
+     * Set the back buffer at runtime; negative restores the constructed value.
+     *
+     * Media3's `ExoPlayerImplInternal` caches `backBufferDurationUs` in a field during its
+     * constructor and does not re-poll [getBackBufferDurationUs] mid-playback. When [player]
+     * is provided, we also update `ExoPlayerImplInternal.backBufferDurationUs` so the new
+     * back-buffer duration takes effect immediately for the active session.
+     */
+    fun setBackBufferDurationOverrideMs(ms: Int, player: ExoPlayer? = null) {
+        backBufferOverrideUs = if (ms < 0) -1L else ms.toLong() * 1000L
+        if (player != null) {
+            val effectiveUs = getBackBufferDurationUs(PlayerId.UNSET)
+            applyBackBufferToInternalPlayer(player, effectiveUs)
+        }
     }
 
-    override fun onReleased(playerId: PlayerId) {
-        super.onReleased(playerId)
-        stopTrim.onPlayerGone()
-    }
-
-    override val startCushion: StartCushion = StartCushion(bufferForPlaybackMs, maxBufferMs)
-
-    override val maxBufferMs: Int = maxBufferMs
-
-    override val topUp: BufferTopUp = BufferTopUp(maxBufferMs, minBufferMs, topUpPieceBytes)
-
-    @Volatile override var backBufferBytes: Long = 0L
-
-    // Effective byte budget when >= 0, else the constructed budget. Re-read on track
-    // (re)selection, so this can change mid-playback.
+    // Effective byte budget when >= 0, else the constructed budget.
     @Volatile
     private var budgetBytesOverride: Long = -1L
 
-    /** Set the byte budget at runtime; negative restores the constructed budget. */
-    fun setBudgetBytesOverride(bytes: Long) {
-        budgetBytesOverride = if (bytes < 0L) -1L else bytes.coerceAtMost(MAX_BUDGET_BYTES)
+    /**
+     * Set the byte budget at runtime; negative restores the constructed budget.
+     *
+     * Also updates any already-created `PlayerLoadingState.targetBufferBytes` entries in
+     * [DefaultLoadControl] and refreshes the allocator target size so overrides applied at
+     * first frame (after `onTracksSelected`) take effect immediately.
+     */
+    fun setBudgetBytesOverride(bytes: Long, player: ExoPlayer? = null) {
+        budgetBytesOverride = if (bytes < 0L) -1L else bytes
+        val looper = runCatching { player?.playbackLooper }.getOrNull()
+        if (looper != null && looper.thread.isAlive && Thread.currentThread() !== looper.thread) {
+            Handler(looper).post { applyBudgetToActiveLoadingStates() }
+        } else {
+            applyBudgetToActiveLoadingStates()
+        }
     }
 
-    private val budgetBytes: Long = budgetBytes.coerceAtMost(MAX_BUDGET_BYTES)
+    override fun getBackBufferDurationUs(playerId: PlayerId): Long {
+        val override = backBufferOverrideUs
+        return if (override >= 0L) override else super.getBackBufferDurationUs(playerId)
+    }
 
     override fun calculateTargetBufferBytes(
         trackSelectionArray: Array<out ExoTrackSelection?>
@@ -87,94 +95,62 @@ class BitrateAwareLoadControl(
         // Target = the memory budget. Time (Max Buffer Duration) is the real limit; this is
         // just the memory cap. Sizing from advertised bitrate starved variable-bitrate peaks,
         // so let high-bitrate fill up to the budget and low-bitrate stop at the time limit.
-        return effectiveBudgetBytes().coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        return currentTargetBufferBytes()
     }
 
-    @Volatile
-    private var pressureCapBytes: Long = -1L
-
-    @Volatile
-    private var growthBytes: Long = 0L
-
-    override val uncappedBudgetBytes: Long
-        get() = ((if (budgetBytesOverride >= 0L) budgetBytesOverride else budgetBytes) + growthBytes)
-            .coerceAtMost(MAX_BUDGET_BYTES)
-
-    override fun setPressureCapBytes(bytes: Long) {
-        pressureCapBytes = if (bytes < 0L) -1L else bytes
+    private fun currentTargetBufferBytes(): Int {
+        val effectiveBudget = if (budgetBytesOverride >= 0L) budgetBytesOverride else budgetBytes
+        return effectiveBudget.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
     }
 
-    override fun setGrowthBytes(bytes: Long) {
-        growthBytes = bytes.coerceAtLeast(0L)
+    private fun applyBudgetToActiveLoadingStates() {
+        runCatching {
+            val targetBytes = currentTargetBufferBytes()
+            val loadingStatesField = DefaultLoadControl::class.java.getDeclaredField("loadingStates").apply {
+                isAccessible = true
+            }
+            val statesMap = loadingStatesField.get(this) as? Map<*, *> ?: return
+            for (state in statesMap.values) {
+                if (state == null) continue
+                val targetField = state.javaClass.getDeclaredField("targetBufferBytes").apply {
+                    isAccessible = true
+                }
+                targetField.setInt(state, targetBytes)
+            }
+            val updateAllocatorMethod = DefaultLoadControl::class.java.getDeclaredMethod("updateAllocator").apply {
+                isAccessible = true
+            }
+            updateAllocatorMethod.invoke(this)
+        }
     }
 
-    override fun allocatorTargetBytes(): Int =
-        (effectiveBudgetBytes() - reserveCore.reservedBytes).coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
-
-    private fun effectiveBudgetBytes(): Long {
-        val cap = pressureCapBytes
-        val budget = uncappedBudgetBytes
-        return if (cap >= 0L) minOf(budget, cap) else budget
+    private fun applyBackBufferToInternalPlayer(player: ExoPlayer, effectiveBackBufferUs: Long) {
+        runCatching {
+            val internalPlayerField = findFieldInHierarchy(player.javaClass, "internalPlayer") ?: return
+            internalPlayerField.isAccessible = true
+            val internalPlayer = internalPlayerField.get(player) ?: return
+            val backBufferField = findFieldInHierarchy(internalPlayer.javaClass, "backBufferDurationUs") ?: return
+            backBufferField.isAccessible = true
+            val looper = runCatching { player.playbackLooper }.getOrNull()
+            if (looper != null && looper.thread.isAlive && Thread.currentThread() !== looper.thread) {
+                Handler(looper).post {
+                    runCatching { backBufferField.setLong(internalPlayer, effectiveBackBufferUs) }
+                }
+            } else {
+                backBufferField.setLong(internalPlayer, effectiveBackBufferUs)
+            }
+        }
     }
 
-    // Seek thumbnail read-ahead reserve
-    private val reserveCore = ReadAheadReserve(bufferAllocator, ::effectiveBudgetBytes,
-        bufferForPlaybackMs, bufferForPlaybackAfterRebufferMs)
-
-    override val readAheadBudgetBytes: Long get() = reserveCore.readAheadBudgetBytes
-    override val bufferedBytes: Long get() = reserveCore.bufferedBytes
-    override val footprintBytes: Long get() = reserveCore.footprintBytes
-    override val reservedBytes: Long get() = reserveCore.reservedBytes
-    override val cancelledByRebuffer: Boolean get() = reserveCore.cancelledByRebuffer
-    override val lastStallRealtimeMs: Long get() = reserveCore.lastStallRealtimeMs
-    override fun reserve(bytes: Long) = reserveCore.reserve(bytes)
-    override fun giveBack(): Long = reserveCore.giveBack()
-    override fun release() = reserveCore.release()
-    override fun yieldLoading(on: Boolean) = reserveCore.yieldLoading(on)
-    override val yieldHolding: Boolean get() = reserveCore.yieldHolding
-
-    // Time before size lets the buffer pass the budget until minBufferMs is met. Once enough is
-    // buffered to start playback, it stops a quarter over the budget instead.
-    private val minAheadUs: Long = maxOf(bufferForPlaybackMs, bufferForPlaybackAfterRebufferMs) * 1000L
-
-    internal fun ceilingBytes(): Long {
-        val budget = effectiveBudgetBytes()
-        return budget + budget / 4
-    }
-
-    @Volatile
-    private var addressSpaceCapBytes: Long = -1L
-
-    override fun setAddressSpaceCapBytes(bytes: Long) {
-        addressSpaceCapBytes = if (bytes < 0L) -1L else bytes
-    }
-
-    // Past the address-space cap or the min-ahead ceiling time first no longer applies.
-    private fun overCeiling(parameters: LoadControl.Parameters): Boolean {
-        val held = bufferAllocator.totalBytesAllocated.toLong()
-        val addressCap = addressSpaceCapBytes
-        if (addressCap >= 0L && held >= addressCap) return true
-        if (held >= BufferSizing.minAheadCeilingBytes(uncappedBudgetBytes, backBufferBytes)) return true
-        return parameters.bufferedDurationUs >= minAheadUs && held >= ceilingBytes()
-    }
-
-    override fun shouldContinueLoading(parameters: LoadControl.Parameters): Boolean =
-        if (reserveCore.holdsLoading(parameters) || overCeiling(parameters)) false
-        else super.shouldContinueLoading(parameters) || topUp.wantsLoading(
-            parameters.bufferedDurationUs, bufferAllocator.totalBytesAllocated.toLong(), allocatorTargetBytes().toLong()
-        )
-
-    override fun shouldStartPlayback(parameters: LoadControl.Parameters): Boolean = startCushion.shouldStart(
-        base = super.shouldStartPlayback(parameters) || overCeiling(parameters),
-        rebuffering = parameters.rebuffering,
-        bufferedDurationUs = parameters.bufferedDurationUs,
-        allocatedBytes = bufferAllocator.totalBytesAllocated.toLong(),
-        targetBytes = allocatorTargetBytes().toLong(),
-    )
-
-    companion object {
-        // The allocator counts its bytes in an int, which wraps at 2 GiB and then reads as "not full".
-        // 1,600 MB keeps the ceiling (a quarter over) at 2,000 MB.
-        const val MAX_BUDGET_BYTES: Long = 1600L * 1024L * 1024L
+    private fun findFieldInHierarchy(clazz: Class<*>, name: String): java.lang.reflect.Field? {
+        var current: Class<*>? = clazz
+        while (current != null) {
+            try {
+                return current.getDeclaredField(name)
+            } catch (_: NoSuchFieldException) {
+                current = current.superclass
+            }
+        }
+        return null
     }
 }

@@ -2,12 +2,6 @@
 
 package com.nuvio.tv.ui.screens.stream
 
-import com.nuvio.tv.ui.v2.components.arcControlLine
-import com.nuvio.tv.ui.v2.components.arcSurfaceColor
-import com.nuvio.tv.ui.v2.components.ArcOwnCard
-import coil3.request.transformations
-import com.nuvio.tv.ui.util.RoundedKeepSizeTransformation
-import com.nuvio.tv.core.util.TtffTrace
 import com.nuvio.tv.ui.util.towardEnd
 import com.nuvio.tv.ui.util.isRtlLayout
 import android.content.Intent
@@ -27,7 +21,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -44,11 +37,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.AbsoluteAlignment
@@ -87,6 +81,8 @@ import coil3.request.ImageRequest
 import coil3.request.crossfade
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import com.nuvio.tv.core.party.PartySource
+import com.nuvio.tv.core.party.matches
 import com.nuvio.tv.ui.util.contentTextDirection
 import com.nuvio.tv.ui.util.toAbsoluteAlignment
 import com.nuvio.tv.ui.util.localizeEpisodeTitle
@@ -112,22 +108,12 @@ import com.nuvio.tv.ui.screens.player.LoadingOverlay
 import com.nuvio.tv.ui.screens.player.AddonFilterChips
 import com.nuvio.tv.ui.screens.player.focusChip
 import com.nuvio.tv.ui.theme.NuvioTheme
-import com.nuvio.tv.ui.v2.appearance.LocalV2Appearance
-import com.nuvio.tv.ui.v2.components.GlassRole
-import com.nuvio.tv.ui.v2.components.nuvioGlass
-import com.nuvio.tv.ui.v2.components.nuvioV2Focus
-import com.nuvio.tv.ui.v2.components.v2GlassSource
-import com.nuvio.tv.ui.v2.components.nuvioRemoteClick
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import com.nuvio.tv.ui.navigation.sourceSelectionRestoreTarget
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.delay as coroutineDelay
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch as coroutineLaunch
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.first
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -138,10 +124,6 @@ import dev.chrisbanes.haze.HazeInputScale
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeEffect
 import dev.chrisbanes.haze.hazeSource
-import com.nuvio.tv.ui.v2.components.arcSurface
-import com.nuvio.tv.ui.v2.components.SurfaceKind
-import com.nuvio.tv.ui.v2.components.arcLook
-import com.nuvio.tv.ui.v2.components.ArcLook
 
 
 @OptIn(ExperimentalTvMaterial3Api::class)
@@ -156,11 +138,6 @@ fun StreamScreen(
     onAutoPlayResolved: (StreamPlaybackInfo) -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val mixHasNoSources by viewModel.mixHasNoSources.collectAsStateWithLifecycle()
-    LaunchedEffect(mixHasNoSources) { if (mixHasNoSources) onBackPress() }
-    val pluginSearchSummary by viewModel.pluginSearchSummary.collectAsStateWithLifecycle()
-    val pluginNames by viewModel.pluginNames.collectAsStateWithLifecycle()
-    var showPluginBreakdown by remember { mutableStateOf(false) }
     val watchProgress by viewModel.watchProgress.collectAsStateWithLifecycle()
     val resumeProgress = streamResumeProgress(watchProgress, startFromBeginning)
     val resumePositionMs = resumeProgress?.position?.takeIf { it > 0L }
@@ -173,6 +150,8 @@ fun StreamScreen(
         resumePercent != null -> stringResource(R.string.stream_resume_from_percent, (resumePercent * 100).toInt())
         else -> null
     }
+    val sharedStream by viewModel.sharedStream.collectAsStateWithLifecycle()
+    val partySource by viewModel.partySource.collectAsStateWithLifecycle()
     val playerPreference by viewModel.playerPreference.collectAsStateWithLifecycle(
         initialValue = null
     )
@@ -190,7 +169,23 @@ fun StreamScreen(
         initialValue = StreamBadgeSettings()
     )
     val scope = rememberCoroutineScope()
-    var streamSelectJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+
+    /*
+     * Host the question in this screen, beside the P2P consent dialog, instead of the activity
+     * level overlay. The local host is what makes the dialog appear over the source list before the
+     * player is navigated to; the activity host remains only as a fallback for questions raised
+     * after this screen is gone.
+     */
+    DisposableEffect(viewModel.rewatchConsentRepository) {
+        viewModel.rewatchConsentRepository.setLocalHostActive(true)
+        onDispose {
+            viewModel.rewatchConsentRepository.setLocalHostActive(false)
+            if (viewModel.rewatchConsentRepository.question.value != null) {
+                viewModel.rewatchConsentRepository.dismiss()
+            }
+        }
+    }
+
     val streamHazeState = remember {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) HazeState() else null
     }
@@ -238,15 +233,11 @@ fun StreamScreen(
         }
     }
 
-    suspend fun routePlayback(playbackInfo: StreamPlaybackInfo) {
+    fun routePlayback(playbackInfo: StreamPlaybackInfo) {
         if (openExternalInBrowser(playbackInfo)) {
             return
         }
-        val preference = if (playbackInfo.forcesInternalPlayer) {
-            PlayerPreference.INTERNAL
-        } else {
-            awaitPlayerPreference(playerPreference, viewModel.playerPreference)
-        }
+        val preference = if (playbackInfo.forcesInternalPlayer) PlayerPreference.INTERNAL else playerPreference ?: return
         if (playbackInfo.isTorrent && !p2pEnabled) {
             pendingTorrentPlaybackInfo = playbackInfo
             showP2pConsentDialog = true
@@ -268,7 +259,7 @@ fun StreamScreen(
         }
     }
 
-    suspend fun routeAutoPlay(playbackInfo: StreamPlaybackInfo) {
+    fun routeAutoPlay(playbackInfo: StreamPlaybackInfo) {
         if (openExternalInBrowser(playbackInfo)) {
             viewModel.onEvent(StreamScreenEvent.OnAutoPlayConsumed)
             return
@@ -279,11 +270,7 @@ fun StreamScreen(
             showP2pConsentDialog = true
             return
         }
-        val preference = if (playbackInfo.forcesInternalPlayer) {
-            PlayerPreference.INTERNAL
-        } else {
-            awaitPlayerPreference(playerPreference, viewModel.playerPreference)
-        }
+        val preference = if (playbackInfo.forcesInternalPlayer) PlayerPreference.INTERNAL else playerPreference ?: return
         if (uiState.isDirectAutoPlayFlow) {
             // Respect player preference even in direct autoplay flow
             when (preference) {
@@ -337,7 +324,7 @@ fun StreamScreen(
             viewModel.onEvent(StreamScreenEvent.OnAutoPlayConsumed)
             return@LaunchedEffect
         }
-        val playbackInfo = viewModel.resolveStreamForPlayback(
+        val playbackInfo = viewModel.resolveAutoPlayStreamForPlayback(
             stream = stream,
             progressPercent = (resumePercent?.toDouble() ?: 0.0) * 100.0
         )
@@ -345,9 +332,6 @@ fun StreamScreen(
             viewModel.onEvent(StreamScreenEvent.OnAutoPlayConsumed)
             return@LaunchedEffect
         }
-        // Warm the connection while the player is built. Placed after the
-        // abort check above so a cancelled auto-next chain fires no request.
-        viewModel.prewarmSelectedPlayback(playbackInfo)
         // Torrent streams have url == null but carry an infoHash; navigation
         // builds a torrent:// sentinel URL downstream.
         if (playbackInfo.url != null || (playbackInfo.isTorrent && playbackInfo.infoHash != null)) {
@@ -358,7 +342,7 @@ fun StreamScreen(
 
     LaunchedEffect(uiState.playbackErrorMessage) {
         val message = uiState.playbackErrorMessage ?: return@LaunchedEffect
-        com.nuvio.tv.ui.components.ArcNotice.makeText(context, message, Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
         viewModel.onPlaybackErrorShown()
     }
 
@@ -389,19 +373,12 @@ fun StreamScreen(
                 return@LaunchedEffect
             }
             // Cached last links do not pass through resolveStreamForPlayback, so ask here too.
-            if (!playbackInfo.isServerStream && !viewModel.isPartyJoin) {
-                viewModel.preparePlayback(
-                    playbackInfo,
-                    (resumePercent?.toDouble() ?: 0.0) * 100.0
-                )
-            }
+            viewModel.preparePlayback(
+                playbackInfo,
+                (resumePercent?.toDouble() ?: 0.0) * 100.0
+            )
             // Respect player preference for cached links too
-            val cachedPreference = if (playbackInfo.forcesInternalPlayer) {
-                PlayerPreference.INTERNAL
-            } else {
-                awaitPlayerPreference(playerPreference, viewModel.playerPreference)
-            }
-            when (cachedPreference) {
+            when (if (playbackInfo.forcesInternalPlayer) PlayerPreference.INTERNAL else playerPreference ?: return@LaunchedEffect) {
                 PlayerPreference.EXTERNAL -> {
                     val url = playbackInfo.url ?: if (playbackInfo.isTorrent) "torrent://${playbackInfo.infoHash}" else null
                     url?.let { urlString ->
@@ -455,66 +432,6 @@ fun StreamScreen(
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
             viewModel.abandonPendingUsenetPlayback()
-        }
-    }
-
-    val partyBlocked by viewModel.partyBlocked.collectAsState()
-    partyBlocked?.let { request ->
-        Box(modifier = Modifier.fillMaxSize().background(NuvioTheme.colors.Background)) {
-            RatingLimitPartyDialog(request = request, title = uiState.title, onDismiss = onBackPress)
-        }
-        return
-    }
-    val ratingPin by viewModel.ratingPin.collectAsState()
-    ratingPin?.let { request ->
-        val ratingPinError by viewModel.ratingPinError.collectAsState()
-        val ratingPinWorking by viewModel.ratingPinWorking.collectAsState()
-        val shownTitle = uiState.title.ifBlank { request.profileName }
-        if (!request.ownerHasPin) {
-            Box(modifier = Modifier.fillMaxSize().background(NuvioTheme.colors.Background)) {
-                RatingLimitNotice(
-                    heading = stringResource(R.string.rating_limit_play_heading, request.owner.name),
-                    text = stringResource(R.string.rating_limit_play_no_pin, request.owner.name, request.profileName),
-                    onDismiss = onBackPress
-                )
-            }
-            return
-        }
-        val support = when {
-            request.certification != null -> stringResource(
-                R.string.rating_limit_play_rated, shownTitle, request.certification, request.profileName, request.limit.label
-            )
-            else -> stringResource(R.string.rating_limit_play_unrated, shownTitle, request.profileName, request.limit.label)
-        }
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(NuvioTheme.colors.Background)
-        ) {
-            com.nuvio.tv.ui.screens.profile.ProfilePinOverlay(
-                state = com.nuvio.tv.ui.screens.profile.ProfilePinOverlayState.Ask(
-                    profile = request.owner,
-                    heading = stringResource(R.string.rating_limit_play_heading, request.owner.name),
-                    support = support
-                ),
-                isWorking = ratingPinWorking,
-                errorMessage = ratingPinError,
-                onClearError = viewModel::clearRatingPinError,
-                onDismiss = onBackPress,
-                onSubmit = viewModel::submitRatingPin
-            )
-        }
-        return
-    }
-
-    // The question is shown by this screen, over the source list, while it is the one on screen.
-    DisposableEffect(viewModel.rewatchConsentRepository) {
-        viewModel.rewatchConsentRepository.setLocalHostActive(true)
-        onDispose {
-            viewModel.rewatchConsentRepository.setLocalHostActive(false)
-            if (viewModel.rewatchConsentRepository.question.value != null) {
-                viewModel.rewatchConsentRepository.dismiss()
-            }
         }
     }
 
@@ -580,15 +497,10 @@ fun StreamScreen(
 
                 // Right side - Streams container
                 RightStreamSection(
-                    runtimeMinutes = uiState.runtime,
-                    pluginFooter = pluginSearchSummary?.takeIf { it.total > 0 }?.let { summary ->
-                        { PluginSearchSummaryRow(summary = summary, onClick = { showPluginBreakdown = true }) }
-                    },
                     isLoading = uiState.isLoading,
                     resumeText = resumeText,
                     error = uiState.error,
                     streams = uiState.filteredStreams,
-                    partyFingerprint = viewModel.partyFingerprint,
                     availableAddons = uiState.availableAddons,
                     sourceChips = uiState.sourceChips,
                     selectedAddonFilter = uiState.selectedAddonFilter,
@@ -598,9 +510,23 @@ fun StreamScreen(
                     hasBadgeRules = streamBadgeSettings.rules.hasImport,
                     onAddonFilterSelected = { viewModel.onEvent(StreamScreenEvent.OnAddonFilterSelected(it)) },
                     onRefresh = { viewModel.onEvent(StreamScreenEvent.OnRefresh) },
+                    sharedStream = sharedStream,
+                    partySource = partySource,
+                    onSharedStreamSelected = { stream ->
+                        scope.coroutineLaunch {
+                            val playbackInfo = viewModel.resolveStreamForPlayback(
+                                stream = stream,
+                                saveLastLink = false,
+                                progressPercent = (resumePercent?.toDouble() ?: 0.0) * 100.0
+                            )
+                            if (playbackInfo != null) {
+                                pendingRestoreOnResume = true
+                                routePlayback(playbackInfo)
+                                viewModel.onEvent(StreamScreenEvent.OnAutoPlayConsumed)
+                            }
+                        }
+                    },
                     onStreamSelected = { stream ->
-                        if (streamSelectJob?.isActive == true) return@RightStreamSection
-                        TtffTrace.begin("press_manual")
                         val currentIndex = uiState.filteredStreams.indexOfFirst {
                             it.url == stream.url &&
                                 it.infoHash == stream.infoHash &&
@@ -611,23 +537,19 @@ fun StreamScreen(
                         if (currentIndex >= 0) {
                             focusedStreamIndex = currentIndex
                         }
-                        streamSelectJob = scope.coroutineLaunch {
+                        scope.coroutineLaunch {
                             val playbackInfo = viewModel.resolveStreamForPlayback(
                                 stream = stream,
                                 progressPercent = (resumePercent?.toDouble() ?: 0.0) * 100.0
                             )
                             if (playbackInfo != null) {
                                 viewModel.persistBingeGroupForStream(stream)
-                                // Warm the connection while the player is built.
-                                viewModel.prewarmSelectedPlayback(playbackInfo)
                                 pendingRestoreOnResume = true
                                 routePlayback(playbackInfo)
                                 viewModel.onEvent(StreamScreenEvent.OnAutoPlayConsumed)
                             }
                         }
                     },
-                    // Focus is not playback consent. Even direct URLs may trigger a grab.
-                    onStreamFocused = {},
                     focusedStreamIndex = focusedStreamIndex,
                     shouldRestoreFocusedStream = restoreFocusedStream,
                     onRestoreFocusedStreamHandled = {
@@ -683,7 +605,7 @@ fun StreamScreen(
                     showP2pConsentDialog = false
                     val info = pendingTorrentPlaybackInfo!!
                     pendingTorrentPlaybackInfo = null
-                    scope.coroutineLaunch { routePlayback(info) }
+                    routePlayback(info)
                 },
                 onDismiss = {
                     showP2pConsentDialog = false
@@ -694,25 +616,11 @@ fun StreamScreen(
             )
         }
 
-        val breakdown = pluginSearchSummary
-        if (showPluginBreakdown && breakdown != null) {
-            PluginSearchBreakdownDialog(
-                summary = breakdown,
-                names = pluginNames,
-                onDismiss = { showPluginBreakdown = false }
-            )
-        }
-
     }
 }
 
-internal suspend fun awaitPlayerPreference(
-    current: PlayerPreference?,
-    source: Flow<PlayerPreference>
-): PlayerPreference = current ?: source.first()
-
 @Composable
-private fun StreamBackdrop(
+internal fun StreamBackdrop(
     backdrop: String?,
     isLoading: Boolean,
     modifier: Modifier = Modifier
@@ -735,8 +643,6 @@ private fun StreamBackdrop(
 
     Box(modifier = modifier
         .fillMaxSize()
-        .v2GlassSource()
-        .background(backgroundColor)
         .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
     ) {
         // Backdrop image
@@ -823,7 +729,7 @@ private fun LeftContentSection(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier.fillMaxWidth(0.8f)
         ) {
-            if (logoModel != null && !logoLoadFailed && !com.nuvio.tv.ui.components.titlesAsText()) {
+            if (logoModel != null && !logoLoadFailed) {
                 AsyncImage(
                     model = logoModel,
                     contentDescription = title,
@@ -837,7 +743,7 @@ private fun LeftContentSection(
             } else {
                 Text(
                     text = title,
-                    style = com.nuvio.tv.ui.components.titleStyle(MaterialTheme.typography.displaySmall),
+                    style = MaterialTheme.typography.displaySmall,
                     color = NuvioTheme.colors.TextPrimary,
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
@@ -857,9 +763,10 @@ private fun LeftContentSection(
                 )
                 if (episodeName != null) {
                     Spacer(modifier = Modifier.height(NuvioTheme.spacing.xs))
+                    val localizedEpisodeName = episodeName.localizeEpisodeTitle(LocalContext.current)
                     Text(
-                        text = episodeName.localizeEpisodeTitle(LocalContext.current),
-                        style = MaterialTheme.typography.bodyLarge,
+                        text = localizedEpisodeName,
+                        style = MaterialTheme.typography.bodyLarge.copy(textDirection = localizedEpisodeName.contentTextDirection()),
                         color = NuvioTheme.colors.TextPrimary,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
@@ -898,8 +805,6 @@ private fun LeftContentSection(
     }
 }
 
-private const val FOCUS_WARM_SETTLE_MS = 500L
-
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun RightStreamSection(
@@ -907,7 +812,6 @@ private fun RightStreamSection(
     resumeText: String?,
     error: String?,
     streams: List<Stream>,
-    partyFingerprint: com.nuvio.tv.core.party.PartyFingerprint? = null,
     availableAddons: List<String>,
     sourceChips: List<SourceChipItem>,
     selectedAddonFilter: String?,
@@ -917,18 +821,17 @@ private fun RightStreamSection(
     hasBadgeRules: Boolean = false,
     onAddonFilterSelected: (String?) -> Unit,
     onRefresh: () -> Unit,
+    sharedStream: SharedStream?,
+    partySource: PartySource?,
+    onSharedStreamSelected: (Stream) -> Unit,
     onStreamSelected: (Stream) -> Unit,
-    // Fired when a row has held focus past the settle debounce.
-    onStreamFocused: (Stream) -> Unit = {},
     focusedStreamIndex: Int,
     shouldRestoreFocusedStream: Boolean,
     onRestoreFocusedStreamHandled: () -> Unit,
     onRetry: () -> Unit,
     onExpandStreams: () -> Unit = {},
     hazeState: HazeState?,
-    modifier: Modifier = Modifier,
-    runtimeMinutes: Int? = null,
-    pluginFooter: (@Composable () -> Unit)? = null
+    modifier: Modifier = Modifier
 ) {
     val isRtl = isRtlLayout()
     var enter by remember { mutableStateOf(false) }
@@ -991,7 +894,6 @@ private fun RightStreamSection(
             firstStreamFocusRequestId += 1
         }
     }
-    // When on "All" tab and new results arrive above the focused stream, move focus to the new first item.
     var trackedFirstStreamKey by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(firstStreamKey, selectedAddonFilter, listHasFocus) {
         if (selectedAddonFilter != null) {
@@ -1022,39 +924,6 @@ private fun RightStreamSection(
         modifier = modifier
             .padding(top = NuvioTheme.spacing.xxxl, end = NuvioTheme.spacing.xxxl, bottom = NuvioTheme.spacing.xxxl)
     ) {
-        resumeText?.let { text ->
-            StreamResumePill(text = text, modifier = Modifier.padding(bottom = NuvioTheme.spacing.sm))
-        }
-        val chipRowHeight = NuvioTheme.spacing.huge
-
-        // Addon filter chips
-        Box(modifier = Modifier.height(chipRowHeight)) {
-            androidx.compose.animation.AnimatedVisibility(
-                visible = sourceChips.isNotEmpty() || (!isLoading && availableAddons.isNotEmpty()),
-                enter = fadeIn(animationSpec = tween(300)),
-                exit = fadeOut(animationSpec = tween(300))
-            ) {
-                AddonFilterChips(
-                    addons = availableAddons,
-                    sourceChips = sourceChips,
-                    selectedAddon = selectedAddonFilter,
-                    isStillFetching = sourceChips.any { it.status == SourceChipStatus.LOADING },
-                    onRefresh = {
-                        userMovedFromFirstResult = false
-                        firstResultFocusAssigned = false
-                        onRefresh()
-                    },
-                    onAddonSelected = { onAddonFilterSelected(it) },
-                    externalFocusRequesters = chipFocusRequesters,
-                    externalOrderedNames = orderedAddonNames,
-                    chipListState = chipListState,
-                    debugTag = "StreamScreen"
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(NuvioTheme.spacing.lg))
-
         androidx.compose.animation.AnimatedVisibility(
             visible = enter,
             enter = fadeIn(animationSpec = tween(260)) +
@@ -1064,14 +933,11 @@ private fun RightStreamSection(
                 ),
             exit = fadeOut(animationSpec = tween(120))
         ) {
-            // Content area
-            Box(
+            // Content area – resume pill, addon chips and streams all inside one card
+            Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .clip(RoundedCornerShape(NuvioTheme.radii.xl))
-                    .then(if (LocalV2Appearance.current != null) Modifier.nuvioGlass(GlassRole.PANEL, shape = RoundedCornerShape(NuvioTheme.radii.xl), stoneCard = true)
-                    else if (arcLook() != ArcLook.STANDARD) Modifier.arcSurface(SurfaceKind.PANEL, RoundedCornerShape(NuvioTheme.radii.xl), NuvioTheme.colors.BackgroundCard)
-                    else Modifier
                     .then(
                         if (hazeState != null) {
                             Modifier.hazeEffect(state = hazeState) {
@@ -1084,102 +950,113 @@ private fun RightStreamSection(
                         }
                     )
                     .background(
-                        arcSurfaceColor(
-                            if (hazeState != null) {
-                                Color(0xFF1C1C1E).copy(alpha = 0.65f)
-                            } else {
-                                NuvioTheme.colors.BackgroundCard.copy(alpha = 0.5f)
-                            }
-                        )
-                    )                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                val missingPlan = stream.streammux.tv.missingPlan()
-                when {
-                    isLoading -> {
-                        LoadingState(showAddonLogo = showAddonLogo)
-                    }
-                    streams.isEmpty() && missingPlan != null -> stream.streammux.tv.NoPlan(missingPlan)
-                    error != null -> {
-                        ErrorState(
-                            message = error,
-                            onRetry = onRetry
-                        )
-                    }
-                    streams.isEmpty() -> {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            EmptyState()
-                            if (pluginFooter != null) {
-                                Box(modifier = Modifier.widthIn(max = 640.dp).padding(horizontal = NuvioTheme.spacing.lg)) {
-                                    pluginFooter()
-                                }
-                            }
+                        if (hazeState != null) {
+                            Color(0xFF1C1C1E).copy(alpha = 0.65f)
+                        } else {
+                            NuvioTheme.colors.BackgroundCard.copy(alpha = 0.5f)
                         }
-                    }
-                    else -> {
-                        StreamsList(
-                            streams = streams,
-                            partyFingerprint = partyFingerprint,
-                            onStreamSelected = onStreamSelected,
-                            onStreamFocused = onStreamFocused,
-                            focusedStreamIndex = focusedStreamIndex,
-                            shouldRestoreFocusedStream = shouldRestoreFocusedStream,
-                            onRestoreFocusedStreamHandled = onRestoreFocusedStreamHandled,
-                            firstStreamFocusRequestId = firstStreamFocusRequestId,
-                            availableAddons = availableAddons,
-                            selectedAddonFilter = selectedAddonFilter,
-                            showFileSizeBadges = showFileSizeBadges,
-                            showAddonLogo = showAddonLogo,
-                            badgePlacement = badgePlacement,
-                            hasBadgeRules = hasBadgeRules,
-                            onAddonFilterSelected = { onAddonFilterSelectedGuarded(it) },
-                            orderedAddonNames = orderedAddonNames,
-                            onRequestChipFocus = { requestChipFocus(it) },
-                            onUserNavigatedFromFirstResult = {
-                                userMovedFromFirstResult = true
-                            },
-                            onFocusedStreamKeyChanged = { focusedStreamKeyInList = it },
-                            onFocusChanged = { listHasFocus = it },
-                            onExpandStreams = onExpandStreams,
-                            runtimeMinutes = runtimeMinutes,
-                            footer = pluginFooter
+                    )
+                    .padding(NuvioTheme.spacing.lg)
+            ) {
+                resumeText?.let { text ->
+                    Box(
+                        modifier = Modifier
+                            .padding(bottom = NuvioTheme.spacing.sm)
+                            .height(36.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(NuvioTheme.colors.BackgroundCard)
+                            .border(NuvioTheme.spacing.hairline, NuvioTheme.colors.Border, RoundedCornerShape(20.dp))
+                            .padding(horizontal = NuvioTheme.spacing.lg),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = text,
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = NuvioTheme.colors.TextPrimary
                         )
+                    }
+                }
+
+                // Addon filter chips
+                Box(modifier = Modifier.height(NuvioTheme.spacing.huge)) {
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = sourceChips.isNotEmpty() || (!isLoading && availableAddons.isNotEmpty()),
+                        enter = fadeIn(animationSpec = tween(300)),
+                        exit = fadeOut(animationSpec = tween(300))
+                    ) {
+                        AddonFilterChips(
+                            addons = availableAddons,
+                            sourceChips = sourceChips,
+                            selectedAddon = selectedAddonFilter,
+                            isStillFetching = sourceChips.any { it.status == SourceChipStatus.LOADING },
+                            onRefresh = {
+                                userMovedFromFirstResult = false
+                                firstResultFocusAssigned = false
+                                onRefresh()
+                            },
+                            onAddonSelected = { onAddonFilterSelected(it) },
+                            externalFocusRequesters = chipFocusRequesters,
+                            externalOrderedNames = orderedAddonNames,
+                            chipListState = chipListState,
+                            debugTag = "StreamScreen"
+                        )
+                    }
+                }
+
+                // Streams / loading / error / empty
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    contentAlignment = Alignment.Center
+                ) {
+                    val missingPlan = stream.streammux.tv.missingPlan()
+                    when {
+                        sharedStream == null && isLoading -> {
+                            LoadingState(showAddonLogo = showAddonLogo)
+                        }
+                        sharedStream == null && streams.isEmpty() && missingPlan != null -> stream.streammux.tv.NoPlan(missingPlan)
+                        sharedStream == null && error != null -> {
+                            ErrorState(
+                                message = error,
+                                onRetry = onRetry
+                            )
+                        }
+                        sharedStream == null && streams.isEmpty() -> {
+                            EmptyState()
+                        }
+                        else -> {
+                            StreamsList(
+                                streams = streams,
+                                sharedStream = sharedStream,
+                                partySource = partySource,
+                                onSharedStreamSelected = onSharedStreamSelected,
+                                onStreamSelected = onStreamSelected,
+                                focusedStreamIndex = focusedStreamIndex,
+                                shouldRestoreFocusedStream = shouldRestoreFocusedStream,
+                                onRestoreFocusedStreamHandled = onRestoreFocusedStreamHandled,
+                                firstStreamFocusRequestId = firstStreamFocusRequestId,
+                                availableAddons = availableAddons,
+                                selectedAddonFilter = selectedAddonFilter,
+                                showFileSizeBadges = showFileSizeBadges,
+                                showAddonLogo = showAddonLogo,
+                                badgePlacement = badgePlacement,
+                                hasBadgeRules = hasBadgeRules,
+                                onAddonFilterSelected = { onAddonFilterSelectedGuarded(it) },
+                                orderedAddonNames = orderedAddonNames,
+                                onRequestChipFocus = { requestChipFocus(it) },
+                                onUserNavigatedFromFirstResult = {
+                                    userMovedFromFirstResult = true
+                                },
+                                onFocusedStreamKeyChanged = { focusedStreamKeyInList = it },
+                                onFocusChanged = { listHasFocus = it },
+                                onExpandStreams = onExpandStreams
+                            )
+                        }
                     }
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun StreamResumePill(text: String, modifier: Modifier = Modifier) {
-    if (LocalV2Appearance.current != null) {
-        val shape = remember { RoundedCornerShape(12.dp) }
-        Box(
-            modifier = modifier
-                .nuvioGlass(GlassRole.CONTROL, shape = shape)
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(text = text, style = MaterialTheme.typography.labelLarge, color = NuvioTheme.colors.TextPrimary)
-        }
-        return
-    }
-    val shape = RoundedCornerShape(20.dp)
-    Box(
-        modifier = modifier
-            .height(36.dp)
-            .clip(shape)
-            .arcSurface(SurfaceKind.PLAIN, shape, NuvioTheme.colors.BackgroundCard)
-            .border(NuvioTheme.spacing.hairline, arcControlLine(NuvioTheme.colors.Border), shape)
-            .padding(horizontal = NuvioTheme.spacing.lg),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-            color = NuvioTheme.colors.TextPrimary
-        )
     }
 }
 
@@ -1195,6 +1072,7 @@ private fun ErrorState(
     message: String,
     onRetry: () -> Unit
 ) {
+    if (com.nuvio.tv.BuildConfig.STREAMMUX) return stream.streammux.tv.look.NothingToPlay(message, stringResource(R.string.stream_retry), onRetry)
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
@@ -1218,33 +1096,29 @@ private fun ErrorState(
 
         Spacer(modifier = Modifier.height(NuvioTheme.spacing.xl))
 
-        if (LocalV2Appearance.current != null) {
-            com.nuvio.tv.ui.v2.components.NuvioFilterPill(onClick = onRetry) {
-                Text(stringResource(R.string.stream_retry), color = if (com.nuvio.tv.ui.v2.components.LocalFilterPillOnPill.current) com.nuvio.tv.ui.v2.appearance.PureBlackLook.PillText else NuvioTheme.colors.TextPrimary)
-            }
-        } else {
         var isFocused by remember { mutableStateOf(false) }
-        ArcOwnCard(
+        Card(
             onClick = onRetry,
             modifier = Modifier.onFocusChanged { isFocused = it.isFocused },
-            rest = NuvioTheme.colors.BackgroundCard,
-            focusedRest = NuvioTheme.colors.Secondary,
+            colors = CardDefaults.colors(
+                containerColor = NuvioTheme.colors.BackgroundCard,
+                focusedContainerColor = NuvioTheme.colors.Secondary
+            ),
             border = CardDefaults.border(
                 focusedBorder = Border(
                     border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
                     shape = RoundedCornerShape(NuvioTheme.radii.sm)
                 )
             ),
-            shape = RoundedCornerShape(NuvioTheme.radii.sm),
-            scale = 1.02f
-        ) { focusedInk ->
+            shape = CardDefaults.shape(shape = RoundedCornerShape(NuvioTheme.radii.sm)),
+            scale = CardDefaults.scale(focusedScale = 1.02f)
+        ) {
             Text(
                 text = stringResource(R.string.stream_retry),
                 style = MaterialTheme.typography.labelLarge,
-                color = focusedInk ?: (if (isFocused) NuvioTheme.colors.OnSecondary else NuvioTheme.colors.TextPrimary),
+                color = if (isFocused) NuvioTheme.colors.OnSecondary else NuvioTheme.colors.TextPrimary,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
             )
-        }
         }
     }
 }
@@ -1278,9 +1152,10 @@ private fun EmptyState() {
 @Composable
 private fun StreamsList(
     streams: List<Stream>,
-    partyFingerprint: com.nuvio.tv.core.party.PartyFingerprint? = null,
+    sharedStream: SharedStream?,
+    partySource: PartySource?,
+    onSharedStreamSelected: (Stream) -> Unit,
     onStreamSelected: (Stream) -> Unit,
-    onStreamFocused: (Stream) -> Unit = {},
     focusedStreamIndex: Int = 0,
     shouldRestoreFocusedStream: Boolean = false,
     onRestoreFocusedStreamHandled: () -> Unit = {},
@@ -1297,14 +1172,9 @@ private fun StreamsList(
     onUserNavigatedFromFirstResult: () -> Unit = {},
     onFocusedStreamKeyChanged: (String?) -> Unit = {},
     onFocusChanged: (Boolean) -> Unit = {},
-    onExpandStreams: () -> Unit = {},
-    runtimeMinutes: Int? = null,
-    footer: (@Composable () -> Unit)? = null
+    onExpandStreams: () -> Unit = {}
 ) {
     val isRtl = isRtlLayout()
-    val formatRulesContext = LocalContext.current
-    val formatRules by remember { com.nuvio.tv.core.formatcheck.FormatCheckStore.rules(formatRulesContext) }
-        .collectAsState(initial = emptyMap())
     val lastKeyRepeatDispatchRef = remember { java.util.concurrent.atomic.AtomicLong(0L) }
     val restoreFocusRequester = remember { FocusRequester() }
     val streamListState = rememberLazyListState()
@@ -1317,18 +1187,6 @@ private fun StreamsList(
             stream.stableKey(occurrence)
         }
     }
-    val warnedStreamKeys = remember(streamKeys, formatRules) {
-        if (formatRules.isEmpty()) emptySet() else streams.indices.filter {
-            com.nuvio.tv.core.formatcheck.FormatCheckStreamRules.actionFor(streams[it], formatRules) ==
-                com.nuvio.tv.core.formatcheck.StreamAction.WARN
-        }.mapTo(HashSet()) { streamKeys[it] }
-    }
-    val smallBox = remember { LargeFileNote.isSmallBox(formatRulesContext) }
-    val largeFileKinds = remember(streamKeys, runtimeMinutes, smallBox) {
-        if (!smallBox) emptyMap() else streams.indices.mapNotNull { index ->
-            LargeFileNote.kindFor(streams[index], runtimeMinutes)?.let { streamKeys[index] to it }
-        }.toMap()
-    }
     val firstStreamKey = streamKeys.firstOrNull()
     val streamFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
     remember(streamKeys) {
@@ -1336,6 +1194,9 @@ private fun StreamsList(
         streamFocusRequesters.keys.retainAll(validKeys)
     }
     var firstCardHasFocus by remember(firstStreamKey) { mutableStateOf(false) }
+    val sharedFocusRequester = remember { FocusRequester() }
+    var sharedCardHasFocus by remember { mutableStateOf(false) }
+    val partySourceLabel = stringResource(R.string.party_source)
 
     var focusedStreamKey by remember { mutableStateOf<String?>(null) }
     val prevStreamKeysRef = remember { mutableStateOf(streamKeys) }
@@ -1371,8 +1232,22 @@ private fun StreamsList(
         streamListState.scrollToItem(0)
         repeat(30) {
             withFrameNanos { }
-            if (firstCardHasFocus) return@LaunchedEffect
-            runCatching { streamFocusRequesters.getValue(requestedKey).requestFocus() }
+            if (firstCardHasFocus || sharedCardHasFocus) return@LaunchedEffect
+            runCatching {
+                if (sharedStream != null) sharedFocusRequester.requestFocus()
+                else streamFocusRequesters.getValue(requestedKey).requestFocus()
+            }
+        }
+    }
+
+    val sharedStreamUrl = sharedStream?.stream?.url
+    LaunchedEffect(sharedStreamUrl) {
+        if (sharedStreamUrl == null || shouldRestoreFocusedStream) return@LaunchedEffect
+        streamListState.scrollToItem(0)
+        repeat(30) {
+            withFrameNanos { }
+            if (sharedCardHasFocus) return@LaunchedEffect
+            runCatching { sharedFocusRequester.requestFocus() }
         }
     }
 
@@ -1394,14 +1269,14 @@ private fun StreamsList(
     }
 
     // Load more streams when scrolling near the bottom of the current page.
-    val lastVisibleIndex = remember(streamListState) {
-        androidx.compose.runtime.derivedStateOf {
+    val currentOnExpandStreams by rememberUpdatedState(onExpandStreams)
+    LaunchedEffect(streamListState, streams.size) {
+        snapshotFlow {
             streamListState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-        }
-    }
-    LaunchedEffect(lastVisibleIndex.value, streams.size) {
-        if (lastVisibleIndex.value >= streams.size - 20) {
-            onExpandStreams()
+        }.collect { lastVisibleIndex ->
+            if (lastVisibleIndex >= streams.size - 20) {
+                currentOnExpandStreams()
+            }
         }
     }
 
@@ -1409,7 +1284,6 @@ private fun StreamsList(
         state = streamListState,
         modifier = Modifier
             .fillMaxSize()
-            .padding(NuvioTheme.spacing.lg)
             .onFocusChanged { onFocusChanged(it.hasFocus) }
             .onKeyEvent { event ->
                 if (event.nativeKeyEvent.action != KeyEvent.ACTION_DOWN) return@onKeyEvent false
@@ -1449,21 +1323,54 @@ private fun StreamsList(
         verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md),
         contentPadding = PaddingValues(start = NuvioTheme.spacing.sm, end = NuvioTheme.spacing.sm, top = NuvioTheme.spacing.sm, bottom = NuvioTheme.spacing.xxl)
     ) {
+        sharedStream?.let { shared ->
+            item(key = "party_shared_stream") {
+                Column(
+                    modifier = Modifier.padding(vertical = NuvioTheme.spacing.xs),
+                    verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.sm)
+                ) {
+                    Text(
+                        text = stringResource(R.string.party_shared_by, shared.hostName),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = NuvioTheme.colors.TextSecondary,
+                        modifier = Modifier.padding(start = NuvioTheme.spacing.xs)
+                    )
+                    StreamProviderHeader(streamProviderHeader(shared.stream))
+                    StreamCard(
+                        stream = shared.stream,
+                        showFileSizeBadges = showFileSizeBadges,
+                        showAddonLogo = showAddonLogo,
+                        badgePlacement = badgePlacement,
+                        onClick = { onSharedStreamSelected(shared.stream) },
+                        focusRequester = sharedFocusRequester,
+                        onFocusChanged = { focused -> sharedCardHasFocus = focused },
+                        onUpKey = {
+                            val idx = if (selectedAddonFilter == null) 1
+                                      else orderedAddonNames.indexOf(selectedAddonFilter) + 2
+                            onRequestChipFocus(idx)
+                        },
+                        outlined = true
+                    )
+                }
+            }
+        }
         itemsIndexed(streams, key = { index, _ ->
             streamKeys[index]
         }) { index, stream ->
-            Box(modifier = Modifier.padding(vertical = NuvioTheme.spacing.xs)) {
+            Column(
+                modifier = Modifier.padding(vertical = NuvioTheme.spacing.xs),
+                verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.sm)
+            ) {
+                StreamProviderHeader(streamProviderHeader(stream, streams.getOrNull(index - 1)))
+                val isPartySource = partySource?.matches(stream) == true
                 StreamCard(
                     stream = stream,
-                    partyLabel = partyFingerprint?.let { partyMatchLabel(it, stream) },
                     showFileSizeBadges = showFileSizeBadges,
                     showAddonLogo = showAddonLogo,
                     badgePlacement = badgePlacement,
                     reserveBadgeSpace = hasBadgeRules && stream.badges.isEmpty(),
-                    formatCheckWarning = streamKeys[index] in warnedStreamKeys,
-                    largeFile = largeFileKinds[streamKeys[index]],
+                    label = partySourceLabel.takeIf { isPartySource },
                     onClick = { onStreamSelected(stream) },
-                    onFocusSettled = { onStreamFocused(stream) },
                     focusRequester = when {
                         shouldRestoreFocusedStream && index == focusedStreamIndex.coerceIn(0, (streams.lastIndex).coerceAtLeast(0)) -> restoreFocusRequester
                         else -> streamFocusRequesters.getOrPut(streamKeys[index]) { FocusRequester() }
@@ -1477,7 +1384,7 @@ private fun StreamsList(
                             firstCardHasFocus = focused
                         }
                     },
-                    onUpKey = if (index == 0) {{
+                    onUpKey = if (index == 0 && sharedStream == null) {{
                         val idx = if (selectedAddonFilter == null) 1
                                   else orderedAddonNames.indexOf(selectedAddonFilter) + 2
                         onRequestChipFocus(idx)
@@ -1485,57 +1392,47 @@ private fun StreamsList(
                 )
             }
         }
-        if (footer != null) {
-            item(key = "plugin_search_summary") {
-                Box(modifier = Modifier.padding(vertical = NuvioTheme.spacing.xs)) { footer() }
-            }
-        }
     }
 }
 
 @Composable
+private fun StreamProviderHeader(sourceName: String?) {
+    sourceName?.let { sourceName ->
+        Text(
+            text = sourceName,
+            modifier = Modifier.padding(start = NuvioTheme.spacing.lg),
+            style = MaterialTheme.typography.labelSmall.copy(
+                textDirection = sourceName.contentTextDirection()
+            ),
+            color = NuvioTheme.extendedColors.textSecondary
+        )
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
 private fun StreamCard(
     stream: Stream,
-    partyLabel: String? = null,
     showFileSizeBadges: Boolean,
     showAddonLogo: Boolean,
     badgePlacement: StreamBadgePlacement,
     reserveBadgeSpace: Boolean = false,
-    formatCheckWarning: Boolean = false,
-    largeFile: LargeFileKind? = null,
     onClick: () -> Unit,
-    onFocusSettled: () -> Unit = {},
     focusRequester: FocusRequester? = null,
     onFocusChanged: ((Boolean) -> Unit)? = null,
-    onUpKey: (() -> Unit)? = null
+    onUpKey: (() -> Unit)? = null,
+    outlined: Boolean = false,
+    label: String? = null
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
     val unknownStreamLabel = stringResource(R.string.stream_unknown)
     val streamName = remember(stream, unknownStreamLabel) { stream.getDisplayNameOrNull() ?: unknownStreamLabel }
     val streamDescription = remember(stream) { stream.getDisplayDescription() }
-    val decimalFileSize = remember(stream, showFileSizeBadges) {
-        showFileSizeBadges && stream.behaviorHints?.videoSize?.let {
-            com.nuvio.tv.core.debrid.StreamTextSizeParser.writesDecimalSize(stream, it)
-        } == true
-    }
     val hasBadges = stream.badges.isNotEmpty() || (showFileSizeBadges && stream.behaviorHints?.videoSize != null) || reserveBadgeSpace
     val cardShape = RoundedCornerShape(NuvioTheme.radii.md)
-    val hasGradientFocusRing = NuvioTheme.palette.focusRingGradient.size > 1
 
     var isFocused by remember { mutableStateOf(false) }
-
-    // When this row holds focus past the settle debounce, warm its
-    // connection. The effect is keyed on isFocused, so moving focus away
-    // cancels the pending delay before it fires -- arrowing through the list
-    // warms nothing; settling on a row for 500 ms warms it. The warm itself
-    // (and its direct-only scoping) is decided by the screen-level handler.
-    LaunchedEffect(isFocused) {
-        if (isFocused) {
-            kotlinx.coroutines.delay(FOCUS_WARM_SETTLE_MS)
-            onFocusSettled()
-        }
-    }
 
     // Track whether badges transitioned from empty to non-empty while this
     // card was composed. If they did, we animate. If the card enters
@@ -1552,16 +1449,14 @@ private fun StreamCard(
             ImageRequest.Builder(context)
                 .data(logo)
                 .size(width = logoDecodeSize, height = logoDecodeSize)
-                .transformations(RoundedKeepSizeTransformation(logoDecodeSize / 8f))
-                .memoryCacheKey("${logo}_${logoDecodeSize}x${logoDecodeSize}_r")
+                .memoryCacheKey("${logo}_${logoDecodeSize}x${logoDecodeSize}")
                 .crossfade(false)
                 .build()
         }
     }
 
-    StreamResultSurface(
+    Card(
         onClick = onClick,
-        focused = isFocused,
         modifier = Modifier
             .fillMaxWidth()
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
@@ -1573,7 +1468,20 @@ private fun StreamCard(
                 if (event.nativeKeyEvent.action == KeyEvent.ACTION_DOWN && event.key == Key.DirectionUp) {
                     onUpKey(); true
                 } else false
-            } else Modifier)
+            } else Modifier),
+        colors = CardDefaults.colors(
+            containerColor = NuvioTheme.colors.BackgroundElevated,
+            focusedContainerColor = NuvioTheme.colors.BackgroundElevated
+        ),
+        shape = CardDefaults.shape(shape = cardShape),
+        border = CardDefaults.border(
+            border = outlineBorder(outlined, cardShape),
+            focusedBorder = Border(
+                border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
+                shape = cardShape
+            )
+        ),
+        scale = CardDefaults.scale(focusedScale = 1f)
     ) {
         Row(
             modifier = Modifier
@@ -1586,20 +1494,12 @@ private fun StreamCard(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.xs)
             ) {
-                if (partyLabel != null) {
-                    Text(
-                        text = partyLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = NuvioTheme.extendedColors.textSecondary
-                    )
-                }
                 if (hasBadges && badgePlacement == StreamBadgePlacement.TOP) {
                     if (stream.badges.isNotEmpty() || (showFileSizeBadges && stream.behaviorHints?.videoSize != null)) {
                         StreamBadgeChips(
                             badges = stream.badges,
                             fileSizeBytes = stream.behaviorHints?.videoSize,
                             showFileSizeBadge = showFileSizeBadges,
-                            decimalFileSize = decimalFileSize,
                             animate = shouldAnimateBadges,
                             focused = isFocused
                         )
@@ -1609,61 +1509,32 @@ private fun StreamCard(
                     Spacer(modifier = Modifier.height(NuvioTheme.spacing.xxs))
                 }
 
-                Text(
-                    text = streamName,
+                Row(
                     modifier = Modifier.align(streamName.contentTextDirection().toAbsoluteAlignment()),
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        textDirection = streamName.contentTextDirection()
-                    ),
-                    color = NuvioTheme.colors.TextPrimary
-                )
-
-                stream.pluginSourceName?.takeIf { it.isNotBlank() && it != stream.addonName }?.let { sourceName ->
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.sm)
+                ) {
                     Text(
-                        text = sourceName,
-                        modifier = Modifier.align(sourceName.contentTextDirection().toAbsoluteAlignment()),
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            textDirection = sourceName.contentTextDirection()
+                        text = streamName,
+                        modifier = Modifier.weight(1f, fill = false),
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            textDirection = streamName.contentTextDirection()
                         ),
-                        color = NuvioTheme.extendedColors.textSecondary
-                    )
-                }
-
-                if (formatCheckWarning) {
-                    Text(
-                        text = stringResource(R.string.format_check_stream_warning),
-                        style = MaterialTheme.typography.bodySmall,
                         color = NuvioTheme.colors.TextPrimary
                     )
-                }
-
-                if (largeFile != null) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.xs)) {
-                        Icon(
-                            imageVector = Icons.Default.Warning,
-                            contentDescription = null,
-                            modifier = Modifier
-                                .padding(top = 2.dp)
-                                .size(14.dp),
-                            tint = NuvioTheme.colors.Warning
-                        )
+                    if (label != null) {
                         Text(
-                            text = stringResource(
-                                when {
-                                    !isFocused -> R.string.stream_large_file_short
-                                    largeFile == LargeFileKind.Uhd -> R.string.stream_large_file_uhd
-                                    else -> R.string.stream_large_file_other
-                                }
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = NuvioTheme.colors.Warning
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = NuvioTheme.colors.Secondary,
+                            maxLines = 1
                         )
                     }
                 }
 
                 streamDescription?.let { description ->
                     if (description.isNotBlank() && description != streamName) {
-                        com.nuvio.tv.ui.components.EmojiHeavyText(
+                        Text(
                             text = description,
                             modifier = Modifier.align(description.contentTextDirection().toAbsoluteAlignment()),
                             style = MaterialTheme.typography.bodySmall.copy(
@@ -1680,7 +1551,6 @@ private fun StreamCard(
                             badges = stream.badges,
                             fileSizeBytes = stream.behaviorHints?.videoSize,
                             showFileSizeBadge = showFileSizeBadges,
-                            decimalFileSize = decimalFileSize,
                             animate = shouldAnimateBadges,
                             focused = isFocused,
                             modifier = Modifier.padding(top = NuvioTheme.spacing.xxs)
@@ -1701,7 +1571,9 @@ private fun StreamCard(
                             // Decorative: the addon name is announced by the sibling Text below,
                             // so naming the logo too would duplicate it in the merged card.
                             contentDescription = null,
-                            modifier = Modifier.size(NuvioTheme.spacing.xxl),
+                            modifier = Modifier
+                                .size(NuvioTheme.spacing.xxl)
+                                .clip(RoundedCornerShape(NuvioTheme.radii.xs)),
                             contentScale = ContentScale.Fit
                         )
                     }
@@ -1722,37 +1594,16 @@ private fun StreamCard(
     }
 }
 
-@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-internal fun StreamResultSurface(
-    onClick: () -> Unit,
-    focused: Boolean,
-    modifier: Modifier,
-    content: @Composable () -> Unit
-) {
-    if (LocalV2Appearance.current != null) {
-        val shape = remember { RoundedCornerShape(18.dp) }
-        Box(
-            modifier.nuvioV2Focus(focused, shape, stationary = true)
-                // Everything in a result row sits inside its padding, so only the rim needs the outline.
-                .nuvioGlass(GlassRole.CONTROL, focused, shape, clipContent = false)
-                .nuvioRemoteClick(onClick)
-                .clickable(remember { MutableInteractionSource() }, indication = null, onClick = onClick)
-        ) { content() }
+private fun outlineBorder(outlined: Boolean, shape: RoundedCornerShape): Border =
+    if (outlined) {
+        Border(
+            border = BorderStroke(NuvioTheme.spacing.hairline, NuvioTheme.colors.Primary.copy(alpha = 0.65f)),
+            shape = shape
+        )
     } else {
-        val shape = RoundedCornerShape(NuvioTheme.radii.md)
-        val body = arcSurfaceColor(NuvioTheme.colors.BackgroundElevated)
-        val line = arcControlLine(Color.Transparent)
-        Card(
-            onClick = onClick,
-            modifier = modifier,
-            colors = CardDefaults.colors(containerColor = body, focusedContainerColor = body),
-            border = CardDefaults.border(border = Border(BorderStroke(NuvioTheme.spacing.hairline, line), shape = shape)),
-            shape = CardDefaults.shape(shape = shape),
-            scale = CardDefaults.scale(focusedScale = 1f)
-        ) { content() }
+        Border.None
     }
-}
 
 @Composable
 internal fun PlayerChoiceDialog(
@@ -1766,36 +1617,11 @@ internal fun PlayerChoiceDialog(
         focusRequester.requestFocus()
     }
 
-    if (LocalV2Appearance.current != null) {
-        androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
-            Column(
-                Modifier.width(400.dp).nuvioGlass(GlassRole.MODAL).padding(24.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                Text(
-                    stringResource(R.string.stream_player_picker_title),
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = NuvioTheme.colors.TextPrimary
-                )
-                com.nuvio.tv.ui.components.PanelActionRow(
-                    label = stringResource(R.string.stream_player_internal),
-                    onClick = onInternalSelected,
-                    focusRequester = focusRequester
-                )
-                com.nuvio.tv.ui.components.PanelActionRow(
-                    label = stringResource(R.string.stream_player_external),
-                    onClick = onExternalSelected
-                )
-            }
-        }
-        return
-    }
-
     androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
         Box(
             modifier = Modifier
                 .clip(RoundedCornerShape(NuvioTheme.radii.xl))
-                .then(Modifier.arcSurface(SurfaceKind.POPUP, RoundedCornerShape(NuvioTheme.radii.xl), NuvioTheme.colors.BackgroundCard))
+                .background(NuvioTheme.colors.BackgroundCard)
         ) {
             Column(
                 modifier = Modifier
@@ -1817,27 +1643,29 @@ internal fun PlayerChoiceDialog(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     var internalFocused by remember { mutableStateOf(false) }
-                    ArcOwnCard(
+                    Card(
                         onClick = onInternalSelected,
                         modifier = Modifier
                             .weight(1f)
                             .focusRequester(focusRequester)
                             .onFocusChanged { internalFocused = it.isFocused },
-                        rest = NuvioTheme.colors.BackgroundElevated,
-                        focusedRest = NuvioTheme.colors.Secondary,
+                        colors = CardDefaults.colors(
+                            containerColor = NuvioTheme.colors.BackgroundElevated,
+                            focusedContainerColor = NuvioTheme.colors.Secondary
+                        ),
                         border = CardDefaults.border(
                             focusedBorder = Border(
                                 border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
                                 shape = RoundedCornerShape(NuvioTheme.radii.md)
                             )
                         ),
-                        shape = RoundedCornerShape(NuvioTheme.radii.md),
-                        scale = 1.05f
-                    ) { focusedInk ->
+                        shape = CardDefaults.shape(shape = RoundedCornerShape(NuvioTheme.radii.md)),
+                        scale = CardDefaults.scale(focusedScale = 1.05f)
+                    ) {
                         Text(
                             text = stringResource(R.string.stream_player_internal),
                             style = MaterialTheme.typography.titleMedium,
-                            color = focusedInk ?: (if (internalFocused) NuvioTheme.colors.OnSecondary else NuvioTheme.colors.TextPrimary),
+                            color = if (internalFocused) NuvioTheme.colors.OnSecondary else NuvioTheme.colors.TextPrimary,
                             modifier = Modifier
                                 .padding(horizontal = NuvioTheme.spacing.lg, vertical = 14.dp)
                                 .fillMaxWidth(),
@@ -1846,26 +1674,28 @@ internal fun PlayerChoiceDialog(
                     }
 
                     var externalFocused by remember { mutableStateOf(false) }
-                    ArcOwnCard(
+                    Card(
                         onClick = onExternalSelected,
                         modifier = Modifier
                             .weight(1f)
                             .onFocusChanged { externalFocused = it.isFocused },
-                        rest = NuvioTheme.colors.BackgroundElevated,
-                        focusedRest = NuvioTheme.colors.Secondary,
+                        colors = CardDefaults.colors(
+                            containerColor = NuvioTheme.colors.BackgroundElevated,
+                            focusedContainerColor = NuvioTheme.colors.Secondary
+                        ),
                         border = CardDefaults.border(
                             focusedBorder = Border(
                                 border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
                                 shape = RoundedCornerShape(NuvioTheme.radii.md)
                             )
                         ),
-                        shape = RoundedCornerShape(NuvioTheme.radii.md),
-                        scale = 1.05f
-                    ) { focusedInk ->
+                        shape = CardDefaults.shape(shape = RoundedCornerShape(NuvioTheme.radii.md)),
+                        scale = CardDefaults.scale(focusedScale = 1.05f)
+                    ) {
                         Text(
                             text = stringResource(R.string.stream_player_external),
                             style = MaterialTheme.typography.titleMedium,
-                            color = focusedInk ?: (if (externalFocused) NuvioTheme.colors.OnSecondary else NuvioTheme.colors.TextPrimary),
+                            color = if (externalFocused) NuvioTheme.colors.OnSecondary else NuvioTheme.colors.TextPrimary,
                             modifier = Modifier
                                 .padding(horizontal = NuvioTheme.spacing.lg, vertical = 14.dp)
                                 .fillMaxWidth(),

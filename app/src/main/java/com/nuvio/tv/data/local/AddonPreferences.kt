@@ -5,7 +5,6 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import com.nuvio.tv.core.profile.ProfileManager
-import com.nuvio.tv.core.util.canonicalizeAddonUrl
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -49,9 +48,20 @@ class AddonPreferences @Inject constructor(
     private val legacyUrlsKey = stringSetPreferencesKey("installed_addon_urls")
     private val userSetNamesKey = stringPreferencesKey("addon_user_set_names")
     private val addonEnabledStatesKey = stringPreferencesKey("installed_addon_enabled_states")
-    // Canonicalisation lives in core.util - one implementation
-    // shared with AddonRepositoryImpl and AddonSyncService.
-    private fun canonicalizeUrl(url: String): String = canonicalizeAddonUrl(url)
+    private val manifestSuffix = "/manifest.json"
+
+    private fun canonicalizeUrl(url: String): String {
+        val trimmed = url.trim().trimEnd('/')
+        val queryStart = trimmed.indexOf('?')
+        val path = if (queryStart >= 0) trimmed.substring(0, queryStart) else trimmed
+        val query = if (queryStart >= 0) trimmed.substring(queryStart) else ""
+        val cleanPath = if (path.endsWith(manifestSuffix, ignoreCase = true)) {
+            path.dropLast(manifestSuffix.length).trimEnd('/')
+        } else {
+            path.trimEnd('/')
+        }
+        return cleanPath + query
+    }
 
     val installedAddonUrls: Flow<List<String>> = effectiveProfileIdFlow.flatMapLatest { pid ->
         factory.get(pid, FEATURE).data.map { preferences ->
@@ -139,21 +149,6 @@ class AddonPreferences @Inject constructor(
             preferences[addonEnabledStatesKey] = gson.toJson(
                 orderedUrls.associateWith { url -> currentStates[url] ?: true }
             )
-            changed = true
-        }
-        return changed
-    }
-
-    /** Changes only the order: an add-on missing from [urls] keeps its place, an unknown one is not added. */
-    suspend fun reorderAddons(urls: List<String>): Boolean {
-        val active = profileManager.activeProfile
-        if (active != null && !active.isPrimary && active.usesPrimaryAddons) return false
-        var changed = false
-        store().edit { preferences ->
-            val currentUrls = getCurrentList(preferences).map(::canonicalizeUrl)
-            val reordered = reorderKeepingMembership(currentUrls, urls.map(::canonicalizeUrl))
-            if (reordered == currentUrls) return@edit
-            preferences[orderedUrlsKey] = gson.toJson(reordered)
             changed = true
         }
         return changed
@@ -247,21 +242,4 @@ class AddonPreferences @Inject constructor(
         "https://v3-cinemeta.strem.io",
         "https://opensubtitles-v3.strem.io"
     )
-}
-
-/** [current] with the entries named in [wanted] put in that order; every other entry stays in its slot. */
-internal fun reorderKeepingMembership(current: List<String>, wanted: List<String>): List<String> {
-    val storedByKey = HashMap<String, String>()
-    current.forEach { storedByKey.putIfAbsent(it.lowercase(), it) }
-    val order = LinkedHashSet<String>()
-    wanted.forEach { url ->
-        val key = url.lowercase()
-        if (key in storedByKey) order.add(key)
-    }
-    val next = order.iterator()
-    val placed = HashSet<String>()
-    return current.map { url ->
-        val key = url.lowercase()
-        if (key in order && placed.add(key)) storedByKey.getValue(next.next()) else url
-    }
 }

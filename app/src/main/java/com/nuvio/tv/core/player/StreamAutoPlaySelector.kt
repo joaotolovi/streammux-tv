@@ -1,21 +1,16 @@
 package com.nuvio.tv.core.player
 
-import android.util.Log
 import com.nuvio.tv.core.build.AppFeaturePolicy
 import com.nuvio.tv.core.usenet.BuiltInUsenetService
 import com.nuvio.tv.data.local.StreamAutoPlayMode
 import com.nuvio.tv.data.local.StreamAutoPlaySource
-import com.nuvio.tv.data.local.StreamListSort
 import com.nuvio.tv.domain.model.AddonStreams
-import com.nuvio.tv.domain.model.DebridStreamPreferences
 import com.nuvio.tv.domain.model.Stream
 import com.nuvio.tv.domain.model.StreamDebridCacheState
 import com.nuvio.tv.domain.model.indexOfPluginBingeMatch
 import com.nuvio.tv.domain.model.scraperIdFromPluginBingeGroup
 
 object StreamAutoPlaySelector {
-    private const val TAG = "StreamAutoPlay"
-
     fun orderAddonStreams(
         streams: List<AddonStreams>,
         installedOrder: List<String>,
@@ -28,10 +23,9 @@ object StreamAutoPlaySelector {
             val (first, rest) = streams.partition { isFromAddon(it, firstAddonName) }
             if (first.isNotEmpty()) return first + orderAddonStreams(rest, installedOrder, preferredNames)
         }
-        val (servers, rest) = streams.partition { it.addonName in preferredNames || it.isServerGroup() }
-        if (servers.isNotEmpty()) {
-            val (preferred, others) = servers.partition { it.addonName in preferredNames }
-            return preferred + others + orderAddonStreams(rest, installedOrder)
+        if (preferredNames.isNotEmpty()) {
+            val (preferred, rest) = streams.partition { it.addonName in preferredNames }
+            return preferred + orderAddonStreams(rest, installedOrder)
         }
 
         val addonRankByName = HashMap<String, Int>(installedOrder.size)
@@ -54,8 +48,6 @@ object StreamAutoPlaySelector {
         return directDebridEntries + orderedAddons + pluginEntries
     }
 
-    private fun AddonStreams.isServerGroup(): Boolean = streams.any { it.serverTarget != null }
-
     fun isFromAddon(group: AddonStreams, name: String): Boolean =
         group.addonName == name || group.streams.any { it.addonName == name }
 
@@ -64,6 +56,8 @@ object StreamAutoPlaySelector {
         // except nuvio:// links, which open a page inside Nuvio.
         if (stream.isExternal()) return stream.externalUrl?.startsWith("nuvio://", ignoreCase = true) == true
         if (stream.serverTarget != null) return true
+        // Streams with a direct URL are always playable regardless of debrid cache status.
+        if (stream.getStreamUrl() != null) return true
         when (stream.debridCacheStatus?.state) {
             StreamDebridCacheState.CHECKING,
             StreamDebridCacheState.NOT_CACHED,
@@ -71,33 +65,12 @@ object StreamAutoPlaySelector {
             StreamDebridCacheState.CACHED,
             null -> Unit
         }
-        return stream.getStreamUrl() != null ||
-            stream.isTorrent() ||
+        return stream.isTorrent() ||
             stream.isDirectDebrid() ||
             stream.isUsenet() ||
             // A YouTube id is resolved to a playable URL on the device when the stream is played.
             // Builds without in-app YouTube playback open the watch page instead, an external link.
             (AppFeaturePolicy.youTubeTrailerPlaybackEnabled && stream.youTubeIdToResolve() != null)
-    }
-
-    /**
-     * The best playable stream of the release [nextFilename] names, from any add-on, and only
-     * from [bingeGroup] when one is given. Several add-ons can list the same file, so the matches
-     * are ranked rather than taken in list order.
-     */
-    fun selectByFilename(
-        streams: List<Stream>,
-        nextFilename: String,
-        bingeGroup: String? = null,
-        debridStreamPreferences: DebridStreamPreferences? = null
-    ): Stream? {
-        val matches = streams.filter { stream ->
-            !stream.isExternal() &&
-                (bingeGroup == null || stream.behaviorHints?.bingeGroup == bingeGroup) &&
-                FilenameEpisodeMatcher.matches(stream.behaviorHints?.filename, nextFilename) &&
-                isPlayable(stream)
-        }
-        return StreamQualityRank.rank(matches, debridStreamPreferences).firstOrNull()
     }
 
     /**
@@ -146,9 +119,7 @@ object StreamAutoPlaySelector {
         selectedPlugins: Set<String>,
         preferredBingeGroup: String? = null,
         preferBingeGroupInSelection: Boolean = false,
-        bingeGroupOnly: Boolean = false,
-        debridStreamPreferences: DebridStreamPreferences? = null,
-        listSort: StreamListSort = StreamListSort.SOURCE_ORDER
+        bingeGroupOnly: Boolean = false
     ): Stream? {
         if (streams.isEmpty()) return null
 
@@ -166,13 +137,11 @@ object StreamAutoPlaySelector {
         val sourceScopedStreams = when (effectiveSource) {
             StreamAutoPlaySource.ALL_SOURCES -> streams
             StreamAutoPlaySource.INSTALLED_ADDONS_ONLY -> streams.filter { it.serverTarget != null || isAddonStream(it) }
-            StreamAutoPlaySource.ENABLED_PLUGINS_ONLY -> streams.filter { it.serverTarget != null || !isAddonStream(it) }
+            StreamAutoPlaySource.ENABLED_PLUGINS_ONLY -> streams.filter { !isAddonStream(it) }
         }
-        // Media servers stay in every scope and follow the allowed sources list, which Plugins only does not show.
         val candidateStreams = sourceScopedStreams.filter { stream ->
             if (stream.serverTarget != null) {
-                effectiveSource == StreamAutoPlaySource.ENABLED_PLUGINS_ONLY ||
-                    selectedAddons.isEmpty() || stream.addonName in selectedAddons
+                true
             } else if (isAddonStream(stream)) {
                 selectedAddons.isEmpty() || sourceName(stream) in selectedAddons
             } else {
@@ -186,16 +155,7 @@ object StreamAutoPlaySelector {
         // filter would otherwise drop a plugin result set and open the sidebar.
         val targetBingeGroup = preferredBingeGroup?.trim().orEmpty()
         if (preferBingeGroupInSelection && targetBingeGroup.isNotEmpty()) {
-            val bingeGroupMatches = streams.filter { stream ->
-                !stream.isExternal() &&
-                    stream.behaviorHints?.bingeGroup == targetBingeGroup &&
-                    isPlayable(stream)
-            }
-            val bingeGroupMatch = if (mode == StreamAutoPlayMode.QUALITY_RANK && bingeGroupMatches.size > 1) {
-                StreamQualityRank.rank(bingeGroupMatches, debridStreamPreferences).firstOrNull()
-            } else {
-                selectBingeGroupMatch(streams, targetBingeGroup)
-            }
+            val bingeGroupMatch = selectBingeGroupMatch(streams, targetBingeGroup)
             if (bingeGroupMatch != null) return bingeGroupMatch
             // When bingeGroupOnly is set (MANUAL mode with only binge-group
             // preference enabled), don't fall back to a non-matching stream —
@@ -209,33 +169,9 @@ object StreamAutoPlaySelector {
 
         if (mode == StreamAutoPlayMode.MANUAL) return null
 
-        return selectByMode(candidateStreams, mode, regexPattern, debridStreamPreferences, listSort)
-    }
-
-    internal fun exclusionRegex(words: List<String>): Regex? {
-        if (words.isEmpty()) return null
-        return runCatching { Regex("\\b(${words.joinToString("|")})\\b", RegexOption.IGNORE_CASE) }
-            .onFailure { Log.w(TAG, "Auto play exclusion words skipped: ${it.javaClass.simpleName}") }
-            .getOrNull()
-    }
-
-    private fun selectByMode(
-        candidateStreams: List<Stream>,
-        mode: StreamAutoPlayMode,
-        regexPattern: String,
-        debridStreamPreferences: DebridStreamPreferences?,
-        listSort: StreamListSort
-    ): Stream? {
         return when (mode) {
             StreamAutoPlayMode.MANUAL -> null
-            StreamAutoPlayMode.FIRST_STREAM ->
-                StreamListOrder.firstShown(
-                    candidateStreams.filter { isPlayable(it) },
-                    debridStreamPreferences,
-                    listSort
-                )
-            StreamAutoPlayMode.QUALITY_RANK ->
-                StreamQualityRank.rank(candidateStreams.filter { isPlayable(it) }, debridStreamPreferences).firstOrNull()
+            StreamAutoPlayMode.FIRST_STREAM -> candidateStreams.firstOrNull { isPlayable(it) }
             StreamAutoPlayMode.REGEX_MATCH -> {
                 val pattern = regexPattern.trim()
 
@@ -252,7 +188,11 @@ object StreamAutoPlaySelector {
                     .filter { it.isNotBlank() }
                     .toList()
 
-                val excludeRegex = exclusionRegex(exclusionWords)
+                val excludeRegex = if (exclusionWords.isNotEmpty()) {
+                    runCatching {
+                        Regex("\\b(${exclusionWords.joinToString("|")})\\b", RegexOption.IGNORE_CASE)
+                    }.getOrNull()
+                } else null
 
                 // 1. Build list of ALL regex‑matching streams
                 val matchingStreams = candidateStreams.filter { stream ->
@@ -265,7 +205,6 @@ object StreamAutoPlaySelector {
                         append(stream.description.orEmpty()).append(' ')
                         append(stream.getStreamUrl().orEmpty())
                         if (stream.isTorrent()) append(' ').append(stream.infoHash.orEmpty())
-                        if (stream.serverTarget != null) append(' ').append(stream.behaviorHints?.filename.orEmpty())
                     }
 
                     // Must match include pattern

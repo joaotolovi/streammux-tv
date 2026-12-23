@@ -2,15 +2,6 @@
 
 package com.nuvio.tv.ui.screens.settings
 
-import androidx.compose.foundation.border
-import androidx.compose.ui.focus.onFocusChanged
-import com.nuvio.tv.ui.v2.components.arcControlSurface
-import com.nuvio.tv.ui.v2.components.arcControlLine
-import com.nuvio.tv.ui.v2.components.arcControlFocusFill
-import com.nuvio.tv.ui.v2.components.arcControlFocusContent
-import com.nuvio.tv.ui.v2.components.ArcLook
-import com.nuvio.tv.ui.v2.components.arcInset
-import com.nuvio.tv.ui.v2.components.arcLook
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.Crossfade
@@ -461,14 +452,13 @@ internal fun ConnectedTrackingAccountDialog(
     onDismiss: () -> Unit,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val brandCard = arcLook() == ArcLook.STANDARD
     NuvioDialog(
         onDismiss = onDismiss,
         title = "",
         width = 720.dp,
         suppressFirstKeyUp = false,
-        containerBrush = if (brandCard) brand.cardBrush() else null,
-        containerBorderColor = if (brandCard) Color.White.copy(alpha = 0.2f) else null,
+        containerBrush = brand.cardBrush(),
+        containerBorderColor = Color.White.copy(alpha = 0.2f),
         containerBorderWidth = 0.5.dp,
         containerCornerRadius = 24.dp,
         contentPadding = 20.dp,
@@ -505,10 +495,7 @@ internal fun ConnectedTrackingAccountContent(
     stats: TraktCachedStats? = null,
     isStatsLoading: Boolean = false,
     onVisit: (() -> Unit)? = null,
-    onInfo: (() -> Unit)? = null,
-    visitLabel: String? = null,
-    footnote: String? = null,
-    extraContent: (@Composable () -> Unit)? = null
+    onInfo: (() -> Unit)? = null
 ) {
     TrackingConnectedWordmark(
         brand = brand,
@@ -522,26 +509,25 @@ internal fun ConnectedTrackingAccountContent(
         Text(
             text = connectedLabel,
             style = MaterialTheme.typography.bodyLarge,
-            color = onCard(1f),
+            color = Color.White,
             fontWeight = FontWeight.SemiBold
         )
         Text(
             text = connectedDescription,
             style = MaterialTheme.typography.bodySmall,
-            color = onCard(0.76f)
+            color = Color.White.copy(alpha = 0.76f)
         )
         if (!tokenRefreshText.isNullOrBlank()) {
             Text(
                 text = tokenRefreshText,
                 style = MaterialTheme.typography.bodySmall,
-                color = onCard(0.6f)
+                color = Color.White.copy(alpha = 0.6f)
             )
         }
     }
     if (stats != null || isStatsLoading) {
         TraktConnectedStatsStrip(stats, isStatsLoading)
     }
-    extraContent?.invoke()
     if (onSync != null) {
         TrackingBrandPrimaryButton(
             label = stringResource(R.string.simkl_sync_now),
@@ -565,7 +551,7 @@ internal fun ConnectedTrackingAccountContent(
         val hasMultipleActions = onVisit != null || onInfo != null
         if (onVisit != null) {
             TrackingBrandFooterButton(
-                text = visitLabel ?: stringResource(R.string.simkl_visit),
+                text = stringResource(R.string.simkl_visit),
                 onClick = onVisit,
                 modifier = if (hasMultipleActions) Modifier.weight(0.95f) else Modifier,
                 fillContentWidth = hasMultipleActions
@@ -586,15 +572,6 @@ internal fun ConnectedTrackingAccountContent(
                 fillContentWidth = true
             )
         }
-    }
-    if (!footnote.isNullOrBlank()) {
-        Text(
-            text = footnote,
-            style = MaterialTheme.typography.labelSmall,
-            color = onCard(0.55f),
-            textAlign = TextAlign.End,
-            modifier = Modifier.fillMaxWidth()
-        )
     }
 }
 
@@ -619,7 +596,7 @@ private fun SimklSyncInfoContent(
     Text(
         text = stringResource(R.string.simkl_sync_info_title),
         style = MaterialTheme.typography.titleLarge,
-        color = onCard(1f),
+        color = Color.White,
         fontWeight = FontWeight.SemiBold
     )
     Text(
@@ -628,22 +605,22 @@ private fun SimklSyncInfoContent(
             SIMKL_AUTOMATIC_REFRESH_INTERVAL_MINUTES
         ),
         style = MaterialTheme.typography.bodyMedium,
-        color = onCard(0.78f)
+        color = Color.White.copy(alpha = 0.78f)
     )
     Text(
         text = stringResource(R.string.simkl_sync_info_activity),
         style = MaterialTheme.typography.bodyMedium,
-        color = onCard(0.78f)
+        color = Color.White.copy(alpha = 0.78f)
     )
     Text(
         text = stringResource(R.string.simkl_sync_info_manual),
         style = MaterialTheme.typography.bodyMedium,
-        color = onCard(0.78f)
+        color = Color.White.copy(alpha = 0.78f)
     )
     Text(
         text = stringResource(R.string.simkl_sync_info_library_statuses),
         style = MaterialTheme.typography.bodyMedium,
-        color = onCard(0.78f)
+        color = Color.White.copy(alpha = 0.78f)
     )
     if (browserError) {
         TrackingBrandMessage(
@@ -679,15 +656,10 @@ private fun TrackingConnectedWordmark(
     logo: Painter,
     contentDescription: String
 ) {
-    val namedLogo = when (brand) {
-        TrackingDialogBrand.MDBLIST -> R.string.mdblist_name
-        TrackingDialogBrand.FLOPPY -> R.string.floppy_name
-        else -> null
-    }
-    if (namedLogo != null) {
+    if (brand == TrackingDialogBrand.MDBLIST) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Image(painter = logo, contentDescription = null, modifier = Modifier.size(40.dp))
-            Text(stringResource(namedLogo), color = onCard(1f), style = MaterialTheme.typography.headlineSmall)
+            Text(stringResource(R.string.mdblist_name), color = Color.White, style = MaterialTheme.typography.headlineSmall)
         }
         return
     }
@@ -701,10 +673,7 @@ private fun TrackingConnectedWordmark(
             TrackingDialogBrand.SIMKL -> Modifier
                 .width(124.dp)
                 .height(30.dp)
-            TrackingDialogBrand.MDBLIST, TrackingDialogBrand.FLOPPY -> Modifier.size(40.dp)
-            TrackingDialogBrand.WETRAKR -> Modifier
-                .width(140.dp)
-                .height(30.dp)
+            TrackingDialogBrand.MDBLIST -> Modifier.size(40.dp)
         },
         contentScale = ContentScale.Fit,
         alignment = Alignment.CenterStart
@@ -718,55 +687,22 @@ private fun TrackingBrandPrimaryButton(
     enabled: Boolean,
     onClick: () -> Unit
 ) {
-    // The Standard Look's white button on the brand card; the other looks draw their own control and focus.
-    val standard = arcLook() == ArcLook.STANDARD
-    var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(NuvioTheme.radii.md)
-    val white = Color.White
-    val accent = NuvioTheme.colors.Secondary
     Button(
         onClick = onClick,
         enabled = enabled,
         modifier = Modifier
             .fillMaxWidth()
-            .height(48.dp)
-            .onFocusChanged { focused = it.isFocused }
-            .then(
-                if (standard) {
-                    Modifier
-                } else {
-                    // A disabled button never lights up: a faint edge shows where the focus is.
-                    val lit = focused && enabled
-                    val body = Modifier.arcControlSurface(
-                        focused = lit,
-                        shape = shape,
-                        fallback = if (lit) arcControlFocusFill(accent.copy(alpha = 0.28f)) else accent.copy(alpha = 0.18f)
-                    )
-                    if (focused && !enabled) body.border(2.dp, NuvioTheme.colors.FocusRing.copy(alpha = 0.3f), shape)
-                    else body
-                }
-            ),
-        colors = if (standard) {
-            ButtonDefaults.colors(
-                containerColor = white,
-                focusedContainerColor = white,
-                contentColor = TrackingBrandButtonContent,
-                focusedContentColor = TrackingBrandButtonContent,
-                disabledContainerColor = white.copy(alpha = 0.34f),
-                disabledContentColor = white.copy(alpha = 0.7f)
-            )
-        } else {
-            ButtonDefaults.colors(
-                containerColor = Color.Transparent,
-                focusedContainerColor = Color.Transparent,
-                contentColor = NuvioTheme.colors.TextPrimary,
-                focusedContentColor = arcControlFocusContent(NuvioTheme.colors.TextPrimary),
-                disabledContainerColor = Color.Transparent,
-                disabledContentColor = NuvioTheme.colors.TextTertiary
-            )
-        },
-        scale = ButtonDefaults.scale(focusedScale = if (standard) 1.02f else 1f),
-        shape = ButtonDefaults.shape(shape),
+            .height(48.dp),
+        colors = ButtonDefaults.colors(
+            containerColor = Color.White,
+            focusedContainerColor = Color.White,
+            contentColor = TrackingBrandButtonContent,
+            focusedContentColor = TrackingBrandButtonContent,
+            disabledContainerColor = Color.White.copy(alpha = 0.34f),
+            disabledContentColor = Color.White.copy(alpha = 0.7f)
+        ),
+        scale = ButtonDefaults.scale(focusedScale = 1.02f),
+        shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)),
         contentPadding = PaddingValues(0.dp)
     ) {
         Row(
@@ -777,7 +713,7 @@ private fun TrackingBrandPrimaryButton(
             if (loading) {
                 LoadingIndicator(
                     modifier = Modifier.size(20.dp),
-                    color = if (standard) TrackingBrandButtonContent else androidx.tv.material3.LocalContentColor.current
+                    color = TrackingBrandButtonContent
                 )
             } else {
                 Icon(
@@ -804,28 +740,17 @@ private fun TrackingBrandFooterButton(
     enabled: Boolean = true,
     fillContentWidth: Boolean = false
 ) {
-    if (arcLook() != ArcLook.STANDARD) {
-        SettingsDialogActionButton(
-            text = text,
-            onClick = onClick,
-            enabled = enabled,
-            modifier = if (fillContentWidth) modifier.fillMaxWidth() else modifier
-        )
-        return
-    }
-    val white = Color.White
-    val focusedWash = white.copy(alpha = 0.18f)
     Button(
         onClick = onClick,
         enabled = enabled,
         modifier = modifier,
         colors = ButtonDefaults.colors(
             containerColor = Color.Transparent,
-            focusedContainerColor = focusedWash,
-            contentColor = white.copy(alpha = 0.84f),
-            focusedContentColor = white,
+            focusedContainerColor = Color.White.copy(alpha = 0.18f),
+            contentColor = Color.White.copy(alpha = 0.84f),
+            focusedContentColor = Color.White,
             disabledContainerColor = Color.Transparent,
-            disabledContentColor = white.copy(alpha = 0.38f)
+            disabledContentColor = Color.White.copy(alpha = 0.38f)
         ),
         scale = ButtonDefaults.scale(focusedScale = 1.02f),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp)
@@ -853,10 +778,9 @@ private fun TrackingBrandMessage(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(8.dp))
-            .arcInset(
-                RoundedCornerShape(8.dp),
+            .background(
                 if (isError) {
-                    brandError().copy(alpha = 0.14f)
+                    TrackingBrandError.copy(alpha = 0.14f)
                 } else {
                     Color.White.copy(alpha = 0.1f)
                 }
@@ -867,16 +791,16 @@ private fun TrackingBrandMessage(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
             style = MaterialTheme.typography.bodySmall,
             color = if (isError) {
-                brandError()
+                TrackingBrandError
             } else {
-                onCard(0.82f)
+                Color.White.copy(alpha = 0.82f)
             }
         )
     }
 }
 
 @Composable
-internal fun TrackingProviderWordmark(
+private fun TrackingProviderWordmark(
     logo: Painter,
     contentDescription: String,
     label: String? = null
@@ -905,9 +829,7 @@ internal fun TrackingProviderWordmark(
 internal enum class TrackingDialogBrand {
     TRAKT,
     SIMKL,
-    MDBLIST,
-    FLOPPY,
-    WETRAKR
+    MDBLIST
 }
 
 private fun TrackingDialogBrand.cardBrush(): Brush = when (this) {
@@ -919,12 +841,6 @@ private fun TrackingDialogBrand.cardBrush(): Brush = when (this) {
     )
     TrackingDialogBrand.MDBLIST -> Brush.linearGradient(
         colors = listOf(Color(0xFF173D69), Color(0xFF225C97), Color(0xFF16385D))
-    )
-    TrackingDialogBrand.FLOPPY -> Brush.linearGradient(
-        colors = listOf(Color(0xFF1E2754), Color(0xFF2F3C7E), Color(0xFF1A2147))
-    )
-    TrackingDialogBrand.WETRAKR -> Brush.linearGradient(
-        colors = listOf(Color(0xFF13161D), Color(0xFF2B2E78), Color(0xFF13161D))
     )
 }
 
@@ -953,20 +869,21 @@ private fun TraktConnectedStatsStrip(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .arcInset(RoundedCornerShape(8.dp), Color.White.copy(alpha = 0.08f))
+            .clip(RoundedCornerShape(8.dp))
+            .background(Color.White.copy(alpha = 0.08f))
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.sm)
     ) {
         Text(
             text = stringResource(R.string.trakt_cached_label),
             style = MaterialTheme.typography.labelMedium,
-            color = onCard(0.6f)
+            color = Color.White.copy(alpha = 0.6f)
         )
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(NuvioTheme.spacing.hairline)
-                .background(arcControlLine(Color.White.copy(alpha = 0.18f)))
+                .background(Color.White.copy(alpha = 0.18f))
         )
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -980,14 +897,14 @@ private fun TraktConnectedStatsStrip(
                     Text(
                         text = value,
                         style = MaterialTheme.typography.titleMedium,
-                        color = onCard(1f),
+                        color = Color.White,
                         textAlign = TextAlign.Center
                     )
                     Spacer(modifier = Modifier.height(NuvioTheme.spacing.xxs))
                     Text(
                         text = labels[index],
                         style = MaterialTheme.typography.bodySmall,
-                        color = onCard(0.76f),
+                        color = Color.White.copy(alpha = 0.76f),
                         textAlign = TextAlign.Center
                     )
                 }
@@ -996,7 +913,7 @@ private fun TraktConnectedStatsStrip(
                         modifier = Modifier
                             .width(NuvioTheme.spacing.hairline)
                             .height(44.dp)
-                            .background(arcControlLine(Color.White.copy(alpha = 0.18f)))
+                            .background(Color.White.copy(alpha = 0.18f))
                     )
                 }
             }
@@ -1071,14 +988,3 @@ private const val SIMKL_WEBSITE_URL = "https://simkl.com"
 private const val SIMKL_SYNC_GUIDE_URL = "https://api.simkl.org/guides/sync"
 private val TrackingBrandButtonContent = Color(0xFF171717)
 private val TrackingBrandError = Color(0xFFFFDAD6)
-
-/** Text on the connected card: white on the brand colours, the theme's text colours on a pop-up in the look. */
-@Composable
-private fun onCard(alpha: Float): Color = if (arcLook() == ArcLook.STANDARD) Color.White.copy(alpha = alpha) else when {
-    alpha >= .9f -> NuvioTheme.colors.TextPrimary
-    alpha >= .7f -> NuvioTheme.colors.TextSecondary
-    else -> NuvioTheme.colors.TextTertiary
-}
-
-@Composable
-private fun brandError(): Color = if (arcLook() == ArcLook.STANDARD) TrackingBrandError else NuvioTheme.colors.Error

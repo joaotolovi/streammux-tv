@@ -23,7 +23,6 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.withContext
 
 @Singleton
 class SimklTrackingScrobbler @Inject constructor(
@@ -64,7 +63,7 @@ class SimklTrackingScrobbler @Inject constructor(
         val entryIndex = syncRepository.currentEntryIndex()
         val enrichedEvent = event.copy(
             media = syncRepository.state.value.snapshot
-                .enrichMediaReferenceOfSameType(event.media, entryIndex)
+                .enrichMediaReference(event.media, entryIndex)
                 .resolveAnimeEpisodeForSimkl()
         )
         Log.d(
@@ -186,35 +185,24 @@ class SimklTrackingScrobbler @Inject constructor(
      */
     override suspend fun preparePlayback(media: TrackingMediaReference, progressPercent: Double) {
         if (!authRepository.state.value.isAuthenticated) return
-        // Only this mode ever asks, and the library is not worth reading for any other.
-        val mode = rewatchMode()
-        if (mode != SimklRewatchMode.SEMI_AUTOMATIC) return
         syncRepository.ensureLoaded()
-        val question = withContext(Dispatchers.Default) {
-            val snapshot = syncRepository.state.value.snapshot
-            val entryIndex = syncRepository.currentEntryIndex()
-            val enriched = snapshot.enrichMediaReferenceOfSameType(media, entryIndex)
-            val resolved = enriched.resolveAnimeEpisodeForSimkl()
-            val runningSessionId = snapshot.rewatchSessions.activeRewatchSessionId(resolved, library = snapshot.entries)
-            if (runningSessionId != null) {
-                rewatchConsentRepository.releaseGrant(resolved)
-                return@withContext null
-            }
-            val askToStartRun = shouldAskToStartSimklRewatch(
-                mode = mode,
-                accountType = authRepository.state.value.accountType,
-                priorWatch = snapshot.priorWatchForMark(
-                    catalogue = enriched,
-                    resolved = resolved,
-                    entryIndex = entryIndex
-                ),
-                nowEpochMs = System.currentTimeMillis(),
-                progressPercent = progressPercent
-            )
-            resolved.takeIf { askToStartRun }
+        val snapshot = syncRepository.state.value.snapshot
+        val enriched = snapshot.enrichMediaReference(media)
+        val resolved = enriched.resolveAnimeEpisodeForSimkl()
+        val runningSessionId = snapshot.rewatchSessions.activeRewatchSessionId(resolved, library = snapshot.entries)
+        if (runningSessionId != null) {
+            rewatchConsentRepository.releaseGrant(resolved)
+            return
         }
-        if (question != null) {
-            rewatchConsentRepository.askAndAwait(question)
+        val askToStartRun = shouldAskToStartSimklRewatch(
+            mode = rewatchMode(),
+            accountType = authRepository.state.value.accountType,
+            priorWatch = snapshot.priorWatchForMark(catalogue = enriched, resolved = resolved),
+            nowEpochMs = System.currentTimeMillis(),
+            progressPercent = progressPercent
+        )
+        if (askToStartRun) {
+            rewatchConsentRepository.askAndAwait(resolved)
         }
     }
 

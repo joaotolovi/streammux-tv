@@ -1,4 +1,4 @@
-// StreamMux TV: the "streammux" flavor on top of Nuvio Arc. Applied from the last line of
+// StreamMux TV: the "streammux" flavor on top of Nuvio TV. Applied from the last line of
 // app/build.gradle.kts, so the upstream build file changes by that one line only.
 //
 //   ./gradlew :app:assembleStreammuxRelease
@@ -29,7 +29,6 @@ android {
             // The updater looks at our site instead of upstream's GitHub, in the same format.
             buildConfigField("String", "GITHUB_OWNER", text("streammux"))
             buildConfigField("String", "GITHUB_REPO", text("tv"))
-            buildConfigField("boolean", "UPDATE_CHECK_ENABLED", "true")
             buildConfigField("boolean", "FEATURE_PLUGINS_ENABLED", "false")
             buildConfigField("boolean", "FEATURE_IN_APP_UPDATES_ENABLED", "true")
             buildConfigField("boolean", "FEATURE_IN_APP_TRAILERS_ENABLED", "true")
@@ -55,7 +54,7 @@ abstract class StreamMuxTexts extends DefaultTask {
     @InputFiles @PathSensitive(PathSensitivity.RELATIVE) abstract ConfigurableFileCollection getTexts()
     @OutputDirectory abstract DirectoryProperty getOutput()
 
-    // The credit to Nuvio and to Arc keeps their names.
+    // The credit to Nuvio keeps its name.
     static final List<String> KEEP = ["licenses_attributions_nuvio", "about_made_with_love"]
 
     @TaskAction
@@ -71,7 +70,7 @@ abstract class StreamMuxTexts extends DefaultTask {
                     if (KEEP.any { name.startsWith(it) }) continue
                     int open = whole.indexOf(">") + 1
                     String inside = whole.substring(open)
-                    String named = inside.replaceAll(/\bNuvio(\s|&#160;)(Arc|TV)\b/, "StreamMux").replaceAll(/\b(Nuvio|Arc)\b/, "StreamMux")
+                    String named = inside.replaceAll(/\bNuvio(\s|&#160;)TV\b/, "StreamMux").replaceAll(/\bNuvio\b/, "StreamMux")
                     if (named != inside) body << "    " << whole.substring(0, open) << named << "\n"
                 }
             }

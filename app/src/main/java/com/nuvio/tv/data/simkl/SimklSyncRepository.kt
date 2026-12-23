@@ -12,18 +12,14 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -58,9 +54,7 @@ class SimklSyncRepository @Inject constructor(
 
     init {
         scope.launch {
-            combine(profileManager.activeProfileId, authStorage.state) { profileId, _ ->
-                profileId to isSignedOut(profileId)
-            }.distinctUntilChanged().collect { (profileId, _) ->
+            profileManager.activeProfileId.collect { profileId ->
                 if (loadedProfileId != profileId) {
                     profileGeneration += 1L
                     loadedProfileId = null
@@ -85,14 +79,12 @@ class SimklSyncRepository @Inject constructor(
         ensureLoaded()
         val profileId = profileManager.activeProfileId.value
         val generation = profileGeneration
-        if (!awaitSignInOf(profileId)) return@withContext
         refreshGate.runIfNeeded(
             profileGeneration = generation,
             shouldRun = {
                 val current = _state.value
                 profileId == profileManager.activeProfileId.value &&
                     generation == profileGeneration &&
-                    authStorage.currentScope().profileId == profileId &&
                     authStorage.state.value.isAuthenticated &&
                     shouldRunSimklRefresh(
                         intent = intent,
@@ -102,16 +94,9 @@ class SimklSyncRepository @Inject constructor(
                     )
             }
         ) {
-            refreshSnapshot(profileId, generation, authStorage.currentScope())
+            refreshSnapshot(profileId, generation)
         }
     }
-
-    /** Right after a profile switch the sign-in store may still hold the previous profile's account for a moment. */
-    private suspend fun awaitSignInOf(profileId: Int): Boolean =
-        withTimeoutOrNull(SIGN_IN_SWITCH_WAIT_MS) {
-            while (authStorage.currentScope().profileId != profileId) delay(SIGN_IN_SWITCH_POLL_MS)
-            true
-        } ?: false
 
     suspend fun clearCurrentProfile() = withContext(Dispatchers.IO) {
         val profileId = profileManager.activeProfileId.value
@@ -217,11 +202,6 @@ class SimklSyncRepository @Inject constructor(
         }
     }
 
-    /** Only when the sign-in state already belongs to [profileId]; until then the saved snapshot is read as before. */
-    private fun isSignedOut(profileId: Int): Boolean = runCatching {
-        authStorage.currentScope().profileId == profileId && !authStorage.state.value.isAuthenticated
-    }.getOrDefault(false)
-
     /**
      * Stores the runs the account's rewatch sessions make, so a rewatch the user just confirmed shows
      * up in Continue Watching at once instead of after the next sync. The sessions come from the
@@ -268,7 +248,7 @@ class SimklSyncRepository @Inject constructor(
                     rewatchRuns = runs,
                     rewatchSessions = merged
                 )
-                val projection = projectionWithoutLibraryChange(snapshot)
+                val projection = buildProjection(snapshot)
                 val storedSnapshot = snapshot.withFreshStorageRevision()
                 storage.save(profileId, encodeSnapshot(storedSnapshot))
                 if (isCurrent(profileId, generation)) {
@@ -306,7 +286,7 @@ class SimklSyncRepository @Inject constructor(
             }
             if (current.snapshot.rewatchRuns == runs) return@withLock
             val snapshot = current.snapshot.copy(rewatchRuns = runs)
-            val projection = projectionWithoutLibraryChange(snapshot)
+            val projection = buildProjection(snapshot)
             val storedSnapshot = snapshot.withFreshStorageRevision()
             storage.save(profileId, encodeSnapshot(storedSnapshot))
             if (isCurrent(profileId, generation)) {
@@ -339,13 +319,6 @@ class SimklSyncRepository @Inject constructor(
 
     private suspend fun loadProfile(profileId: Int) = loadMutex.withLock {
         if (loadedProfileId == profileId) return@withLock
-        if (isSignedOut(profileId)) {
-            if (profileId == profileManager.activeProfileId.value) {
-                _projection.value = SimklSnapshotProjection.Empty
-                _state.value = SimklSyncState(hasLoaded = true)
-            }
-            return@withLock
-        }
         val persistedSnapshot = storage.load(profileId)
             ?.trim()
             ?.takeIf(String::isNotEmpty)
@@ -364,16 +337,7 @@ class SimklSyncRepository @Inject constructor(
                     .getOrNull()
             }
         if (playbackOverride != null) {
-            snapshot = snapshot.copy(playback = playbackOverride.playback)
-            playbackOverride.check?.let { check ->
-                snapshot = snapshot.copy(
-                    isInitialized = check.isInitialized,
-                    watermark = check.watermark,
-                    activities = check.activities,
-                    lastSyncedAtEpochMs = check.lastSyncedAtEpochMs,
-                    lastCheckedAtEpochMs = check.lastCheckedAtEpochMs
-                )
-            }
+            snapshot = snapshot.copy(playback = playbackOverride)
         }
         val projection = buildProjection(snapshot)
         if (profileId == profileManager.activeProfileId.value) {
@@ -383,19 +347,9 @@ class SimklSyncRepository @Inject constructor(
         }
     }
 
-    private suspend fun refreshSnapshot(
-        profileId: Int,
-        generation: Long,
-        authScope: SimklAuthScope
-    ) = snapshotMutex.withLock {
+    private suspend fun refreshSnapshot(profileId: Int, generation: Long) = snapshotMutex.withLock {
         val previous = _state.value
-        fun isCurrent(profileId: Int, generation: Long): Boolean {
-            val sameProfile = this@SimklSyncRepository.isCurrent(profileId, generation)
-            val sameAccount = authScope.profileId == profileId && authStorage.isCurrent(authScope)
-            // Another account's answer is dropped; the profile keeps what it had.
-            if (sameProfile && !sameAccount) _state.value = previous
-            return sameProfile && sameAccount
-        }
+        // Keep a failed load visible to remoteProgressLoaded until the retry succeeds.
         _state.value = previous.copy(isLoading = true)
         // Before the engine, so the sessions are read in this same sync once the plan allows them.
         // A failed read leaves the plan unknown and is tried again on the next sync.
@@ -436,22 +390,10 @@ class SimklSyncRepository @Inject constructor(
         } else {
             buildProjection(merged)
         }
-        if (!isCurrent(profileId, generation)) return@withLock
         authRepository.synchronizeUserSettings(merged.activities?.settings?.all)
-        val historyUnchanged = previous.hasLoaded && merged.entries === previous.snapshot.entries &&
-            merged.rewatchRuns == previous.snapshot.rewatchRuns &&
-            merged.rewatchSessions == previous.snapshot.rewatchSessions &&
-            merged.rewatchSessionsComplete == previous.snapshot.rewatchSessionsComplete
-        val storedSnapshot = if (historyUnchanged) {
-            merged.copy(storageRevision = previous.snapshot.storageRevision)
-        } else {
-            merged.withFreshStorageRevision()
-        }
-        if (historyUnchanged) {
-            storage.savePlayback(profileId, encodePlayback(storedSnapshot))
-        } else {
-            storage.save(profileId, encodeSnapshot(storedSnapshot))
-        }
+        if (!isCurrent(profileId, generation)) return@withLock
+        val storedSnapshot = merged.withFreshStorageRevision()
+        storage.save(profileId, encodeSnapshot(storedSnapshot))
         if (isCurrent(profileId, generation)) {
             _projection.value = projection
             _state.value = SimklSyncState(snapshot = storedSnapshot, hasLoaded = true)
@@ -483,10 +425,6 @@ class SimklSyncRepository @Inject constructor(
     private suspend fun offersSimklRewatchRuns(): Boolean =
         settingsDataStore.simklRewatchMode.first() != SimklRewatchMode.OFF
 
-    /** The projection reads the library and the playback only, so a change of the rewatch fields keeps the one in place. */
-    private suspend fun projectionWithoutLibraryChange(snapshot: SimklSyncSnapshot): SimklSnapshotProjection =
-        _projection.value.takeIf { it !== SimklSnapshotProjection.Empty } ?: buildProjection(snapshot)
-
     private suspend fun buildProjection(
         snapshot: SimklSyncSnapshot,
         entryIndex: SimklEntryIndex? = null
@@ -502,35 +440,22 @@ class SimklSyncRepository @Inject constructor(
     private suspend fun decodePlaybackOverride(
         payload: String,
         persistedSnapshot: SimklSyncSnapshot?
-    ): SimklPlaybackOverride? = withContext(Dispatchers.Default) {
+    ): List<SimklPlaybackSession>? = withContext(Dispatchers.Default) {
         val override = runCatching {
             json.decodeFromString<SimklPlaybackOverride>(payload)
         }.getOrNull()
         if (override != null) {
-            return@withContext override.takeIf {
+            return@withContext override.playback.takeIf {
                 persistedSnapshot != null && override.storageRevision == persistedSnapshot.storageRevision
             }
         }
         runCatching { json.decodeFromString<List<SimklPlaybackSession>>(payload) }.getOrNull()
             ?.takeIf { persistedSnapshot != null && persistedSnapshot.storageRevision == null }
-            ?.let { SimklPlaybackOverride(null, it) }
     }
 
     private suspend fun encodePlayback(snapshot: SimklSyncSnapshot): String =
         withContext(Dispatchers.Default) {
-            json.encodeToString(
-                SimklPlaybackOverride(
-                    snapshot.storageRevision,
-                    snapshot.playback,
-                    SimklCheckState(
-                        isInitialized = snapshot.isInitialized,
-                        watermark = snapshot.watermark,
-                        activities = snapshot.activities,
-                        lastSyncedAtEpochMs = snapshot.lastSyncedAtEpochMs,
-                        lastCheckedAtEpochMs = snapshot.lastCheckedAtEpochMs
-                    )
-                )
-            )
+            json.encodeToString(SimklPlaybackOverride(snapshot.storageRevision, snapshot.playback))
         }
 
     private fun SimklSyncSnapshot.withFreshStorageRevision(): SimklSyncSnapshot =
@@ -538,24 +463,11 @@ class SimklSyncRepository @Inject constructor(
 
     private companion object {
         const val TAG = "SimklSync"
-        const val SIGN_IN_SWITCH_WAIT_MS = 2_000L
-        const val SIGN_IN_SWITCH_POLL_MS = 25L
     }
 }
 
-/** Playback and the last check, kept apart so a check that finds nothing new does not rewrite the library. */
 @Serializable
 private data class SimklPlaybackOverride(
     val storageRevision: String? = null,
-    val playback: List<SimklPlaybackSession>,
-    val check: SimklCheckState? = null
-)
-
-@Serializable
-private data class SimklCheckState(
-    val isInitialized: Boolean = false,
-    val watermark: String? = null,
-    val activities: SimklActivities? = null,
-    val lastSyncedAtEpochMs: Long? = null,
-    val lastCheckedAtEpochMs: Long? = null
+    val playback: List<SimklPlaybackSession>
 )

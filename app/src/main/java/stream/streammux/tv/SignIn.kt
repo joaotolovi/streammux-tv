@@ -133,7 +133,7 @@ private fun Preparing(text: String?) {
 
 @Composable
 private fun Wordmark(modifier: Modifier) =
-    Image(painterResource(R.drawable.app_logo_wordmark), contentDescription = "StreamMux", modifier = modifier)
+    Image(painterResource(R.drawable.smx_wordmark), contentDescription = "StreamMux", modifier = modifier)
 
 @Composable
 private fun SignInScreen(viewModel: AccountViewModel = hiltViewModel()) {

@@ -3,16 +3,12 @@ package com.nuvio.tv.ui.screens.addon
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.nuvio.tv.core.health.AddonHealthStore
 import com.nuvio.tv.R
 import com.nuvio.tv.core.sync.CollectionSyncService
 import com.nuvio.tv.core.sync.HomeCatalogSettingsSyncService
 import com.nuvio.tv.core.sync.StartupSyncService
 import com.nuvio.tv.core.sync.homeCatalogKey
 import com.nuvio.tv.core.sync.homeLegacyDisabledCatalogKey
-import com.nuvio.tv.core.sync.isDeviceOnlyCatalogKey
-import com.nuvio.tv.core.sync.withLocalDeviceOnlyDisabled
-import com.nuvio.tv.core.sync.withLocalServerKeys
 import com.nuvio.tv.core.network.NetworkResult
 import com.nuvio.tv.core.qr.QrCodeGenerator
 import com.nuvio.tv.core.server.AddonConfigServer
@@ -91,8 +87,7 @@ class AddonManagerViewModel @Inject constructor(
     private val traktPublicListSourceResolver: TraktPublicListSourceResolver,
     private val usenetSourceSettings: UsenetSourceSettings,
     private val trackingAddonConsentController: TrackingAddonConsentController,
-    @ApplicationContext private val context: Context,
-    private val healthStore: AddonHealthStore
+    @ApplicationContext private val context: Context
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(AddonManagerUiState())
@@ -125,26 +120,13 @@ class AddonManagerViewModel @Inject constructor(
 
     init {
         observeInstalledAddons()
-        observeHealth()
         observeBuiltInUsenet()
         observeCatalogPreferences()
         observeCollections()
     }
 
-    private fun observeHealth() {
-        viewModelScope.launch {
-            healthStore.levels.collect { levels ->
-                _uiState.update { it.copy(healthByUrl = levels) }
-            }
-        }
-    }
-
     fun requestAddonSyncNow() {
         startupSyncService.requestAddonSyncNow()
-        // Also force a manifest re-fetch of every installed addon (bypassing the
-        // in-memory cache), so an addon that dropped out because its manifest
-        // fetch failed reappears without needing a log-out / log-in.
-        viewModelScope.launch { addonRepository.refreshAllManifests() }
     }
 
     fun onInstallUrlChange(url: String) {
@@ -332,7 +314,7 @@ class AddonManagerViewModel @Inject constructor(
             var wrote = false
             try {
                 withContext(NonCancellable) {
-                    addonRepository.reorderAddons(addonUrls)
+                    addonRepository.setAddonOrder(addonUrls)
                     wrote = true
                 }
             } catch (ce: CancellationException) {
@@ -806,8 +788,8 @@ class AddonManagerViewModel @Inject constructor(
             }
             // Apply disabled collection key changes
             if (pending.proposedDisabledCollectionKeys.isNotEmpty() || disabledHomeCatalogKeys.any { it.startsWith("collection_") }) {
-                val nonCollectionDisabledKeys = disabledHomeCatalogKeys.filter { !it.startsWith("collection_") || isDeviceOnlyCatalogKey(it) }
-                val mergedDisabledKeys = (nonCollectionDisabledKeys + pending.proposedDisabledCollectionKeys).distinct()
+                val nonCollectionDisabledKeys = disabledHomeCatalogKeys.filter { !it.startsWith("collection_") }
+                val mergedDisabledKeys = nonCollectionDisabledKeys + pending.proposedDisabledCollectionKeys
                 layoutPreferenceDataStore.setDisabledHomeCatalogKeys(mergedDisabledKeys)
                 homeCatalogSettingsSyncService.triggerPush()
             }
@@ -862,11 +844,11 @@ class AddonManagerViewModel @Inject constructor(
             .filter { it in allValidOrderKeys }
             .distinct()
             .toList()
-            .withLocalServerKeys(homeCatalogOrderKeys)
-        val validDisabledCatalogs = withLocalDeviceOnlyDisabled(
-            pending.proposedDisabledCatalogKeys.filter { it in availableDisableKeys },
-            disabledHomeCatalogKeys
-        )
+        val validDisabledCatalogs = pending.proposedDisabledCatalogKeys
+            .asSequence()
+            .filter { it in availableDisableKeys }
+            .distinct()
+            .toList()
 
         layoutPreferenceDataStore.setHomeCatalogOrderKeys(validCatalogOrder)
         layoutPreferenceDataStore.setDisabledHomeCatalogKeys(validDisabledCatalogs)

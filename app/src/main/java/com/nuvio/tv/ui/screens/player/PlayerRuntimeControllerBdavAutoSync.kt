@@ -15,12 +15,10 @@ internal fun PlayerRuntimeController.configureBdavAutoSync() {
     mediaSourceFactory.configureBdavExtractorsWrapper { delegate, url ->
         BdavAutoSyncSources.add(url)
         AutoSyncPreferences.ensureLoaded(context)
-        // Interlaced discs need their field pairs joined, as every other transport stream does.
-        val clipExtractors = TsFieldPairsExtractorsFactory(delegate)
         if (AutoSyncPreferences.isEnabled(context) && AudioSyncSettings.fallbackEnabled.value) {
-            AudioSyncTaps.wrapExtractors(clipExtractors, url)
+            AudioSyncTaps.wrapExtractors(delegate, url)
         } else {
-            clipExtractors
+            delegate
         }
     }
 }

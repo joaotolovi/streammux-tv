@@ -2,9 +2,7 @@ package com.nuvio.tv.core.sync
 
 import android.util.Log
 import com.nuvio.tv.core.auth.AuthManager
-import com.nuvio.tv.core.logging.forLog
 import com.nuvio.tv.core.profile.ProfileManager
-import com.nuvio.tv.core.util.canonicalizeAddonUrl
 import com.nuvio.tv.data.local.AddonPreferences
 import com.nuvio.tv.data.remote.supabase.SupabaseAddon
 import io.github.jan.supabase.postgrest.Postgrest
@@ -26,8 +24,7 @@ class AddonSyncService @Inject constructor(
     private val authManager: AuthManager,
     private val addonPreferences: AddonPreferences,
     private val profileManager: ProfileManager,
-    private val syncClientIdentity: SyncClientIdentity,
-    private val pendingChanges: AccountPendingChanges
+    private val syncClientIdentity: SyncClientIdentity
 ) {
     private suspend fun <T> withJwtRefreshRetry(block: suspend () -> T): T {
         return try {
@@ -46,12 +43,10 @@ class AddonSyncService @Inject constructor(
         try {
             val activeProfile = profileManager.activeProfile
             val profileId = profileManager.activeProfileId.value
-            val sequence = pendingChanges.sequence(AccountSurface.ADDONS, profileId)
             Log.d(TAG, "pushToRemote: activeProfile=${activeProfile?.id} isPrimary=${activeProfile?.isPrimary} usesPrimaryAddons=${activeProfile?.usesPrimaryAddons} profileId=$profileId")
 
             if (activeProfile != null && !activeProfile.isPrimary && activeProfile.usesPrimaryAddons) {
                 Log.d(TAG, "Profile ${activeProfile.id} uses primary addons, skipping push")
-                pendingChanges.clear(AccountSurface.ADDONS, profileId, sequence)
                 return@withContext Result.success(Unit)
             }
 
@@ -83,26 +78,15 @@ class AddonSyncService @Inject constructor(
                 postgrest.rpc("sync_push_addons", params)
             }
 
-            pendingChanges.clear(AccountSurface.ADDONS, profileId, sequence)
             Log.d(TAG, "Pushed ${localUrls.size} addons to remote for profile $profileId")
             Result.success(Unit)
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to push addons to remote", e.forLog())
+            Log.e(TAG, "Failed to push addons to remote", e)
             Result.failure(e)
         }
     }
 
-    /**
-     * Fetches the remote addon list and, as a side effect, immediately applies
-     * the remote user-set names and enabled/disabled states to local
-     * preferences. Returns the remote URLs (sorted) for the caller to
-     * reconcile installs against.
-     *
-     * All callers rely on the local write (nothing else applies the
-     * name/enabled maps), so the apply stays fused with the fetch. Note:
-     * names/enabled states are only applied when the remote list is non-empty, so an emptied remote does not clear them.
-     */
-    suspend fun fetchAndApplyRemoteAddonUrls(): Result<List<String>> = withContext(Dispatchers.IO) {
+    suspend fun getRemoteAddonUrls(): Result<List<String>> = withContext(Dispatchers.IO) {
         try {
             val effectiveUserId = authManager.getEffectiveUserId(fallbackToOwnIdOnFailure = false)
                 ?: return@withContext Result.failure(
@@ -110,15 +94,8 @@ class AddonSyncService @Inject constructor(
                 )
 
             val activeProfile = profileManager.activeProfile
-            val usesPrimary = activeProfile != null && !activeProfile.isPrimary && activeProfile.usesPrimaryAddons
-            val ownProfileId = profileManager.activeProfileId.value
-            if (usesPrimary) pendingChanges.clear(AccountSurface.ADDONS, ownProfileId, pendingChanges.sequence(AccountSurface.ADDONS, ownProfileId))
-            if (!usesPrimary && pushLocalInsteadOfRemote(pendingChanges.pending(AccountSurface.ADDONS, ownProfileId), authManager.currentUserId)) {
-                Log.d(TAG, "Addons changed here and not sent yet for profile $ownProfileId; sending them")
-                pushToRemote()
-                return@withContext Result.success(addonPreferences.installedAddonUrls.first())
-            }
-            val profileId = if (usesPrimary) 1 else ownProfileId
+            val profileId = if (activeProfile != null && !activeProfile.isPrimary && activeProfile.usesPrimaryAddons) 1
+                            else profileManager.activeProfileId.value
 
             val remoteAddons = withJwtRefreshRetry {
                 postgrest.from("addons")
@@ -149,19 +126,21 @@ class AddonSyncService @Inject constructor(
                 .map { it.url }
             )
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to get remote addon URLs", e.forLog())
+            Log.e(TAG, "Failed to get remote addon URLs", e)
             Result.failure(e)
         }
     }
 
-    /** Called for every add-on change made on this box, signed in or not. */
-    fun markLocalChange() {
-        val activeProfile = profileManager.activeProfile
-        if (activeProfile != null && !activeProfile.isPrimary && activeProfile.usesPrimaryAddons) return
-        pendingChanges.mark(AccountSurface.ADDONS, profileManager.activeProfileId.value, pendingChanges.ownerFor(authManager.authState.value))
+    private fun canonicalizeUrl(url: String): String {
+        val trimmed = url.trim().trimEnd('/')
+        val queryStart = trimmed.indexOf('?')
+        val path = if (queryStart >= 0) trimmed.substring(0, queryStart) else trimmed
+        val query = if (queryStart >= 0) trimmed.substring(queryStart) else ""
+        val cleanPath = if (path.endsWith("/manifest.json", ignoreCase = true)) {
+            path.dropLast("/manifest.json".length).trimEnd('/')
+        } else {
+            path.trimEnd('/')
+        }
+        return cleanPath + query
     }
-
-    // Canonicalisation lives in core.util - one implementation
-    // shared with AddonRepositoryImpl and AddonPreferences.
-    private fun canonicalizeUrl(url: String): String = canonicalizeAddonUrl(url)
 }

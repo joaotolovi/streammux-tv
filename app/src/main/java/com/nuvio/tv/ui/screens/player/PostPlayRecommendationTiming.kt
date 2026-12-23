@@ -127,7 +127,7 @@ private fun movieRecommendationTriggerPositionMs(
     return if (postCreditsGapMs > userThresholdMs) {
         (durationMs - userThresholdMs).coerceAtLeast(latestCreditsEndMs)
     } else {
-        (credits.maxBy { it.endTime }.startTime * 1_000.0).toLong()
+        (credits.minOf { it.startTime } * 1_000.0).toLong()
     }
 }
 

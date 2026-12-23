@@ -6,7 +6,6 @@ import com.nuvio.tv.core.tracking.TrackingMediaKind
 import com.nuvio.tv.core.tracking.TrackingMediaReference
 import com.nuvio.tv.core.tracking.TrackingScrobbleAction
 import com.nuvio.tv.core.tracking.TrackingScrobbleEvent
-import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
@@ -40,7 +39,8 @@ class MdbListScrobbleServiceTest {
                 service(harness).scrobble(harness.repository.currentScope(), action, TrackingScrobbleEvent(media, progress))
 
                 val request = harness.http.engine.requests.last()
-                assertEquals("/scrobble/${action.wireValue}", request.path)
+                assertEquals("/v2/scrobble/${action.wireValue}", request.path)
+                assertTrue(request.body.contains(""""app_name":"NuvioTV""""))
                 assertEquals(expected, mdbListResponseElement(request.body).objectValue().text("progress")!!.toDouble(), 0.0)
                 assertTrue(harness.repository.currentSnapshot()!!.watched.isEmpty())
                 if (start) assertTrue(harness.repository.currentSnapshot()!!.playback.isEmpty())
@@ -61,7 +61,7 @@ class MdbListScrobbleServiceTest {
 
         assertTrue(harness.repository.currentSnapshot()?.watched?.isEmpty() == true)
         assertTrue(harness.repository.currentSnapshot()?.playback?.isEmpty() == true)
-        assertEquals(listOf("/scrobble/start"), harness.http.engine.requests.map { it.path })
+        assertEquals(listOf("/v2/scrobble/start"), harness.http.engine.requests.map { it.path })
     }
 
     @Test
@@ -199,28 +199,6 @@ class MdbListScrobbleServiceTest {
     }
 
     @Test
-    fun `pause and stop are retried after a dropped connection or a busy server but start is not`() = runTest {
-        for (action in listOf(TrackingScrobbleAction.PAUSE, TrackingScrobbleAction.STOP)) {
-            val harness = MdbListSyncTestHarness(backgroundScope)
-            var dropped = false
-            harness.http.engine.intercept = { if (!dropped) { dropped = true; throw IOException("reset") } }
-            harness.http.reply(503)
-            harness.http.reply(body = """{"action":"pause","progress":40,"paused_at":"$MDBLIST_TEST_TIME"}""")
-
-            service(harness).scrobble(harness.repository.currentScope(), action, event(40.0))
-
-            assertEquals(3, harness.http.engine.requests.size)
-            assertEquals(40f, harness.repository.currentSnapshot()!!.playback.single().progress, 0f)
-        }
-        val harness = MdbListSyncTestHarness(backgroundScope)
-        harness.http.reply(503)
-        expectMdbListFailure<MdbListApiException> {
-            service(harness).scrobble(harness.repository.currentScope(), TrackingScrobbleAction.START, event(40.0))
-        }
-        assertEquals(1, harness.http.engine.requests.size)
-    }
-
-    @Test
     fun `unsupported identifiers and nonfinite progress never dispatch requests`() = runTest {
         val harness = MdbListSyncTestHarness(backgroundScope)
         val service = service(harness)
@@ -241,6 +219,30 @@ class MdbListScrobbleServiceTest {
         assertEquals(mapOf("min_progress" to "90"), harness.http.engine.requests.single().query)
         assertTrue(harness.repository.currentSnapshot()!!.watched.isEmpty())
         assertEquals(85f, harness.repository.currentSnapshot()!!.playback.single().progress, 0f)
+    }
+
+    @Test
+    fun `a conflict on a repeated stop counts as the recorded watch`() = runTest {
+        val harness = MdbListSyncTestHarness(backgroundScope)
+        harness.http.reply(409, """{"error":"Item already scrobbled"}""")
+
+        val written = service(harness).scrobble(harness.repository.currentScope(), TrackingScrobbleAction.STOP, event(95.0))
+
+        assertTrue(written)
+        assertTrue(harness.repository.currentSnapshot()!!.watched.isNotEmpty())
+        assertTrue(harness.repository.currentSnapshot()!!.playback.isEmpty())
+    }
+
+    @Test
+    fun `a conflict on a pause is still an error`() = runTest {
+        val harness = MdbListSyncTestHarness(backgroundScope)
+        harness.http.reply(409, """{"error":"conflict"}""")
+
+        val failure = runCatching {
+            service(harness).scrobble(harness.repository.currentScope(), TrackingScrobbleAction.PAUSE, event(95.0))
+        }.exceptionOrNull()
+
+        assertTrue(failure is MdbListApiException)
     }
 
     private fun service(harness: MdbListSyncTestHarness) = MdbListScrobbleService(harness.http.api, harness.repository)

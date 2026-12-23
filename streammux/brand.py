@@ -28,7 +28,6 @@ def lettering(height):
 
 
 def lockup(width, height, mark_width):
-    """Upstream cuts the symbol out of the left [mark_width] pixels."""
     art = Image.new("RGBA", (width, height))
     mark = fit(MARK, mark_width * .92, height * .92)
     art.alpha_composite(mark, ((mark_width - mark.width) // 2, (height - mark.height) // 2))
@@ -50,13 +49,9 @@ def save(image, name):
 
 full = lockup(1209, 314, 318)
 save(full, "drawable-nodpi/app_logo_wordmark.webp")
-save(full, "drawable-nodpi/app_logo_wordmark_glass.webp")
-save(full.resize((431, 112), Image.LANCZOS), "drawable-nodpi/app_logo_wordmark_glass_small.webp")
-save(on(Image.new("RGBA", (432, 432)), fit(MARK, 236, 236)), "drawable-nodpi/arc_launcher_foreground.webp")
+save(on(Image.new("RGBA", (770, 770)), fit(MARK, 340, 340)), "drawable-nodpi/ic_splash_logo.webp")
 for density, size in (("mdpi", 48), ("hdpi", 72), ("xhdpi", 96), ("xxhdpi", 144), ("xxxhdpi", 192)):
     save(on(Image.new("RGBA", (size, size), BLACK), fit(MARK, size * .7, size * .7)), f"mipmap-{density}/ic_launcher.png")
 for density, size in (("xhdpi", (640, 360)), ("xxxhdpi", (1280, 720))):
     banner = on(Image.new("RGBA", size, BLACK), fit(full.crop(full.getbbox()), size[0] * .8, size[1] * .5))
-    for name in ("banner", "banner_card_original"):
-        save(banner, f"mipmap-{density}/{name}.webp")
-    save(on(Image.new("RGBA", size), fit(full.crop(full.getbbox()), size[0] * .8, size[1] * .5)), f"mipmap-{density}/banner_card_clear_original.webp")
+    save(banner, f"mipmap-{density}/banner.webp")

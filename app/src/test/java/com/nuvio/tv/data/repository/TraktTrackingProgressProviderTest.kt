@@ -4,20 +4,16 @@ import com.nuvio.tv.core.profile.ProfileManager
 import com.nuvio.tv.data.local.LayoutPreferenceDataStore
 import com.nuvio.tv.data.local.TraktAuthDataStore
 import com.nuvio.tv.data.local.TraktSettingsDataStore
-import com.nuvio.tv.data.trakt.TRAKT_SNAPSHOT_SCHEMA_VERSION
 import com.nuvio.tv.data.trakt.TraktSnapshotProjection
 import com.nuvio.tv.data.trakt.TraktSyncRepository
 import com.nuvio.tv.data.trakt.TraktSyncSnapshot
+import com.nuvio.tv.data.trakt.TRAKT_SNAPSHOT_SCHEMA_VERSION
 import com.nuvio.tv.data.trakt.episodePlayback
 import com.nuvio.tv.data.trakt.traktShow
 import com.nuvio.tv.data.trakt.watchedEpisode
-import com.nuvio.tv.domain.model.WatchProgress
 import io.mockk.coEvery
-import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
-import java.util.Collections
-import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -29,55 +25,10 @@ import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
 
 class TraktTrackingProgressProviderTest {
-
-    private val mapping = mockk<TraktEpisodeMappingService>()
-    private val seedProvider = TraktTrackingProgressProvider(
-        syncRepository = mockk(relaxed = true),
-        historyService = mockk(relaxed = true),
-        episodeMappingService = mapping,
-        layoutPreferences = mockk(relaxed = true),
-        profileManager = mockk<ProfileManager> { every { activeProfileId } returns MutableStateFlow(1) },
-        mappingStorage = mockk(relaxed = true),
-        settingsDataStore = mockk(relaxed = true),
-        authDataStore = mockk(relaxed = true)
-    )
-
-    private val seed = WatchProgress(
-        contentId = "tt0903747",
-        contentType = "series",
-        name = "Show",
-        poster = null,
-        backdrop = null,
-        logo = null,
-        videoId = "tt0903747:2:3",
-        season = 2,
-        episode = 3,
-        episodeTitle = null,
-        position = 1L,
-        duration = 1L,
-        lastWatched = 1L
-    )
-
-    @Test
-    fun `an episode number that could not be looked up is not asked for again straight away`() = runBlocking {
-        coEvery { mapping.resolveAddonEpisode(any(), any(), any(), any(), any()) } returns AddonEpisodeResolution.Unavailable
-
-        repeat(3) { assertEquals(seed, seedProvider.prepareNextUpSeed(seed)) }
-
-        coVerify(exactly = 1) { mapping.resolveAddonEpisode(any(), any(), any(), any(), any()) }
-    }
-
-    @Test
-    fun `a failed lookup is not asked for again straight away either`() = runBlocking {
-        coEvery { mapping.resolveAddonEpisode(any(), any(), any(), any(), any()) } throws IllegalStateException("offline")
-
-        repeat(3) { seedProvider.prepareNextUpSeed(seed) }
-
-        coVerify(exactly = 1) { mapping.resolveAddonEpisode(any(), any(), any(), any(), any()) }
-    }
-
 
     @Test
     fun `only paused episodes are mapped to the addon numbering`() = runBlocking<Unit> {

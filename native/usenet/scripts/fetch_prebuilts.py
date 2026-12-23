@@ -12,16 +12,14 @@ from urllib.request import urlopen
 from check_prebuilts import ABIS, ROOT, read_manifest
 
 
-def fetch(root=ROOT, opener=urlopen, abis=ABIS, out=None):
-    """out: a folder outside the tree to hold <abi>/libnuvio_usenet.so, shared by every worktree."""
+def fetch(root=ROOT, opener=urlopen):
     data = read_manifest(root)
     base = data.get("downloadBaseUrl", "")
     if not re.fullmatch(r"https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/releases/download/[A-Za-z0-9_.-]+", base):
         raise ValueError("Manifest must pin a GitHub release downloadBaseUrl")
-    target = Path(out) if out else root / "prebuilt"
-    for abi in abis:
+    for abi in ABIS:
         expected = data["binarySha256"][abi]
-        destination = target / abi / "libnuvio_usenet.so"
+        destination = root / "prebuilt" / abi / "libnuvio_usenet.so"
         if destination.exists() and hashlib.sha256(destination.read_bytes()).hexdigest() == expected:
             continue
         destination.parent.mkdir(parents=True, exist_ok=True)
@@ -44,23 +42,12 @@ def fetch(root=ROOT, opener=urlopen, abis=ABIS, out=None):
         finally:
             if temporary is not None:
                 temporary.unlink(missing_ok=True)
-    print(f"Usenet release assets cached and verified in {target}: {', '.join(abis)}")
+    print("All four Usenet release assets are cached and verified")
 
 
 def main():
-    # fetch_prebuilts.py [--abis arm64-v8a,armeabi-v7a] [--out FOLDER]
-    arguments = sys.argv[1:]
-    options = dict(zip(arguments[::2], arguments[1::2]))
-    unknown = set(options) - {"--abis", "--out"}
-    if unknown or len(arguments) % 2:
-        print("Usage: fetch_prebuilts.py [--abis arm64-v8a,armeabi-v7a] [--out FOLDER]", file=sys.stderr)
-        return 2
-    abis = tuple(abi for abi in options.get("--abis", ",".join(ABIS)).split(",") if abi)
-    if not set(abis) <= set(ABIS):
-        print(f"Unknown ABI; choose from {', '.join(ABIS)}", file=sys.stderr)
-        return 2
     try:
-        fetch(abis=abis, out=options.get("--out"))
+        fetch()
     except (OSError, ValueError, URLError) as exc:
         print(f"{exc}. Download failed; no unverified binary was installed.", file=sys.stderr)
         return 1

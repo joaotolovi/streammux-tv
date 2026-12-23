@@ -3,22 +3,15 @@ package com.nuvio.tv.data.repository
 import android.net.Uri
 import android.os.Build
 import com.nuvio.tv.BuildConfig
-import com.nuvio.tv.core.build.IssueReports
-import com.nuvio.tv.core.logging.ReportHosts
 import com.nuvio.tv.core.player.LastPlaybackDiagnostics
-import com.nuvio.tv.core.report.BuildIdentity
-import com.nuvio.tv.core.report.RecorderSnapshot
-import com.nuvio.tv.core.report.ReportFacts
+import com.nuvio.tv.data.remote.api.PlaybackIssueReportApi
 import com.nuvio.tv.data.remote.dto.PlaybackIssueAppDto
-import com.nuvio.tv.data.remote.dto.PlaybackIssueBoxDto
-import com.nuvio.tv.data.remote.dto.PlaybackIssueDisplayDto
 import com.nuvio.tv.data.remote.dto.PlaybackIssueContentDto
 import com.nuvio.tv.data.remote.dto.PlaybackIssueDeviceDto
 import com.nuvio.tv.data.remote.dto.PlaybackIssueDiagnosticsDto
 import com.nuvio.tv.data.remote.dto.PlaybackIssueErrorDto
 import com.nuvio.tv.data.remote.dto.PlaybackIssueLoadingDto
 import com.nuvio.tv.data.remote.dto.PlaybackIssueLoadingEventDto
-import com.nuvio.tv.data.remote.dto.PlaybackIssueNetworkDto
 import com.nuvio.tv.data.remote.dto.PlaybackIssuePlayerDto
 import com.nuvio.tv.data.remote.dto.PlaybackIssuePlaybackAnalyticsDto
 import com.nuvio.tv.data.remote.dto.PlaybackIssuePlaybackEventDto
@@ -28,98 +21,10 @@ import com.nuvio.tv.data.remote.dto.PlaybackIssuePlaybackLoadDto
 import com.nuvio.tv.data.remote.dto.PlaybackIssuePlaybackLoadErrorDto
 import com.nuvio.tv.data.remote.dto.PlaybackIssuePlaybackSettingsDto
 import com.nuvio.tv.data.remote.dto.PlaybackIssueReportRequestDto
-import com.nuvio.tv.data.remote.dto.PlaybackIssueViewerDto
 import com.nuvio.tv.data.remote.dto.PlaybackIssueStreamDto
-import com.squareup.moshi.Moshi
 import java.security.MessageDigest
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-
-data class PlaybackIssueViewerChoices(
-    val problems: List<String> = emptyList(),
-    val whenHappened: String? = null,
-    val note: String? = null,
-    val includeLog: Boolean = true,
-    val checkShown: String? = null,
-    val checkCounted: String? = null
-)
-
-data class PlaybackIssueReceipt(val id: String, val followUrl: String?, val saved: Boolean = false)
-
-internal fun reportAppDto(): PlaybackIssueAppDto = PlaybackIssueAppDto(
-    applicationId = BuildConfig.APPLICATION_ID,
-    versionName = BuildConfig.VERSION_NAME,
-    versionCode = BuildConfig.VERSION_CODE.toLong(),
-    debugBuild = BuildConfig.IS_DEBUG_BUILD,
-    commit = BuildIdentity.read().commit.ifEmpty { null }
-)
-
-internal fun reportDeviceDto(): PlaybackIssueDeviceDto {
-    val identity = BuildIdentity.read()
-    return PlaybackIssueDeviceDto(
-        manufacturer = Build.MANUFACTURER.orEmpty().take(80),
-        brand = Build.BRAND.orEmpty().take(80),
-        model = Build.MODEL.orEmpty().take(120),
-        product = Build.PRODUCT.orEmpty().take(120),
-        androidRelease = Build.VERSION.RELEASE.orEmpty().take(40),
-        sdkInt = Build.VERSION.SDK_INT,
-        supportedAbis = Build.SUPPORTED_ABIS.orEmpty().map { it.take(40) },
-        fingerprint = identity.fingerprint.ifEmpty { null },
-        incremental = identity.incremental.ifEmpty { null },
-        securityPatch = identity.securityPatch.ifEmpty { null },
-        kernelRelease = identity.kernelRelease.ifEmpty { null },
-        kernelBuild = identity.kernelBuild.ifEmpty { null }
-    )
-}
-
-internal fun PlaybackIssueReportRequestDto.applyViewerChoices(choices: PlaybackIssueViewerChoices): PlaybackIssueReportRequestDto {
-    val named = this
-    val logged = if (choices.includeLog) named else named.copy(
-        loading = named.loading.copy(rawEventLines = emptyList(), events = emptyList()),
-        playbackAnalytics = named.playbackAnalytics?.copy(
-            rawEventLines = emptyList(),
-            events = emptyList(),
-            rawEvents = emptyList(),
-            deepExoEvents = emptyList(),
-            exoEvents = emptyList()
-        ),
-        recorder = named.recorder?.copy(eventLines = emptyList(), logLines = emptyList())
-    )
-    return logged.copy(
-        viewer = PlaybackIssueViewerDto(
-            problems = choices.problems.take(12),
-            whenHappened = choices.whenHappened,
-            note = ReportText.clean(choices.note, 1000),
-            checkShown = choices.checkShown?.take(40),
-            checkCounted = choices.checkCounted?.take(40)
-        )
-    )
-}
-
-internal fun gzippedSize(bytes: ByteArray): Int {
-    val out = java.io.ByteArrayOutputStream(bytes.size / 4 + 64)
-    java.util.zip.GZIPOutputStream(out).use { it.write(bytes) }
-    return out.size()
-}
-
-/** The relay refuses a body over [maxGzipBytes] compressed; trim the recorder section until it fits. */
-internal fun fitToRelay(
-    body: PlaybackIssueReportRequestDto,
-    maxGzipBytes: Int = RELAY_MAX_GZIP_BYTES,
-    serialize: (PlaybackIssueReportRequestDto) -> ByteArray
-): ByteArray {
-    val full = serialize(body)
-    val recorder = body.recorder ?: return full
-    if (gzippedSize(full) <= maxGzipBytes) return full
-    var last = full
-    fitRecorderToBudget(recorder) { candidate ->
-        last = serialize(body.copy(recorder = candidate))
-        gzippedSize(last) <= maxGzipBytes
-    }
-    return last
-}
 
 data class PlaybackIssueReportInput(
     val diagnostics: LastPlaybackDiagnostics,
@@ -134,8 +39,6 @@ data class PlaybackIssueReportInput(
     val episodeTitle: String?,
     val releaseYear: String?,
     val streamUrl: String,
-    val hideLinkHash: Boolean = false,
-    val viewer: PlaybackIssueViewerChoices = PlaybackIssueViewerChoices(),
     val streamMimeType: String?,
     val streamName: String?,
     val addonName: String?,
@@ -152,16 +55,7 @@ data class PlaybackIssueReportInput(
     val selectedSubtitleTrack: String?,
     val isTorrentStream: Boolean,
     val playbackSettings: PlaybackIssuePlaybackSettingsInput?,
-    val playbackAnalytics: PlaybackIssuePlaybackAnalyticsInput?,
-    val recorder: RecorderSnapshot? = null,
-    val network: PlaybackIssueNetworkDto? = null,
-    val box: PlaybackIssueBoxDto? = null,
-    val display: PlaybackIssueDisplayDto? = null,
-    val recorderSettings: Map<String, String>? = null,
-    val recorderRoute: Map<String, String>? = null,
-    val filename: String? = null,
-    val provider: String? = null,
-    val sourceDetail: String? = null
+    val playbackAnalytics: PlaybackIssuePlaybackAnalyticsInput?
 )
 
 data class PlaybackIssueLoadingInput(
@@ -237,10 +131,7 @@ data class PlaybackIssuePlaybackSettingsInput(
     val secondaryPreferredAudioLanguage: String?,
     val preferredSubtitleLanguage: String,
     val secondaryPreferredSubtitleLanguage: String?,
-    val tertiaryPreferredSubtitleLanguage: String? = null,
     val useForcedSubtitles: Boolean,
-    val preferSdhSubtitles: Boolean = false,
-    val stripSdhEffective: Boolean = false,
     val showOnlyPreferredSubtitleLanguages: Boolean,
     val useLibass: Boolean,
     val activePlayerUsesLibass: Boolean,
@@ -252,6 +143,7 @@ data class PlaybackIssuePlaybackSettingsInput(
     val showPlayerLoadingStatus: Boolean,
     val playbackIssueReportsEnabled: Boolean,
     val dv5ToDv81Enabled: Boolean,
+    val dv7ToDv81PreserveMappingEnabled: Boolean,
     val dv7HandlingMode: String,
     val dv7LibdoviModeOverride: Int,
     val stripHdr10PlusSei: Boolean,
@@ -297,33 +189,44 @@ data class PlaybackIssuePlaybackSettingsInput(
 
 @Singleton
 class PlaybackIssueReportRepository @Inject constructor(
-    private val outbox: ReportOutbox,
-    private val reportFacts: ReportFacts,
-    private val moshi: Moshi
+    private val playbackIssueReportApi: PlaybackIssueReportApi
 ) {
-    suspend fun submit(input: PlaybackIssueReportInput): Result<PlaybackIssueReceipt> = runCatching {
-        if (!IssueReports.available) {
+    suspend fun submit(input: PlaybackIssueReportInput): Result<String> = runCatching {
+        if (BuildConfig.PLAYBACK_REPORTS_BASE_URL.isBlank()) {
             error("Playback report endpoint is not configured")
         }
-        val extra = reportFacts.collect()
-        val logLines = if (input.recorder != null && input.viewer.includeLog) withContext(Dispatchers.IO) { PlaybackReportLog.read() } else emptyList()
-        val json = withContext(Dispatchers.Default) {
-            val adapter = moshi.adapter(PlaybackIssueReportRequestDto::class.java)
-            val built = input.toDto(extra)
-            val body = built.copy(recorder = built.recorder?.copy(logLines = logLines)).applyViewerChoices(input.viewer)
-            fitToRelay(body) { adapter.toJson(it).toByteArray(Charsets.UTF_8) }
+        val response = playbackIssueReportApi.createPlaybackIssueReport(input.toDto())
+        if (!response.isSuccessful) {
+            error("Playback report upload failed: HTTP ${response.code()}")
         }
-        outbox.deliver(ReportRoute.Playback, "playback", json)
+        val body = response.body()
+        val reportId = body?.reportId?.trim()?.takeIf { it.isNotBlank() }
+            ?: body?.id?.trim()?.takeIf { it.isNotBlank() }
+            ?: error("Playback report upload failed: missing report id")
+        reportId
     }
 
-    private fun PlaybackIssueReportInput.toDto(extra: Map<String, String>?): PlaybackIssueReportRequestDto {
+    private fun PlaybackIssueReportInput.toDto(): PlaybackIssueReportRequestDto {
         val streamUri = runCatching { Uri.parse(streamUrl) }.getOrNull()
         val urlWithoutQuery = streamUri?.withoutQueryAndFragment()
         return PlaybackIssueReportRequestDto(
             schemaVersion = 1,
             createdAtMs = System.currentTimeMillis(),
-            app = reportAppDto(),
-            device = reportDeviceDto(),
+            app = PlaybackIssueAppDto(
+                applicationId = BuildConfig.APPLICATION_ID,
+                versionName = BuildConfig.VERSION_NAME,
+                versionCode = BuildConfig.VERSION_CODE.toLong(),
+                debugBuild = BuildConfig.IS_DEBUG_BUILD
+            ),
+            device = PlaybackIssueDeviceDto(
+                manufacturer = Build.MANUFACTURER.orEmpty().limit(80),
+                brand = Build.BRAND.orEmpty().limit(80),
+                model = Build.MODEL.orEmpty().limit(120),
+                product = Build.PRODUCT.orEmpty().limit(120),
+                androidRelease = Build.VERSION.RELEASE.orEmpty().limit(40),
+                sdkInt = Build.VERSION.SDK_INT,
+                supportedAbis = Build.SUPPORTED_ABIS.orEmpty().map { it.limit(40) }
+            ),
             content = PlaybackIssueContentDto(
                 title = title.cleanText(160),
                 contentName = contentName.cleanText(160),
@@ -336,11 +239,11 @@ class PlaybackIssueReportRepository @Inject constructor(
                 releaseYear = releaseYear.cleanText(20)
             ),
             stream = PlaybackIssueStreamDto(
-                host = ReportHosts.label(streamUri?.host ?: diagnostics.host),
+                host = streamUri?.host.cleanText(160) ?: diagnostics.host.cleanText(160),
                 scheme = streamUri?.scheme.cleanText(24),
                 port = streamUri?.port?.takeIf { it >= 0 },
-                urlHash = streamUrl.takeUnless { hideLinkHash }.sha256OrNull(),
-                urlWithoutQueryHash = urlWithoutQuery.takeUnless { hideLinkHash }.sha256OrNull(),
+                urlHash = streamUrl.sha256OrNull(),
+                urlWithoutQueryHash = urlWithoutQuery.sha256OrNull(),
                 fileExtension = streamUri.fileExtension(),
                 mimeType = streamMimeType.cleanText(120),
                 streamName = streamName.cleanText(160),
@@ -348,10 +251,7 @@ class PlaybackIssueReportRepository @Inject constructor(
                 videoHash = videoHash.cleanText(160),
                 videoSize = videoSize,
                 requestHeaderNames = requestHeaders.safeHeaderNames(),
-                responseHeaderNames = responseHeaders.safeHeaderNames(),
-                filename = ReportText.fileName(filename.takeUnless { hideLinkHash }, 300),
-                provider = provider.takeUnless { hideLinkHash }.cleanText(120),
-                sourceDetail = sourceDetail.takeUnless { hideLinkHash }.cleanText(400)
+                responseHeaderNames = responseHeaders.safeHeaderNames()
             ),
             player = PlaybackIssuePlayerDto(
                 engine = playerEngine.limit(80),
@@ -374,12 +274,7 @@ class PlaybackIssueReportRepository @Inject constructor(
             ),
             diagnostics = diagnostics.toDto(),
             playbackSettings = playbackSettings?.toDto(),
-            playbackAnalytics = playbackAnalytics?.toDto(),
-            recorder = recorder?.toDto(recorderSettings, recorderRoute),
-            network = network,
-            box = box,
-            display = display,
-            extra = extra
+            playbackAnalytics = playbackAnalytics?.toDto()
         )
     }
 
@@ -426,7 +321,7 @@ class PlaybackIssueReportRepository @Inject constructor(
     private fun LastPlaybackDiagnostics.toDto(): PlaybackIssueDiagnosticsDto =
         PlaybackIssueDiagnosticsDto(
             timestampMs = timestampMs,
-            host = ReportHosts.label(host).orEmpty(),
+            host = host.limit(160),
             hdrCapsKnown = hdrCapsKnown,
             displayDv = displayDv,
             displayHdr10 = displayHdr10,
@@ -451,7 +346,7 @@ class PlaybackIssueReportRepository @Inject constructor(
             videoHdrType = videoHdrType.cleanText(120),
             rebufferCount = rebufferCount,
             rebufferTotalMs = rebufferTotalMs,
-            result = result.cleanText(1000).orEmpty()
+            result = result.limit(1000)
         )
 
     private fun PlaybackIssuePlaybackSettingsInput.toDto(): PlaybackIssuePlaybackSettingsDto =
@@ -479,10 +374,7 @@ class PlaybackIssueReportRepository @Inject constructor(
             secondaryPreferredAudioLanguage = secondaryPreferredAudioLanguage.cleanText(40),
             preferredSubtitleLanguage = preferredSubtitleLanguage.limit(40),
             secondaryPreferredSubtitleLanguage = secondaryPreferredSubtitleLanguage.cleanText(40),
-            tertiaryPreferredSubtitleLanguage = tertiaryPreferredSubtitleLanguage.cleanText(40),
             useForcedSubtitles = useForcedSubtitles,
-            preferSdhSubtitles = preferSdhSubtitles,
-            stripSdhEffective = stripSdhEffective,
             showOnlyPreferredSubtitleLanguages = showOnlyPreferredSubtitleLanguages,
             useLibass = useLibass,
             activePlayerUsesLibass = activePlayerUsesLibass,
@@ -494,6 +386,7 @@ class PlaybackIssueReportRepository @Inject constructor(
             showPlayerLoadingStatus = showPlayerLoadingStatus,
             playbackIssueReportsEnabled = playbackIssueReportsEnabled,
             dv5ToDv81Enabled = dv5ToDv81Enabled,
+            dv7ToDv81PreserveMappingEnabled = dv7ToDv81PreserveMappingEnabled,
             dv7HandlingMode = dv7HandlingMode.limit(80),
             dv7LibdoviModeOverride = dv7LibdoviModeOverride.coerceIn(-1, 4),
             stripHdr10PlusSei = stripHdr10PlusSei,
@@ -664,7 +557,7 @@ class PlaybackIssueReportRepository @Inject constructor(
 
     private fun PlaybackIssuePlaybackLoadInput.toDto(): PlaybackIssuePlaybackLoadDto =
         PlaybackIssuePlaybackLoadDto(
-            host = ReportHosts.label(host),
+            host = host.cleanText(160),
             scheme = scheme.cleanText(24),
             dataType = dataType.cleanText(80),
             trackType = trackType.cleanText(40),
@@ -681,7 +574,7 @@ class PlaybackIssueReportRepository @Inject constructor(
 
     private fun PlaybackIssuePlaybackLoadErrorInput.toDto(): PlaybackIssuePlaybackLoadErrorDto =
         PlaybackIssuePlaybackLoadErrorDto(
-            host = ReportHosts.label(host),
+            host = host.cleanText(160),
             dataType = dataType.cleanText(80),
             trackType = trackType.cleanText(40),
             exceptionClass = exceptionClass.cleanText(160),
@@ -745,9 +638,28 @@ class PlaybackIssueReportRepository @Inject constructor(
         return digest.joinToString("") { "%02x".format(it) }
     }
 
-    private fun String?.cleanText(maxLength: Int): String? = ReportText.clean(this, maxLength)
+    private fun String?.cleanText(maxLength: Int): String? =
+        this?.trim()
+            ?.redactSensitiveText()
+            ?.replace(Regex("\\s+"), " ")
+            ?.takeIf { it.isNotBlank() }
+            ?.limit(maxLength)
 
-    private fun String.rawLogLine(maxLength: Int): String? = ReportText.rawLine(this, maxLength)
+    private fun String.rawLogLine(maxLength: Int): String? =
+        replace('\n', ' ')
+            .replace('\r', ' ')
+            .trim()
+            .takeIf { it.isNotBlank() }
+            ?.limit(maxLength)
+
+    private fun String.redactSensitiveText(): String =
+        replace(Regex("""https?://\S+""", RegexOption.IGNORE_CASE), "[redacted-url]")
+            .replace(
+                Regex("""(?i)\b(authorization|proxy-authorization|cookie|set-cookie)\b\s*:\s*[^\r\n]+"""),
+                "$1: [redacted]"
+            )
+            .replace(Regex("""(?i)\b(bearer|token|apikey|api_key)\b\s*[:=]\s*\S+"""), "$1=[redacted]")
+            .replace(Regex("""(?i)\b(authorization|proxy-authorization|cookie|set-cookie)\b\s*=\s*\S+"""), "$1=[redacted]")
 
     private fun String.limit(maxLength: Int): String =
         if (length <= maxLength) this else take(maxLength)

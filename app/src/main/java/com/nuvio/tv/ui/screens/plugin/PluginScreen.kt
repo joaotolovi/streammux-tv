@@ -2,27 +2,8 @@
 
 package com.nuvio.tv.ui.screens.plugin
 
-import com.nuvio.tv.ui.v2.components.arcControlLine
-import com.nuvio.tv.ui.v2.components.arcSurface
-import com.nuvio.tv.ui.v2.components.SurfaceKind
-import com.nuvio.tv.ui.v2.components.arcDrawsControl
-import com.nuvio.tv.ui.v2.components.ArcOwnSurface
-import com.nuvio.tv.ui.v2.components.arcInset
-import com.nuvio.tv.ui.components.NuvioDialog
-import com.nuvio.tv.ui.screens.detail.requestFocusAfterFrames
-import com.nuvio.tv.ui.screens.settings.SettingsDialogActionButton
-import com.nuvio.tv.ui.screens.settings.SettingsDialogActionRow
 import com.nuvio.tv.ui.theme.NuvioPrimitives
 import com.nuvio.tv.ui.theme.NuvioTheme
-import com.nuvio.tv.ui.screens.settings.SettingsPageAtmosphere
-import com.nuvio.tv.ui.screens.settings.settingsItemColor
-import com.nuvio.tv.ui.screens.settings.SettingsSecondaryCardRadius
-import com.nuvio.tv.ui.screens.settings.settingsItemShape
-import com.nuvio.tv.ui.screens.settings.settingsPillOn
-import com.nuvio.tv.ui.screens.settings.settingsRowText
-import com.nuvio.tv.ui.screens.settings.settingsSubmenuCardColor
-import com.nuvio.tv.ui.screens.settings.settingsSubmenuSurface
-import com.nuvio.tv.ui.screens.settings.isV2Settings
 
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
@@ -65,7 +46,6 @@ import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -116,11 +96,13 @@ import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Switch
+import androidx.tv.material3.SwitchDefaults
 import androidx.tv.material3.Text
 import com.nuvio.tv.domain.model.LocalScraperResult
 import com.nuvio.tv.domain.model.PluginRepository
 import com.nuvio.tv.domain.model.ScraperInfo
 import com.nuvio.tv.ui.components.LoadingIndicator
+import com.nuvio.tv.ui.components.NuvioDialog
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -142,7 +124,6 @@ fun PluginScreen(
             .fillMaxSize()
             .background(NuvioTheme.colors.Background)
     ) {
-        SettingsPageAtmosphere()
         PluginScreenContent(
             uiState = uiState,
             viewModel = viewModel
@@ -165,22 +146,6 @@ fun PluginScreenContent(
     var repoPendingDeletion by remember { mutableStateOf<PluginRepository?>(null) }
     var repoRefocusRequester by remember { mutableStateOf<FocusRequester?>(null) }
     var hasEnteredQrMode by remember { mutableStateOf(false) }
-    val chooseButtonFocus = remember { mutableMapOf<String, FocusRequester>() }
-    var chooserReturnRepoId by remember { mutableStateOf<String?>(null) }
-    val chooserOpen = uiState.providerChooser != null
-
-    LaunchedEffect(chooserOpen) {
-        if (chooserOpen) {
-            chooserReturnRepoId = uiState.providerChooser?.repoId
-        } else {
-            val repoId = chooserReturnRepoId ?: return@LaunchedEffect
-            chooserReturnRepoId = null
-            if (chooseButtonFocus[repoId]?.requestFocusAfterFrames() != true) {
-                listState.scrollToItem(0)
-                manageFromPhoneFocusRequester.requestFocusAfterFrames()
-            }
-        }
-    }
 
     LaunchedEffect(repoPendingDeletion) {
         if (repoPendingDeletion != null) {
@@ -225,16 +190,16 @@ fun PluginScreenContent(
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(NuvioTheme.colors.Background)
+    ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = NuvioTheme.spacing.xxxl, vertical = NuvioTheme.spacing.xl)
         ) {
-            val chooser = uiState.providerChooser
-            if (chooser != null) {
-                ProviderChooserPage(state = chooser, onEvent = viewModel::onEvent)
-            } else
             LazyColumn(
                 state = listState,
                 contentPadding = PaddingValues(bottom = NuvioTheme.spacing.xxl),
@@ -246,11 +211,11 @@ fun PluginScreenContent(
             if (viewModel.isReadOnly) {
                 item {
                     androidx.compose.material3.Card(
-                        modifier = Modifier.fillMaxWidth().settingsSubmenuSurface(NuvioTheme.radii.md),
+                        modifier = Modifier.fillMaxWidth(),
                         colors = androidx.compose.material3.CardDefaults.cardColors(
-                            containerColor = settingsSubmenuCardColor(settingsItemColor(NuvioTheme.colors.BackgroundCard))
+                            containerColor = androidx.compose.ui.graphics.Color(0xFF1A3A5C)
                         ),
-                        shape = settingsItemShape(NuvioTheme.radii.md)
+                        shape = RoundedCornerShape(NuvioTheme.radii.md)
                     ) {
                         androidx.tv.material3.Text(
                             text = stringResource(R.string.plugin_readonly_notice),
@@ -259,23 +224,6 @@ fun PluginScreenContent(
                             modifier = Modifier.padding(NuvioTheme.spacing.lg)
                         )
                     }
-                }
-            }
-
-            if (uiState.syncedReposToReview.isNotEmpty()) {
-                item(key = "synced_repos_notice") {
-                    SyncedReposNotice(
-                        repoNames = uiState.syncedReposToReview.map { it.name.ifBlank { it.url } },
-                        onChooseProviders = {
-                            uiState.syncedReposToReview.firstOrNull()?.let {
-                                viewModel.onEvent(PluginUiEvent.OpenProviderChooser(it.id))
-                            }
-                        },
-                        onAcknowledge = {
-                            runCatching { manageFromPhoneFocusRequester.requestFocus() }
-                            viewModel.onEvent(PluginUiEvent.AcknowledgeSyncedRepos)
-                        }
-                    )
                 }
             }
 
@@ -350,8 +298,6 @@ fun PluginScreenContent(
                     onToggleAll = { enabled ->
                         viewModel.onEvent(PluginUiEvent.ToggleAllScrapersForRepo(repo.id, enabled))
                     },
-                    onChooseProviders = { viewModel.onEvent(PluginUiEvent.OpenProviderChooser(repo.id)) },
-                    chooseFocusRequester = chooseButtonFocus.getOrPut(repo.id) { FocusRequester() },
                     removeFocusRequester = repoDeleteFocusRequesters.getOrPut(repo.id) { FocusRequester() },
                     isLoading = uiState.isLoading,
                     isReadOnly = viewModel.isReadOnly
@@ -372,7 +318,6 @@ fun PluginScreenContent(
                 items(uiState.scrapers, key = { it.id }) { scraper ->
                     ScraperCard(
                         scraper = scraper,
-                        outcome = uiState.outcomes[scraper.id],
                         onToggle = { enabled ->
                             viewModel.onEvent(PluginUiEvent.ToggleScraper(scraper.id, enabled))
                         },
@@ -392,13 +337,6 @@ fun PluginScreenContent(
         successMessage = uiState.successMessage,
         errorMessage = uiState.errorMessage
     )
-
-    uiState.pendingRepoAdd?.let {
-        TrustRepoDialog(
-            onConfirm = { viewModel.onEvent(PluginUiEvent.ConfirmPendingRepoAdd) },
-            onDismiss = { viewModel.onEvent(PluginUiEvent.DismissPendingRepoAdd) }
-        )
-    }
 
     if (uiState.isQrModeActive || uiState.pendingRepoChange != null || uiState.pendingScraperEnable != null) {
         if (uiState.isQrModeActive) {
@@ -437,17 +375,22 @@ fun PluginScreenContent(
             subtitle = stringResource(R.string.plugin_repo_delete_confirm_message),
             suppressFirstKeyUp = false
         ) {
-            SettingsDialogActionRow {
-                SettingsDialogActionButton(
-                    text = stringResource(R.string.plugin_repo_delete_no),
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md, Alignment.End)
+            ) {
+                Button(
                     onClick = {
                         repoRefocusRequester = repoDeleteFocusRequesters[repo.id]
                         repoPendingDeletion = null
                     },
-                    modifier = Modifier.focusRequester(deleteDialogFocusRequester)
-                )
-                SettingsDialogActionButton(
-                    text = stringResource(R.string.plugin_repo_delete_yes),
+                    modifier = Modifier
+                        .focusRequester(deleteDialogFocusRequester)
+                        .semantics { role = Role.Button }
+                ) {
+                    Text(stringResource(R.string.plugin_repo_delete_no))
+                }
+                Button(
                     onClick = {
                         val index = uiState.repositories.indexOfFirst { it.id == repo.id }
                         val neighborId = uiState.repositories.getOrNull(index + 1)?.id
@@ -457,8 +400,10 @@ fun PluginScreenContent(
                         viewModel.onEvent(PluginUiEvent.RemoveRepository(repo.id))
                         repoPendingDeletion = null
                     },
-                    primary = true
-                )
+                    modifier = Modifier.semantics { role = Role.Button }
+                ) {
+                    Text(stringResource(R.string.plugin_repo_delete_yes))
+                }
             }
         }
     }
@@ -472,7 +417,6 @@ private fun PluginStreamGroupingCard(
     focusRequester: FocusRequester,
     onGroupStreamsByRepositoryChange: (Boolean) -> Unit
 ) {
-    var isFocused by remember { mutableStateOf(false) }
     Surface(
         onClick = {
             if (!isReadOnly) {
@@ -481,28 +425,28 @@ private fun PluginStreamGroupingCard(
         },
         modifier = Modifier
             .fillMaxWidth()
-            .pluginFocus(pill = true)
-            .settingsSubmenuSurface(NuvioTheme.radii.md)
-            .onFocusChanged { isFocused = it.isFocused }
             .focusRequester(focusRequester)
             .semantics {
                 role = Role.Switch
                 toggleableState = if (groupStreamsByRepository) ToggleableState.On else ToggleableState.Off
             },
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = settingsSubmenuCardColor(settingsItemColor(NuvioTheme.colors.BackgroundCard)),
-            focusedContainerColor = pluginFocusedFill()
+            containerColor = NuvioTheme.colors.BackgroundCard,
+            focusedContainerColor = NuvioTheme.colors.FocusBackground
         ),
         border = ClickableSurfaceDefaults.border(
-            focusedBorder = pluginFocusedBorder(settingsItemShape(NuvioTheme.radii.md))
+            focusedBorder = Border(
+                border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
+                shape = RoundedCornerShape(NuvioTheme.radii.md)
+            )
         ),
-        shape = ClickableSurfaceDefaults.shape(settingsItemShape(NuvioTheme.radii.md)),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = if (isV2Settings()) 1f else 1.01f)
+        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.01f)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(if (isV2Settings()) 14.dp else 18.dp),
+                .padding(18.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -510,13 +454,13 @@ private fun PluginStreamGroupingCard(
                 Text(
                     text = stringResource(R.string.plugin_group_by_repository_title),
                     style = MaterialTheme.typography.titleMedium,
-                    color = settingsRowText(NuvioTheme.colors.TextPrimary, isFocused)
+                    color = NuvioTheme.colors.TextPrimary
                 )
                 Spacer(modifier = Modifier.height(NuvioTheme.spacing.xs))
                 Text(
                     text = stringResource(R.string.plugin_group_by_repository_subtitle),
                     style = MaterialTheme.typography.bodyMedium,
-                    color = settingsRowText(NuvioTheme.colors.TextSecondary, isFocused, secondary = true)
+                    color = NuvioTheme.colors.TextSecondary
                 )
             }
 
@@ -525,7 +469,10 @@ private fun PluginStreamGroupingCard(
             Switch(
                 checked = groupStreamsByRepository,
                 onCheckedChange = null,
-                colors = pluginSwitchColors(isFocused)
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = NuvioTheme.colors.Secondary,
+                    checkedTrackColor = NuvioTheme.colors.Secondary.copy(alpha = 0.3f)
+                )
             )
         }
     }
@@ -537,7 +484,6 @@ private fun PluginsEnabledCard(
     isReadOnly: Boolean,
     onPluginsEnabledChange: (Boolean) -> Unit
 ) {
-    var isFocused by remember { mutableStateOf(false) }
     Surface(
         onClick = {
             if (!isReadOnly) {
@@ -546,27 +492,27 @@ private fun PluginsEnabledCard(
         },
         modifier = Modifier
             .fillMaxWidth()
-            .pluginFocus(pill = true)
-            .settingsSubmenuSurface(NuvioTheme.radii.md)
-            .onFocusChanged { isFocused = it.isFocused }
             .semantics {
                 role = Role.Switch
                 toggleableState = if (pluginsEnabled) ToggleableState.On else ToggleableState.Off
             },
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = settingsSubmenuCardColor(settingsItemColor(NuvioTheme.colors.BackgroundCard)),
-            focusedContainerColor = pluginFocusedFill()
+            containerColor = NuvioTheme.colors.BackgroundCard,
+            focusedContainerColor = NuvioTheme.colors.FocusBackground
         ),
         border = ClickableSurfaceDefaults.border(
-            focusedBorder = pluginFocusedBorder(settingsItemShape(NuvioTheme.radii.md))
+            focusedBorder = Border(
+                border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
+                shape = RoundedCornerShape(NuvioTheme.radii.md)
+            )
         ),
-        shape = ClickableSurfaceDefaults.shape(settingsItemShape(NuvioTheme.radii.md)),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = if (isV2Settings()) 1f else 1.01f)
+        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.01f)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(if (isV2Settings()) 14.dp else 18.dp),
+                .padding(18.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -574,13 +520,13 @@ private fun PluginsEnabledCard(
                 Text(
                     text = stringResource(R.string.plugin_enable_plugins_title),
                     style = MaterialTheme.typography.titleMedium,
-                    color = settingsRowText(NuvioTheme.colors.TextPrimary, isFocused)
+                    color = NuvioTheme.colors.TextPrimary
                 )
                 Spacer(modifier = Modifier.height(NuvioTheme.spacing.xs))
                 Text(
                     text = stringResource(R.string.plugin_enable_plugins_subtitle),
                     style = MaterialTheme.typography.bodyMedium,
-                    color = settingsRowText(NuvioTheme.colors.TextSecondary, isFocused, secondary = true)
+                    color = NuvioTheme.colors.TextSecondary
                 )
             }
 
@@ -589,7 +535,10 @@ private fun PluginsEnabledCard(
             Switch(
                 checked = pluginsEnabled,
                 onCheckedChange = null,
-                colors = pluginSwitchColors(isFocused)
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = NuvioTheme.colors.Secondary,
+                    checkedTrackColor = NuvioTheme.colors.Secondary.copy(alpha = 0.3f)
+                )
             )
         }
     }
@@ -616,11 +565,11 @@ private fun AddRepositoryInline(
     }
 
     Card(
-        modifier = Modifier.fillMaxWidth().settingsSubmenuSurface(NuvioTheme.radii.md),
-        colors = CardDefaults.cardColors(containerColor = settingsSubmenuCardColor(settingsItemColor(NuvioTheme.colors.BackgroundCard))),
-        shape = settingsItemShape(NuvioTheme.radii.md)
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = NuvioTheme.colors.BackgroundCard),
+        shape = RoundedCornerShape(NuvioTheme.radii.md)
     ) {
-        Column(modifier = Modifier.padding(if (isV2Settings()) 14.dp else 20.dp)) {
+        Column(modifier = Modifier.padding(20.dp)) {
             Text(
                 text = stringResource(R.string.plugin_add_repository),
                 style = MaterialTheme.typography.titleMedium,
@@ -633,23 +582,26 @@ private fun AddRepositoryInline(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 // Surface always stays in the tree for stable D-pad focus
-                val restLine = arcControlLine(NuvioTheme.colors.Border)
-                ArcOwnSurface(
+                Surface(
                     onClick = { isEditing = true },
-                    modifier = Modifier.weight(1f).then(if (arcDrawsControl()) Modifier else Modifier.pluginFocus()),
-                    rest = settingsItemColor(NuvioTheme.colors.BackgroundElevated),
-                    focusedRest = NuvioTheme.colors.BackgroundElevated,
-                    holdsFocus = isV2Settings(),
+                    modifier = Modifier.weight(1f),
+                    colors = ClickableSurfaceDefaults.colors(
+                        containerColor = NuvioTheme.colors.BackgroundElevated,
+                        focusedContainerColor = NuvioTheme.colors.BackgroundElevated
+                    ),
                     border = ClickableSurfaceDefaults.border(
                         border = Border(
-                            border = BorderStroke(NuvioTheme.spacing.hairline, restLine),
-                            shape = settingsItemShape(NuvioTheme.radii.md)
+                            border = BorderStroke(NuvioTheme.spacing.hairline, NuvioTheme.colors.Border),
+                            shape = RoundedCornerShape(NuvioTheme.radii.md)
                         ),
-                        focusedBorder = pluginFocusedBorder(settingsItemShape(NuvioTheme.radii.md))
+                        focusedBorder = Border(
+                            border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
+                            shape = RoundedCornerShape(NuvioTheme.radii.md)
+                        )
                     ),
-                    shape = settingsItemShape(NuvioTheme.radii.md),
-                    scale = 1f
-                ) { focusedInk ->
+                    shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)),
+                    scale = ClickableSurfaceDefaults.scale(focusedScale = 1f)
+                ) {
                     Box(modifier = Modifier.padding(NuvioTheme.spacing.md)) {
                         BasicTextField(
                             value = url,
@@ -678,7 +630,7 @@ private fun AddRepositoryInline(
                                 }
                             ),
                             textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                color = focusedInk ?: NuvioTheme.colors.TextPrimary,
+                                color = NuvioTheme.colors.TextPrimary,
                                 textDirection = TextDirection.Content
                             ),
                             cursorBrush = SolidColor(if (isEditing) NuvioTheme.colors.Primary else Color.Transparent),
@@ -687,7 +639,7 @@ private fun AddRepositoryInline(
                                     Text(
                                         text = stringResource(R.string.plugin_url_or_short_code_placeholder),
                                         style = MaterialTheme.typography.bodyMedium,
-                                        color = focusedInk ?: NuvioTheme.colors.TextTertiary
+                                        color = NuvioTheme.colors.TextTertiary
                                     )
                                 }
                                 innerTextField()
@@ -705,7 +657,6 @@ private fun AddRepositoryInline(
                     },
                     enabled = !isLoading && url.isNotBlank(),
                     modifier = Modifier
-                        .pluginFocus(RoundedCornerShape(50))
                         .focusProperties { end = FocusRequester.Cancel }
                         .semantics { role = Role.Button },
                     colors = ButtonDefaults.colors(
@@ -715,7 +666,10 @@ private fun AddRepositoryInline(
                         focusedContentColor = NuvioTheme.colors.OnSecondaryVariant
                     ),
                     border = ButtonDefaults.border(
-                        focusedBorder = pluginFocusedBorder(RoundedCornerShape(50))
+                        focusedBorder = Border(
+                            border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
+                            shape = RoundedCornerShape(50)
+                        )
                     )
                 ) {
                     if (isLoading) {
@@ -731,12 +685,6 @@ private fun AddRepositoryInline(
                     Text(stringResource(R.string.plugin_add_btn))
                 }
             }
-            Text(
-                text = stringResource(R.string.plugin_install_notice),
-                style = MaterialTheme.typography.bodySmall,
-                color = NuvioTheme.colors.TextTertiary,
-                modifier = Modifier.padding(top = NuvioTheme.spacing.sm)
-            )
         }
     }
 }
@@ -752,25 +700,26 @@ private fun ManageFromPhoneCard(
         onClick = onClick,
         modifier = Modifier
             .fillMaxWidth()
-            .pluginFocus(pill = true)
-            .settingsSubmenuSurface(SettingsSecondaryCardRadius)
             .focusRequester(focusRequester)
             .onFocusChanged { isFocused = it.isFocused }
             .semantics { role = Role.Button },
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = settingsSubmenuCardColor(settingsItemColor(NuvioTheme.colors.BackgroundCard)),
-            focusedContainerColor = pluginFocusedFill()
+            containerColor = NuvioTheme.colors.BackgroundCard,
+            focusedContainerColor = NuvioTheme.colors.FocusBackground
         ),
         border = ClickableSurfaceDefaults.border(
-            focusedBorder = pluginFocusedBorder(settingsItemShape(SettingsSecondaryCardRadius))
+            focusedBorder = Border(
+                border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
+                shape = RoundedCornerShape(18.dp)
+            )
         ),
-        shape = ClickableSurfaceDefaults.shape(settingsItemShape(SettingsSecondaryCardRadius)),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = if (isV2Settings()) 1f else 1.01f)
+        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(18.dp)),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.01f)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(if (isV2Settings()) 14.dp else 20.dp),
+                .padding(20.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -779,19 +728,19 @@ private fun ManageFromPhoneCard(
                     imageVector = Icons.Default.QrCode2,
                     contentDescription = null,
                     modifier = Modifier.size(28.dp),
-                    tint = settingsRowText(if (isFocused) NuvioTheme.colors.Secondary else NuvioTheme.colors.TextSecondary, isFocused)
+                    tint = if (isFocused) NuvioTheme.colors.Secondary else NuvioTheme.colors.TextSecondary
                 )
                 Spacer(modifier = Modifier.width(NuvioTheme.spacing.lg))
                 Column {
                     Text(
                         text = stringResource(R.string.plugin_manage_from_phone_title),
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = settingsRowText(NuvioTheme.colors.TextPrimary, isFocused)
+                        color = NuvioTheme.colors.TextPrimary
                     )
                     Text(
                         text = stringResource(R.string.plugin_manage_from_phone_subtitle),
                         style = MaterialTheme.typography.bodySmall,
-                        color = settingsRowText(NuvioTheme.colors.TextSecondary, isFocused, secondary = true)
+                        color = NuvioTheme.colors.TextSecondary
                     )
                 }
             }
@@ -799,7 +748,7 @@ private fun ManageFromPhoneCard(
                 imageVector = Icons.Default.PhoneAndroid,
                 contentDescription = null,
                 modifier = Modifier.size(20.dp),
-                tint = settingsRowText(NuvioTheme.colors.TextSecondary, isFocused, secondary = true)
+                tint = NuvioTheme.colors.TextSecondary
             )
         }
     }
@@ -813,7 +762,6 @@ private fun QrCodeOverlay(
     hasPendingChange: Boolean = false
 ) {
     val focusRequester = remember { FocusRequester() }
-    var closeFocused by remember { mutableStateOf(false) }
 
     LaunchedEffect(hasPendingChange) {
         if (!hasPendingChange) {
@@ -826,7 +774,7 @@ private fun QrCodeOverlay(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(com.nuvio.tv.ui.v2.components.arcSurfaceColor(Color.Black.copy(alpha = 0.85f))),
+            .background(Color.Black.copy(alpha = 0.85f)),
         contentAlignment = Alignment.Center
     ) {
         Column(
@@ -866,16 +814,17 @@ private fun QrCodeOverlay(
             Surface(
                 onClick = onClose,
                 modifier = Modifier
-                    .pluginFocus(RoundedCornerShape(50), pill = true)
                     .focusRequester(focusRequester)
-                    .onFocusChanged { closeFocused = it.isFocused }
                     .semantics { role = Role.Button },
                 colors = ClickableSurfaceDefaults.colors(
                     containerColor = NuvioTheme.colors.Surface,
-                    focusedContainerColor = pluginFocusedFill()
+                    focusedContainerColor = NuvioTheme.colors.FocusBackground
                 ),
                 border = ClickableSurfaceDefaults.border(
-                    focusedBorder = pluginFocusedBorder(RoundedCornerShape(50))
+                    focusedBorder = Border(
+                        border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
+                        shape = RoundedCornerShape(50)
+                    )
                 ),
                 shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(50)),
                 scale = ClickableSurfaceDefaults.scale(focusedScale = 1f)
@@ -888,12 +837,12 @@ private fun QrCodeOverlay(
                         imageVector = Icons.Default.Close,
                         contentDescription = null,
                         modifier = Modifier.size(18.dp),
-                        tint = settingsRowText(NuvioTheme.colors.TextPrimary, closeFocused)
+                        tint = NuvioTheme.colors.TextPrimary
                     )
                     Spacer(modifier = Modifier.width(NuvioTheme.spacing.sm))
                     Text(
                         text = stringResource(R.string.plugin_qr_close),
-                        color = settingsRowText(NuvioTheme.colors.TextPrimary, closeFocused)
+                        color = NuvioTheme.colors.TextPrimary
                     )
                 }
             }
@@ -911,206 +860,188 @@ private fun ConfirmRepoChangesDialog(
     val scrollState = rememberScrollState()
 
     LaunchedEffect(Unit) {
-        focusRequester.requestFocusAfterFrames()
+        focusRequester.requestFocus()
     }
 
-    NuvioDialog(
-        onDismiss = onReject,
-        title = stringResource(R.string.plugin_confirm_title),
-        subtitle = stringResource(R.string.plugin_confirm_subtitle),
-        width = 560.dp
+    BackHandler { onReject() }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.8f)),
+        contentAlignment = Alignment.Center
     ) {
-        Box(
+        Surface(
+            onClick = { },
             modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(max = 320.dp)
-                .arcInset(settingsItemShape(NuvioTheme.radii.md), NuvioTheme.colors.Surface)
+                .width(560.dp)
+                .heightIn(max = 640.dp),
+            colors = ClickableSurfaceDefaults.colors(
+                containerColor = NuvioTheme.colors.SurfaceVariant
+            ),
+            shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(NuvioTheme.radii.xl))
         ) {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(NuvioTheme.spacing.md)
-                    .verticalScroll(scrollState)
+                modifier = Modifier.padding(NuvioTheme.spacing.xl),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                if (pendingChange.addedUrls.isNotEmpty()) {
-                    Text(
-                        text = stringResource(R.string.plugin_confirm_added),
-                        style = MaterialTheme.typography.titleSmall,
-                        color = NuvioTheme.colors.Success,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = NuvioTheme.spacing.xs)
-                    )
-                    pendingChange.addedUrls.forEach { url ->
-                        Text(
-                            text = "+ $url",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = NuvioTheme.colors.Success,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = NuvioTheme.spacing.sm, bottom = NuvioTheme.spacing.xxs)
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(NuvioTheme.spacing.sm))
-                }
-
-                if (pendingChange.removedUrls.isNotEmpty()) {
-                    Text(
-                        text = stringResource(R.string.plugin_confirm_removed),
-                        style = MaterialTheme.typography.titleSmall,
-                        color = NuvioTheme.colors.Error,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = NuvioTheme.spacing.xs)
-                    )
-                    pendingChange.removedUrls.forEach { url ->
-                        Text(
-                            text = "- $url",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = NuvioTheme.colors.Error,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = NuvioTheme.spacing.sm, bottom = NuvioTheme.spacing.xxs)
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(NuvioTheme.spacing.sm))
-                }
-
-                if (pendingChange.addedUrls.isEmpty() && pendingChange.removedUrls.isEmpty()) {
-                    Text(
-                        text = stringResource(R.string.plugin_confirm_no_changes),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = NuvioTheme.colors.TextSecondary
-                    )
-                }
-            }
-        }
-
-        if (pendingChange.addedUrls.isNotEmpty()) {
-            Text(
-                text = stringResource(R.string.plugin_trust_message),
-                style = MaterialTheme.typography.bodySmall,
-                color = NuvioTheme.colors.Warning,
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-        Text(
-            text = stringResource(R.string.plugin_confirm_total, pendingChange.proposedUrls.size),
-            style = MaterialTheme.typography.bodySmall,
-            color = NuvioTheme.colors.TextTertiary,
-            modifier = Modifier.fillMaxWidth()
-        )
-        if (pendingChange.isApplying) {
-            LoadingIndicator(modifier = Modifier.size(36.dp).align(Alignment.CenterHorizontally))
-        } else {
-            SettingsDialogActionRow {
-                SettingsDialogActionButton(
-                    text = stringResource(R.string.plugin_confirm_reject),
-                    onClick = onReject,
-                    modifier = Modifier.focusRequester(focusRequester)
-                )
-                SettingsDialogActionButton(
-                    text = stringResource(R.string.plugin_confirm_confirm),
-                    onClick = onConfirm,
-                    primary = true
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun TrustRepoDialog(
-    onConfirm: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    val focusRequester = remember { FocusRequester() }
-
-    LaunchedEffect(Unit) {
-        focusRequester.requestFocusAfterFrames()
-    }
-
-    NuvioDialog(
-        onDismiss = onDismiss,
-        title = stringResource(R.string.plugin_trust_title),
-        subtitle = stringResource(R.string.plugin_trust_message),
-        width = 560.dp
-    ) {
-        SettingsDialogActionRow {
-            SettingsDialogActionButton(
-                text = stringResource(R.string.plugin_risky_enable_cancel),
-                onClick = onDismiss,
-                modifier = Modifier.focusRequester(focusRequester)
-            )
-            SettingsDialogActionButton(
-                text = stringResource(R.string.plugin_trust_confirm),
-                onClick = onConfirm,
-                primary = true
-            )
-        }
-    }
-}
-
-@Composable
-private fun SyncedReposNotice(
-    repoNames: List<String>,
-    onChooseProviders: () -> Unit,
-    onAcknowledge: () -> Unit
-) {
-    Card(
-        modifier = Modifier.fillMaxWidth().settingsSubmenuSurface(SettingsSecondaryCardRadius),
-        colors = CardDefaults.cardColors(containerColor = settingsSubmenuCardColor(settingsItemColor(NuvioTheme.colors.BackgroundCard))),
-        shape = settingsItemShape(SettingsSecondaryCardRadius)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(if (isV2Settings()) 14.dp else 20.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = Icons.Default.Warning,
-                contentDescription = null,
-                modifier = Modifier.size(28.dp),
-                tint = NuvioTheme.colors.Warning
-            )
-            Spacer(modifier = Modifier.width(NuvioTheme.spacing.lg))
-            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = stringResource(R.string.plugin_synced_title),
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    color = NuvioTheme.colors.TextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = repoNames.joinToString(", "),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = NuvioTheme.colors.TextPrimary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = stringResource(R.string.plugin_synced_message),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = NuvioTheme.colors.TextSecondary
-                )
-                Text(
-                    text = stringResource(R.string.plugin_synced_off),
-                    style = MaterialTheme.typography.bodySmall,
+                    text = stringResource(R.string.plugin_confirm_title),
+                    style = MaterialTheme.typography.headlineSmall,
                     color = NuvioTheme.colors.TextPrimary
                 )
-                Spacer(modifier = Modifier.height(NuvioTheme.spacing.sm))
-                Row(horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.sm)) {
-                    SettingsDialogActionButton(
-                        text = stringResource(R.string.plugin_choose_button),
-                        onClick = onChooseProviders,
-                        primary = true
-                    )
-                    SettingsDialogActionButton(
-                        text = stringResource(R.string.plugin_synced_ok),
-                        onClick = onAcknowledge
-                    )
+
+                Spacer(modifier = Modifier.height(NuvioTheme.spacing.lg))
+
+                Text(
+                    text = stringResource(R.string.plugin_confirm_subtitle),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = NuvioTheme.colors.TextSecondary
+                )
+
+                Spacer(modifier = Modifier.height(NuvioTheme.spacing.md))
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 320.dp)
+                        .background(
+                            color = NuvioTheme.colors.Surface,
+                            shape = RoundedCornerShape(NuvioTheme.radii.md)
+                        )
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(NuvioTheme.spacing.md)
+                            .verticalScroll(scrollState)
+                    ) {
+                        if (pendingChange.addedUrls.isNotEmpty()) {
+                            Text(
+                                text = stringResource(R.string.plugin_confirm_added),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = NuvioTheme.colors.Success,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = NuvioTheme.spacing.xs)
+                            )
+                            pendingChange.addedUrls.forEach { url ->
+                                Text(
+                                    text = "+ $url",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = NuvioTheme.colors.Success,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = NuvioTheme.spacing.sm, bottom = NuvioTheme.spacing.xxs)
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(NuvioTheme.spacing.sm))
+                        }
+
+                        if (pendingChange.removedUrls.isNotEmpty()) {
+                            Text(
+                                text = stringResource(R.string.plugin_confirm_removed),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = NuvioTheme.colors.Error,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = NuvioTheme.spacing.xs)
+                            )
+                            pendingChange.removedUrls.forEach { url ->
+                                Text(
+                                    text = "- $url",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = NuvioTheme.colors.Error,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = NuvioTheme.spacing.sm, bottom = NuvioTheme.spacing.xxs)
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(NuvioTheme.spacing.sm))
+                        }
+
+                        if (pendingChange.addedUrls.isEmpty() && pendingChange.removedUrls.isEmpty()) {
+                            Text(
+                                text = stringResource(R.string.plugin_confirm_no_changes),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = NuvioTheme.colors.TextSecondary
+                            )
+                        }
+                    }
+                }
+
+                Text(
+                    text = stringResource(R.string.plugin_confirm_total, pendingChange.proposedUrls.size),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = NuvioTheme.colors.TextTertiary,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Spacer(modifier = Modifier.height(NuvioTheme.spacing.xl))
+
+                if (pendingChange.isApplying) {
+                    LoadingIndicator(modifier = Modifier.size(36.dp))
+                } else {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.lg)
+                    ) {
+                        Surface(
+                            onClick = onReject,
+                            modifier = Modifier.semantics { role = Role.Button },
+                            colors = ClickableSurfaceDefaults.colors(
+                                containerColor = NuvioTheme.colors.Surface,
+                                focusedContainerColor = NuvioTheme.colors.FocusBackground
+                            ),
+                            border = ClickableSurfaceDefaults.border(
+                                focusedBorder = Border(
+                                    border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
+                                    shape = RoundedCornerShape(50)
+                                )
+                            ),
+                            shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(50))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = NuvioTheme.spacing.xl, vertical = NuvioTheme.spacing.md),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                    tint = NuvioTheme.colors.TextPrimary
+                                )
+                                Spacer(modifier = Modifier.width(NuvioTheme.spacing.sm))
+                                Text(
+                                    text = stringResource(R.string.plugin_confirm_reject),
+                                    color = NuvioTheme.colors.TextPrimary
+                                )
+                            }
+                        }
+
+                        Surface(
+                            onClick = onConfirm,
+                            modifier = Modifier
+                                .focusRequester(focusRequester)
+                                .semantics { role = Role.Button },
+                            colors = ClickableSurfaceDefaults.colors(
+                                containerColor = NuvioTheme.colors.Secondary,
+                                focusedContainerColor = NuvioTheme.colors.SecondaryVariant
+                            ),
+                            border = ClickableSurfaceDefaults.border(
+                                focusedBorder = Border(
+                                    border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
+                                    shape = RoundedCornerShape(50)
+                                )
+                            ),
+                            shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(50))
+                        ) {
+                            Text(
+                                text = stringResource(R.string.plugin_confirm_confirm),
+                                modifier = Modifier.padding(horizontal = NuvioTheme.spacing.xl, vertical = NuvioTheme.spacing.md),
+                                color = NuvioTheme.colors.OnSecondary
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -1126,23 +1057,116 @@ private fun ConfirmScraperEnableDialog(
     val focusRequester = remember { FocusRequester() }
 
     LaunchedEffect(Unit) {
-        focusRequester.requestFocusAfterFrames()
+        focusRequester.requestFocus()
     }
 
-    NuvioDialog(
-        onDismiss = onDismiss,
-        title = stringResource(R.string.plugin_risky_enable_title),
-        subtitle = stringResource(R.string.plugin_risky_enable_message, scraperName),
-        width = 560.dp
+    BackHandler { onDismiss() }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.8f)),
+        contentAlignment = Alignment.Center
     ) {
-        SettingsDialogActionRow {
-            SettingsDialogActionButton(text = stringResource(R.string.plugin_risky_enable_cancel), onClick = onDismiss)
-            SettingsDialogActionButton(
-                text = stringResource(R.string.plugin_risky_enable_confirm),
-                onClick = onConfirm,
-                primary = true,
-                modifier = Modifier.focusRequester(focusRequester)
-            )
+        Surface(
+            onClick = { },
+            modifier = Modifier.width(560.dp),
+            colors = ClickableSurfaceDefaults.colors(
+                containerColor = NuvioTheme.colors.SurfaceVariant
+            ),
+            shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(NuvioTheme.radii.xl))
+        ) {
+            Column(
+                modifier = Modifier.padding(NuvioTheme.spacing.xl),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = stringResource(R.string.plugin_risky_enable_title),
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = NuvioTheme.colors.TextPrimary
+                )
+
+                Spacer(modifier = Modifier.height(NuvioTheme.spacing.lg))
+
+                Text(
+                    text = stringResource(R.string.plugin_risky_enable_message, scraperName),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = NuvioTheme.colors.TextSecondary,
+                    textAlign = TextAlign.Center
+                )
+
+                Spacer(modifier = Modifier.height(NuvioTheme.spacing.xl))
+
+                Row(horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.lg)) {
+                    Surface(
+                        onClick = onDismiss,
+                        modifier = Modifier.semantics { role = Role.Button },
+                        colors = ClickableSurfaceDefaults.colors(
+                            containerColor = NuvioTheme.colors.Surface,
+                            focusedContainerColor = NuvioTheme.colors.FocusBackground
+                        ),
+                        border = ClickableSurfaceDefaults.border(
+                            focusedBorder = Border(
+                                border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
+                                shape = RoundedCornerShape(50)
+                            )
+                        ),
+                        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(50))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = NuvioTheme.spacing.xl, vertical = NuvioTheme.spacing.md),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                                tint = NuvioTheme.colors.TextPrimary
+                            )
+                            Spacer(modifier = Modifier.width(NuvioTheme.spacing.sm))
+                            Text(
+                                text = stringResource(R.string.plugin_risky_enable_cancel),
+                                color = NuvioTheme.colors.TextPrimary
+                            )
+                        }
+                    }
+
+                    Surface(
+                        onClick = onConfirm,
+                        modifier = Modifier
+                            .focusRequester(focusRequester)
+                            .semantics { role = Role.Button },
+                        colors = ClickableSurfaceDefaults.colors(
+                            containerColor = NuvioTheme.colors.Secondary,
+                            focusedContainerColor = NuvioTheme.colors.SecondaryVariant
+                        ),
+                        border = ClickableSurfaceDefaults.border(
+                            focusedBorder = Border(
+                                border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
+                                shape = RoundedCornerShape(50)
+                            )
+                        ),
+                        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(50))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = NuvioTheme.spacing.xl, vertical = NuvioTheme.spacing.md),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                                tint = NuvioTheme.colors.OnSecondary
+                            )
+                            Spacer(modifier = Modifier.width(NuvioTheme.spacing.sm))
+                            Text(
+                                text = stringResource(R.string.plugin_risky_enable_confirm),
+                                color = NuvioTheme.colors.OnSecondary
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -1153,8 +1177,6 @@ private fun RepositoryCard(
     repoScrapers: List<ScraperInfo>,
     onRefresh: () -> Unit,
     onRemove: () -> Unit,
-    onChooseProviders: () -> Unit = {},
-    chooseFocusRequester: FocusRequester? = null,
     onToggleAll: (Boolean) -> Unit,
     removeFocusRequester: FocusRequester,
     isLoading: Boolean,
@@ -1166,15 +1188,13 @@ private fun RepositoryCard(
     var isToggleFocused by remember { mutableStateOf(false) }
     var isRefreshFocused by remember { mutableStateOf(false) }
     var isRemoveFocused by remember { mutableStateOf(false) }
-    var isChooseFocused by remember { mutableStateOf(false) }
-    val isCardFocused = isToggleFocused || isChooseFocused || isRefreshFocused || isRemoveFocused
-    val cutRing = !isV2Settings() && com.nuvio.tv.ui.v2.components.ObsidianGlass.originalCutRing()
+    val isCardFocused = isToggleFocused || isRefreshFocused || isRemoveFocused
     val cardBorderColor by animateColorAsState(
-        targetValue = if (isCardFocused && !isV2Settings()) NuvioTheme.colors.FocusRing else Color.Transparent,
+        targetValue = if (isCardFocused) NuvioTheme.colors.FocusRing else Color.Transparent,
         label = "repositoryCardBorder"
     )
     val cardScale by animateFloatAsState(
-        targetValue = if (isCardFocused && !isV2Settings()) 1.01f else 1f,
+        targetValue = if (isCardFocused) 1.01f else 1f,
         label = "repositoryCardScale"
     )
 
@@ -1185,13 +1205,15 @@ private fun RepositoryCard(
                 scaleX = cardScale
                 scaleY = cardScale
             }
-            .arcSurface(SurfaceKind.PLAIN, settingsItemShape(SettingsSecondaryCardRadius), NuvioTheme.colors.BackgroundCard)
-            .border(
-                width = if (isCardFocused && !cutRing) NuvioTheme.spacing.xxs else NuvioTheme.spacing.none,
-                color = cardBorderColor,
-                shape = settingsItemShape(SettingsSecondaryCardRadius)
+            .background(
+                color = NuvioTheme.colors.BackgroundCard,
+                shape = RoundedCornerShape(18.dp)
             )
-            .then(with(com.nuvio.tv.ui.v2.components.ObsidianGlass) { Modifier.originalCutRing(settingsItemShape(SettingsSecondaryCardRadius), { isCardFocused }, cutRing) })
+            .border(
+                width = if (isCardFocused) NuvioTheme.spacing.xxs else NuvioTheme.spacing.none,
+                color = cardBorderColor,
+                shape = RoundedCornerShape(18.dp)
+            )
     ) {
         Row(
             modifier = Modifier
@@ -1227,7 +1249,6 @@ private fun RepositoryCard(
                     Surface(
                         onClick = { onToggleAll(!anyEnabled) },
                         modifier = Modifier
-                            .pluginFocus(pill = true)
                             .onFocusChanged { isToggleFocused = it.isFocused }
                             .semantics {
                                 role = Role.Switch
@@ -1235,12 +1256,15 @@ private fun RepositoryCard(
                             },
                         colors = ClickableSurfaceDefaults.colors(
                             containerColor = NuvioTheme.colors.Surface,
-                            focusedContainerColor = pluginFocusedFill()
+                            focusedContainerColor = NuvioTheme.colors.FocusBackground
                         ),
                         border = ClickableSurfaceDefaults.border(
-                            focusedBorder = pluginFocusedBorder(settingsItemShape(NuvioTheme.radii.md))
+                            focusedBorder = Border(
+                                border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
+                                shape = RoundedCornerShape(NuvioTheme.radii.md)
+                            )
                         ),
-                        shape = ClickableSurfaceDefaults.shape(settingsItemShape(NuvioTheme.radii.md)),
+                        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)),
                         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f)
                     ) {
                         Row(
@@ -1251,36 +1275,17 @@ private fun RepositoryCard(
                             Text(
                                 text = "$enabledCount/${repoScrapers.size}",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = settingsRowText(if (anyEnabled) NuvioTheme.colors.Secondary else NuvioTheme.colors.TextSecondary, isToggleFocused)
+                                color = if (anyEnabled) NuvioTheme.colors.Secondary else NuvioTheme.colors.TextSecondary
                             )
                             Switch(
                                 checked = anyEnabled,
                                 onCheckedChange = null,
-                                colors = pluginSwitchColors(isToggleFocused)
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = NuvioTheme.colors.Secondary,
+                                    checkedTrackColor = NuvioTheme.colors.Secondary.copy(alpha = 0.3f)
+                                )
                             )
                         }
-                    }
-                }
-
-                if (repoScrapers.size > 1) {
-                    Button(
-                        onClick = onChooseProviders,
-                        enabled = !isLoading,
-                        modifier = Modifier
-                            .then(if (chooseFocusRequester != null) Modifier.focusRequester(chooseFocusRequester) else Modifier)
-                            .pluginFocus(pill = true)
-                            .onFocusChanged { isChooseFocused = it.isFocused }
-                            .semantics { role = Role.Button },
-                        colors = ButtonDefaults.colors(
-                            containerColor = NuvioTheme.colors.Surface,
-                            contentColor = NuvioTheme.colors.TextSecondary,
-                            focusedContainerColor = pluginFocusedFill(),
-                            focusedContentColor = pluginFocusedContent(NuvioTheme.colors.Primary)
-                        ),
-                        border = if (settingsPillOn()) ButtonDefaults.border(border = Border.None, focusedBorder = Border.None) else ButtonDefaults.border(),
-                        shape = ButtonDefaults.shape(settingsItemShape(NuvioTheme.radii.md))
-                    ) {
-                        Text(stringResource(R.string.plugin_choose_button))
                     }
                 }
 
@@ -1288,17 +1293,15 @@ private fun RepositoryCard(
                     onClick = onRefresh,
                     enabled = !isLoading,
                     modifier = Modifier
-                        .pluginFocus(pill = true)
                         .onFocusChanged { isRefreshFocused = it.isFocused }
                         .semantics { role = Role.Button },
                     colors = ButtonDefaults.colors(
                         containerColor = NuvioTheme.colors.Surface,
                         contentColor = NuvioTheme.colors.TextSecondary,
-                        focusedContainerColor = pluginFocusedFill(),
-                        focusedContentColor = pluginFocusedContent(NuvioTheme.colors.Primary)
+                        focusedContainerColor = NuvioTheme.colors.FocusBackground,
+                        focusedContentColor = NuvioTheme.colors.Primary
                     ),
-                    border = if (settingsPillOn()) ButtonDefaults.border(border = Border.None, focusedBorder = Border.None) else ButtonDefaults.border(),
-                    shape = ButtonDefaults.shape(settingsItemShape(NuvioTheme.radii.md))
+                    shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md))
                 ) {
                     Icon(
                         imageVector = Icons.Default.Refresh,
@@ -1310,18 +1313,16 @@ private fun RepositoryCard(
                     onClick = onRemove,
                     enabled = !isLoading,
                     modifier = Modifier
-                        .pluginFocus(pill = true)
                         .focusRequester(removeFocusRequester)
                         .onFocusChanged { isRemoveFocused = it.isFocused }
                         .semantics { role = Role.Button },
                     colors = ButtonDefaults.colors(
                         containerColor = NuvioTheme.colors.Surface,
                         contentColor = NuvioTheme.colors.TextSecondary,
-                        focusedContainerColor = pluginFocusedFill(),
-                        focusedContentColor = pluginFocusedContent(NuvioTheme.colors.Error)
+                        focusedContainerColor = NuvioTheme.colors.FocusBackground,
+                        focusedContentColor = NuvioTheme.colors.Error
                     ),
-                    border = if (settingsPillOn()) ButtonDefaults.border(border = Border.None, focusedBorder = Border.None) else ButtonDefaults.border(),
-                    shape = ButtonDefaults.shape(settingsItemShape(NuvioTheme.radii.md))
+                    shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md))
                 ) {
                     Icon(
                         imageVector = Icons.Default.Delete,
@@ -1336,7 +1337,6 @@ private fun RepositoryCard(
 @Composable
 private fun ScraperCard(
     scraper: ScraperInfo,
-    outcome: com.nuvio.tv.core.plugin.PluginRunOutcome? = null,
     onToggle: (Boolean) -> Unit,
     onTest: () -> Unit,
     isTesting: Boolean,
@@ -1348,13 +1348,12 @@ private fun ScraperCard(
     var isTestFocused by remember { mutableStateOf(false) }
     var isToggleFocused by remember { mutableStateOf(false) }
     val isCardFocused = isTestFocused || isToggleFocused
-    val cutRing = !isV2Settings() && com.nuvio.tv.ui.v2.components.ObsidianGlass.originalCutRing()
     val cardBorderColor by animateColorAsState(
-        targetValue = if (isCardFocused && !isV2Settings()) NuvioTheme.colors.FocusRing else Color.Transparent,
+        targetValue = if (isCardFocused) NuvioTheme.colors.FocusRing else Color.Transparent,
         label = "scraperCardBorder"
     )
     val cardScale by animateFloatAsState(
-        targetValue = if (isCardFocused && !isV2Settings()) 1.01f else 1f,
+        targetValue = if (isCardFocused) 1.01f else 1f,
         label = "scraperCardScale"
     )
 
@@ -1370,13 +1369,15 @@ private fun ScraperCard(
                 scaleX = cardScale
                 scaleY = cardScale
             }
-            .arcSurface(SurfaceKind.PLAIN, settingsItemShape(SettingsSecondaryCardRadius), NuvioTheme.colors.BackgroundCard)
-            .border(
-                width = if (isCardFocused && !cutRing) NuvioTheme.spacing.xxs else NuvioTheme.spacing.none,
-                color = cardBorderColor,
-                shape = settingsItemShape(SettingsSecondaryCardRadius)
+            .background(
+                color = NuvioTheme.colors.BackgroundCard,
+                shape = RoundedCornerShape(18.dp)
             )
-            .then(with(com.nuvio.tv.ui.v2.components.ObsidianGlass) { Modifier.originalCutRing(settingsItemShape(SettingsSecondaryCardRadius), { isCardFocused }, cutRing) })
+            .border(
+                width = if (isCardFocused) NuvioTheme.spacing.xxs else NuvioTheme.spacing.none,
+                color = cardBorderColor,
+                shape = RoundedCornerShape(18.dp)
+            )
     ) {
         Column(
             modifier = Modifier
@@ -1412,17 +1413,6 @@ private fun ScraperCard(
                         style = MaterialTheme.typography.bodySmall,
                         color = NuvioTheme.colors.TextSecondary
                     )
-
-                    if (scraper.enabled) {
-                        val (statusText, statusColor) = pluginOutcomeLabel(outcome)
-                        Text(
-                            text = statusText,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = statusColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
                 }
 
                 Row(
@@ -1435,17 +1425,15 @@ private fun ScraperCard(
                         enabled = !isTesting && scraper.enabled,
                         modifier = Modifier
                             .focusProperties { start = FocusRequester.Cancel }
-                            .pluginFocus(pill = true)
                             .onFocusChanged { isTestFocused = it.isFocused }
                             .semantics { role = Role.Button },
                         colors = ButtonDefaults.colors(
                             containerColor = NuvioTheme.colors.Surface,
                             contentColor = NuvioTheme.colors.TextPrimary,
-                            focusedContainerColor = pluginFocusedFill(),
-                            focusedContentColor = pluginFocusedContent(NuvioTheme.colors.Primary)
+                            focusedContainerColor = NuvioTheme.colors.FocusBackground,
+                            focusedContentColor = NuvioTheme.colors.Primary
                         ),
-                        border = if (settingsPillOn()) ButtonDefaults.border(border = Border.None, focusedBorder = Border.None) else ButtonDefaults.border(),
-                        shape = ButtonDefaults.shape(settingsItemShape(NuvioTheme.radii.md))
+                        shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md))
                     ) {
                         if (isTesting) {
                             LoadingIndicator(modifier = Modifier.size(NuvioTheme.spacing.lg))
@@ -1468,7 +1456,6 @@ private fun ScraperCard(
                         Surface(
                             onClick = { onToggle(!scraper.enabled) },
                             modifier = Modifier
-                                .pluginFocus(pill = true)
                                 .onFocusChanged { isToggleFocused = it.isFocused }
                                 .semantics {
                                     role = Role.Switch
@@ -1477,12 +1464,15 @@ private fun ScraperCard(
                                 },
                             colors = ClickableSurfaceDefaults.colors(
                                 containerColor = NuvioTheme.colors.Surface,
-                                focusedContainerColor = pluginFocusedFill()
+                                focusedContainerColor = NuvioTheme.colors.FocusBackground
                             ),
                             border = ClickableSurfaceDefaults.border(
-                                focusedBorder = pluginFocusedBorder(settingsItemShape(NuvioTheme.radii.md))
+                                focusedBorder = Border(
+                                    border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
+                                    shape = RoundedCornerShape(NuvioTheme.radii.md)
+                                )
                             ),
-                            shape = ClickableSurfaceDefaults.shape(settingsItemShape(NuvioTheme.radii.md)),
+                            shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)),
                             scale = ClickableSurfaceDefaults.scale(focusedScale = 1f)
                         ) {
                             Row(
@@ -1492,7 +1482,10 @@ private fun ScraperCard(
                                 Switch(
                                     checked = scraper.enabled,
                                     onCheckedChange = null,
-                                    colors = pluginSwitchColors(isToggleFocused)
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = NuvioTheme.colors.Secondary,
+                                        checkedTrackColor = NuvioTheme.colors.Secondary.copy(alpha = 0.3f)
+                                    )
                                 )
                             }
                         }
@@ -1510,28 +1503,30 @@ private fun ScraperCard(
                     // Diagnostic steps — collapsible, click to expand/collapse
                     if (testDiagnostics != null && testDiagnostics.steps.isNotEmpty()) {
                         var diagnosticsExpanded by remember { mutableStateOf(false) }
-                        val standardRing = NuvioTheme.colors.Primary
-                        ArcOwnSurface(
+                        Surface(
                             onClick = { diagnosticsExpanded = !diagnosticsExpanded },
-                            rest = NuvioTheme.colors.Surface,
-                            ink = NuvioTheme.colors.TextSecondary,
-                            shape = RoundedCornerShape(6.dp),
+                            colors = ClickableSurfaceDefaults.colors(
+                                containerColor = NuvioTheme.colors.Surface,
+                                focusedContainerColor = NuvioTheme.colors.Surface,
+                                contentColor = NuvioTheme.colors.TextSecondary,
+                                focusedContentColor = NuvioTheme.colors.TextSecondary
+                            ),
+                            shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(6.dp)),
                             border = ClickableSurfaceDefaults.border(
-                                focusedBorder = if (isV2Settings()) Border.None else Border(
-                                    BorderStroke(NuvioTheme.spacing.xxs, standardRing),
+                                focusedBorder = Border(
+                                    BorderStroke(NuvioTheme.spacing.xxs, NuvioTheme.colors.Primary),
                                     shape = RoundedCornerShape(6.dp)
                                 )
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .then(if (arcDrawsControl()) Modifier else Modifier.pluginFocus(RoundedCornerShape(6.dp)))
                                 .semantics { role = Role.Button }
-                        ) { focusedInk ->
+                        ) {
                             Column(modifier = Modifier.padding(NuvioTheme.spacing.sm)) {
                                 Text(
                                     text = if (diagnosticsExpanded) stringResource(R.string.plugin_diagnostics_collapse) else stringResource(R.string.plugin_diagnostics_expand),
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = focusedInk ?: NuvioTheme.colors.TextTertiary
+                                    color = NuvioTheme.colors.TextTertiary
                                 )
                                 androidx.compose.animation.AnimatedVisibility(visible = diagnosticsExpanded) {
                                     Text(
@@ -1571,10 +1566,10 @@ private fun ScraperCard(
 }
 
 @Composable
-internal fun TypeBadge(type: String) {
+private fun TypeBadge(type: String) {
     val color = when (type.lowercase()) {
-        "movie" -> NuvioTheme.colors.Success
-        "series", "show", "tv" -> NuvioTheme.colors.Info
+        "movie" -> Color(0xFF4CAF50)
+        "series", "show", "tv" -> Color(0xFF2196F3)
         else -> NuvioTheme.colors.TextSecondary
     }
 
@@ -1599,7 +1594,10 @@ private fun TestResultItem(result: LocalScraperResult) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .arcInset(RoundedCornerShape(6.dp), NuvioTheme.colors.Surface)
+            .background(
+                color = NuvioTheme.colors.Surface,
+                shape = RoundedCornerShape(6.dp)
+            )
             .padding(NuvioTheme.spacing.sm)
     ) {
         Row(
@@ -1680,7 +1678,7 @@ private fun MessageOverlay(
                     else
                         NuvioPrimitives.red600.copy(alpha = 0.9f)
                 ),
-                shape = ClickableSurfaceDefaults.shape(settingsItemShape(NuvioTheme.radii.md))
+                shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md))
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = NuvioTheme.spacing.md),

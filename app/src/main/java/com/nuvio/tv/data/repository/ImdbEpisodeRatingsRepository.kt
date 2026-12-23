@@ -2,7 +2,6 @@ package com.nuvio.tv.data.repository
 
 import android.util.Log
 import com.nuvio.tv.data.remote.api.SeriesGraphApi
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -34,12 +33,24 @@ class ImdbEpisodeRatingsRepository @Inject constructor(
         tmdbId: Int?,
         addonEpisodes: List<AddonEpisodeAirDate>
     ): Map<Pair<Int, Int>, Double> {
-        return alignEpisodeRatings(addonEpisodes, getExternalEpisodes(tmdbId))
+        return alignEpisodeRatings(addonEpisodes, getExternalEpisodes(imdbId, tmdbId))
     }
 
-    private suspend fun getExternalEpisodes(tmdbId: Int?): List<ExternalEpisodeRating> {
-        val normalizedTmdbId = tmdbId?.takeIf { it > 0 } ?: return emptyList()
-        val cacheKey = "tmdb:$normalizedTmdbId"
+    private suspend fun getExternalEpisodes(
+        imdbId: String?,
+        tmdbId: Int?
+    ): List<ExternalEpisodeRating> {
+        val normalizedImdbId = imdbId
+            ?.trim()
+            ?.takeIf { it.startsWith("tt", ignoreCase = true) }
+            ?.substringBefore(':')
+        val normalizedTmdbId = tmdbId?.takeIf { it > 0 }
+        if (normalizedImdbId == null && normalizedTmdbId == null) return emptyList()
+
+        val cacheKey = when {
+            !normalizedImdbId.isNullOrBlank() -> "imdb:$normalizedImdbId"
+            else -> "tmdb:$normalizedTmdbId"
+        }
 
         val now = System.currentTimeMillis()
         cache[cacheKey]?.let { cached ->
@@ -50,13 +61,11 @@ class ImdbEpisodeRatingsRepository @Inject constructor(
         val deferred = inFlightMutex.withLock {
             inFlight[cacheKey] ?: scope.async {
                 try {
-                    fetchFromSeriesGraph(normalizedTmdbId).also { result ->
-                        if (result.isNotEmpty()) {
-                            cache[cacheKey] = CacheEntry(
-                                episodes = result,
-                                expiresAtMs = System.currentTimeMillis() + cacheTtlMs
-                            )
-                        }
+                    fetchEpisodeRatings(tmdbId = normalizedTmdbId).also { result ->
+                        cache[cacheKey] = CacheEntry(
+                            episodes = result,
+                            expiresAtMs = System.currentTimeMillis() + cacheTtlMs
+                        )
                     }
                 } finally {
                     inFlightMutex.withLock {
@@ -71,6 +80,14 @@ class ImdbEpisodeRatingsRepository @Inject constructor(
         return deferred.await()
     }
 
+    private suspend fun fetchEpisodeRatings(tmdbId: Int?): List<ExternalEpisodeRating> {
+        if (tmdbId != null && tmdbId > 0) {
+            return fetchFromSeriesGraph(tmdbId)
+        }
+
+        return emptyList()
+    }
+
     private suspend fun fetchFromSeriesGraph(tmdbId: Int): List<ExternalEpisodeRating> {
         return try {
             val response = seriesGraphApi.getSeasonRatings(tmdbId)
@@ -79,8 +96,6 @@ class ImdbEpisodeRatingsRepository @Inject constructor(
                 return emptyList()
             }
             toEpisodeRatings(response.body().orEmpty())
-        } catch (e: CancellationException) {
-            throw e
         } catch (e: Exception) {
             Log.w(tag, "Error fetching fallback season ratings for tmdbId=$tmdbId", e)
             emptyList()

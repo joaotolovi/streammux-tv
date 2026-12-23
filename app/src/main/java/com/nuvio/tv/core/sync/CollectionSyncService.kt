@@ -2,7 +2,6 @@ package com.nuvio.tv.core.sync
 
 import android.util.Log
 import com.nuvio.tv.core.auth.AuthManager
-import com.nuvio.tv.core.logging.forLog
 import com.nuvio.tv.core.profile.ProfileManager
 import com.nuvio.tv.data.local.CollectionsDataStore
 import com.nuvio.tv.data.remote.supabase.SupabaseCollectionBlob
@@ -29,8 +28,7 @@ class CollectionSyncService @Inject constructor(
     private val authManager: AuthManager,
     private val collectionsDataStore: CollectionsDataStore,
     private val profileManager: ProfileManager,
-    private val syncClientIdentity: SyncClientIdentity,
-    private val pendingChanges: AccountPendingChanges
+    private val syncClientIdentity: SyncClientIdentity
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -55,7 +53,6 @@ class CollectionSyncService @Inject constructor(
     suspend fun pushToRemote(): Result<Unit> = withContext(Dispatchers.IO) {
         try {
             val profileId = profileManager.activeProfileId.value
-            val sequence = pendingChanges.sequence(AccountSurface.COLLECTIONS, profileId)
             val json = collectionsDataStore.exportCurrentProfileJson()
 
             val collectionsJsonElement = if (json.isNullOrBlank()) {
@@ -74,11 +71,10 @@ class CollectionSyncService @Inject constructor(
                 postgrest.rpc("sync_push_collections", params)
             }
 
-            pendingChanges.clear(AccountSurface.COLLECTIONS, profileId, sequence)
             Log.d(TAG, "Pushed collections to remote for profile $profileId")
             Result.success(Unit)
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to push collections to remote", e.forLog())
+            Log.e(TAG, "Failed to push collections to remote", e)
             Result.failure(e)
         }
     }
@@ -90,11 +86,6 @@ class CollectionSyncService @Inject constructor(
     suspend fun pullFromRemote(): Result<Boolean> = withContext(Dispatchers.IO) {
         try {
             val profileId = profileManager.activeProfileId.value
-            if (pushLocalInsteadOfRemote(pendingChanges.pending(AccountSurface.COLLECTIONS, profileId), authManager.currentUserId)) {
-                Log.d(TAG, "Collections changed here and not sent yet for profile $profileId; sending them")
-                pushToRemote()
-                return@withContext Result.success(false)
-            }
 
             val params = buildJsonObject {
                 put("p_profile_id", profileId)
@@ -137,7 +128,7 @@ class CollectionSyncService @Inject constructor(
             Log.d(TAG, "Applied ${remoteCollections.size} remote collections for profile $profileId")
             Result.success(true)
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to pull collections from remote", e.forLog())
+            Log.e(TAG, "Failed to pull collections from remote", e)
             Result.failure(e)
         }
     }
@@ -147,7 +138,6 @@ class CollectionSyncService @Inject constructor(
      */
     fun triggerPush() {
         if (isSyncingFromRemote) return
-        pendingChanges.mark(AccountSurface.COLLECTIONS, profileManager.activeProfileId.value, pendingChanges.ownerFor(authManager.authState.value))
         if (!authManager.isAuthenticated) return
         pushJob?.cancel()
         pushJob = scope.launch {

@@ -12,17 +12,6 @@ enum class AppTheme(val displayName: String) {
     VIOLET("Violet"),
     EMERALD("Emerald"),
     AMBER("Amber"),
-    COPPER("Copper"),
     ROSE("Rose"),
-    WHITE("White"),
-    SILVER("Silver");
-
-    companion object {
-        /** The Glass and Obsidian colour themes were nearly the same silver and became Silver. */
-        fun decode(name: String?): AppTheme? = when (name) {
-            null -> null
-            "GLASS", "OBSIDIAN" -> SILVER
-            else -> entries.firstOrNull { it.name == name }
-        }
-    }
+    WHITE("White")
 }

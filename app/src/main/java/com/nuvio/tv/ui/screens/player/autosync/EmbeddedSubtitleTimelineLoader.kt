@@ -1,6 +1,5 @@
 package com.nuvio.tv.ui.screens.player.autosync
 
-import com.nuvio.tv.core.network.IPv4FirstDns
 import androidx.media3.common.C
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.ParsableByteArray
@@ -9,11 +8,7 @@ import androidx.media3.container.Mp4Box
 import androidx.media3.extractor.GaplessInfoHolder
 import androidx.media3.extractor.mp4.BoxParser
 import androidx.media3.extractor.mp4.TrackSampleTable
-import com.nuvio.tv.core.network.NoDelaySocketFactory
-import com.nuvio.tv.core.network.ServerTrust
-import com.nuvio.tv.core.network.withServerTrust
-import com.nuvio.tv.core.network.withStreamProxy
-import com.nuvio.tv.ui.screens.player.PlaybackRefusalLog
+import com.nuvio.tv.ui.screens.player.PlayerPlaybackNetworking
 import com.nuvio.tv.ui.screens.player.SubtitleSyncCue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -48,8 +43,7 @@ import kotlin.math.max
  */
 @OptIn(UnstableApi::class)
 internal object EmbeddedSubtitleTimelineLoader {
-    private const val TOTAL_TIMEOUT_MS = 15_000L
-    private const val REQUEST_TIMEOUT_MS = 10_000L
+    private const val TOTAL_TIMEOUT_MS = 7_000L
     private const val INITIAL_PROBE_BYTES = 512 * 1024
     private const val HEADER_PROBE_BYTES = 64
     private const val METADATA_ELEMENT_PROBE_BYTES = 16 * 1024
@@ -63,8 +57,6 @@ internal object EmbeddedSubtitleTimelineLoader {
     private const val MAX_CUES_BYTES = 8 * 1024 * 1024
     private const val MAX_TOTAL_DOWNLOAD_BYTES = 24L * 1024L * 1024L
     private const val MAX_RANGE_REQUESTS = 16
-    private const val LARGE_ALLOCATION_BYTES = 2 * 1024 * 1024
-    private const val LARGE_ALLOCATION_HEADROOM = 3L
     private const val MAX_SEEK_HEAD_HOPS = 4
     private const val DEFAULT_TIMESTAMP_SCALE_NS = 1_000_000L
     private const val DEFAULT_CUE_DURATION_MS = 5_000L
@@ -127,28 +119,19 @@ internal object EmbeddedSubtitleTimelineLoader {
     private const val ID_CUE_TRACK = 0xF7L
     private const val ID_CUE_DURATION = 0xB2L
 
-    private val httpClient = OkHttpClient.Builder()
-        .dns(IPv4FirstDns())
-        .socketFactory(NoDelaySocketFactory)
-        .withServerTrust()
-        .withStreamProxy()
-        .addNetworkInterceptor(PlaybackRefusalLog())
-        .connectTimeout(5, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
-        .callTimeout(REQUEST_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-        .followRedirects(true)
-        .followSslRedirects(true)
-        .build()
-        .also { ServerTrust.closeConnectionsOnWithdrawal(it.connectionPool) }
-
-    /** Heap still free for this app, so a large index is skipped instead of running the box out of memory. */
-    internal var freeHeapBytes: () -> Long = {
-        val runtime = Runtime.getRuntime()
-        runtime.maxMemory() - (runtime.totalMemory() - runtime.freeMemory())
+    private val httpClient: OkHttpClient by lazy {
+        // Share PlayerPlaybackNetworking's connection pool, dispatcher, IPv4-first DNS,
+        // TCP_NODELAY socket factory, and self-signed server fallback to avoid cold TLS/DNS setup,
+        // while still retrying over HTTP/2 if an HTTPS host rejects HTTP/1.1 with 403.
+        val http1Client = PlayerPlaybackNetworking.playbackHttpClient.newBuilder()
+            .connectTimeout(3, TimeUnit.SECONDS)
+            .readTimeout(4, TimeUnit.SECONDS)
+            .callTimeout(5, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
+        PlayerPlaybackNetworking.withHttp2On403Fallback(http1Client)
     }
-
-    private fun hasRoomFor(bytes: Int): Boolean =
-        bytes < LARGE_ALLOCATION_BYTES || freeHeapBytes() >= bytes.toLong() * LARGE_ALLOCATION_HEADROOM
 
     private val cacheLock = Any()
     private val cache = object : LinkedHashMap<String, CachedLoadResult>(
@@ -244,8 +227,6 @@ internal object EmbeddedSubtitleTimelineLoader {
                 // A transient deadline is not evidence that the container is unsupported.
                 // Do not publish a negative cache entry for timed-out work.
                 return null
-            } catch (_: IndexRequestTimedOut) {
-                return null
             }
 
             synchronized(cacheLock) {
@@ -265,8 +246,6 @@ internal object EmbeddedSubtitleTimelineLoader {
                     createdAtNs = System.nanoTime(),
                 )
             }
-            null
-        } catch (_: OutOfMemoryError) {
             null
         }
     }
@@ -375,7 +354,7 @@ internal object EmbeddedSubtitleTimelineLoader {
 
         val tracksPosition = resolvedPositions[ID_TRACKS] ?: directPositions[ID_TRACKS]
             ?: return null
-        val tracksElement = extractElementFromInitialProbe(
+        val tracksBytes = extractElementFromInitialProbe(
             initialBytes = initialMetadata.initialBytes,
             absolutePosition = tracksPosition,
             expectedId = ID_TRACKS,
@@ -388,9 +367,8 @@ internal object EmbeddedSubtitleTimelineLoader {
             maxElementBytes = MAX_TRACKS_BYTES,
             stats = stats,
             totalLength = initialMetadata.totalLength,
-        )
-        // An unread track list says nothing about the file, so only a parsed one can mean "no subtitles".
-        val subtitleTracks = tracksElement?.let(::parseSubtitleTracks) ?: return null
+        ) ?: return null
+        val subtitleTracks = parseSubtitleTracks(tracksBytes)
         if (subtitleTracks.isEmpty()) {
             return IndexedEmbeddedTimeline(
                 tracks = emptyList(),
@@ -560,7 +538,6 @@ internal object EmbeddedSubtitleTimelineLoader {
                         stats = stats,
                         requireExactLength = true,
                     )?.bytes ?: return null
-                    if (!hasRoomFor(moovSizeInt)) return null
                     ByteArray(moovSizeInt).also { merged ->
                         already.copyInto(merged, 0, 0, already.size)
                         remainder.copyInto(merged, already.size, 0, remainder.size)
@@ -1159,17 +1136,15 @@ internal object EmbeddedSubtitleTimelineLoader {
         return scale
     }
 
-    private fun parseSubtitleTracks(tracksElement: ByteArray): List<MatroskaSubtitleTrack>? {
-        val root = readElement(tracksElement, 0, tracksElement.size) ?: return null
-        if (root.id != ID_TRACKS) return null
-        val rootEnd = root.endWithin(tracksElement.size) ?: return null
+    private fun parseSubtitleTracks(tracksElement: ByteArray): List<MatroskaSubtitleTrack> {
+        val root = readElement(tracksElement, 0, tracksElement.size) ?: return emptyList()
+        if (root.id != ID_TRACKS) return emptyList()
+        val rootEnd = root.endWithin(tracksElement.size) ?: return emptyList()
         val result = mutableListOf<MatroskaSubtitleTrack>()
-        var trackEntries = 0
 
         forEachChild(tracksElement, root.dataStart, rootEnd) { entry ->
             if (entry.id != ID_TRACK_ENTRY) return@forEachChild
             val entryEnd = entry.endWithin(rootEnd) ?: return@forEachChild
-            trackEntries++
 
             var number: Int? = null
             var type: Long? = null
@@ -1218,7 +1193,6 @@ internal object EmbeddedSubtitleTimelineLoader {
                 )
             }
         }
-        if (trackEntries == 0) return null
         return result
     }
 
@@ -1818,7 +1792,6 @@ internal object EmbeddedSubtitleTimelineLoader {
 
         val remaining = totalSizeInt - probe.bytes.size
         if (remaining.toLong() > stats.remainingByteBudget()) return null
-        if (!hasRoomFor(totalSizeInt)) return null
 
         // Fetch only the unread tail so we never re-download the initial chunk. Looping handles
         // proxies/CDNs that cap individual 206 range responses; normal servers finish in 1 pass.
@@ -1854,7 +1827,6 @@ internal object EmbeddedSubtitleTimelineLoader {
     ): RangeResponse? {
         if (length <= 0 || start < 0L) return null
         if (!stats.canRequest(length)) return null
-        if (!hasRoomFor(length)) return null
         val end = start + length - 1L
         if (end < start) return null
 
@@ -1879,7 +1851,7 @@ internal object EmbeddedSubtitleTimelineLoader {
         stats.requests++
         val call = httpClient.newCall(requestBuilder.build())
         call.timeout().timeout(
-            minOf(remainingBudgetMs.coerceAtLeast(1L), REQUEST_TIMEOUT_MS),
+            minOf(remainingBudgetMs.coerceAtLeast(1L), 5_000L),
             TimeUnit.MILLISECONDS,
         )
 
@@ -1894,9 +1866,17 @@ internal object EmbeddedSubtitleTimelineLoader {
                 object : Callback {
                     override fun onFailure(call: Call, error: java.io.IOException) {
                         if (!continuation.isActive) return
-                        continuation.resumeWith(
-                            Result.failure(if (call.isCanceled()) IndexRequestTimedOut(error) else error),
-                        )
+                        if (call.isCanceled()) {
+                            continuation.resumeWith(
+                                Result.failure(
+                                    CancellationException(
+                                        "Cancelled embedded index HTTP request",
+                                    ).also { it.initCause(error) },
+                                ),
+                            )
+                        } else {
+                            continuation.resumeWith(Result.failure(error))
+                        }
                     }
 
                     override fun onResponse(call: Call, response: Response) {
@@ -1965,24 +1945,23 @@ internal object EmbeddedSubtitleTimelineLoader {
                             }
                         } catch (error: Throwable) {
                             if (!continuation.isActive) return
-                            continuation.resumeWith(
-                                Result.failure(
-                                    if (call.isCanceled() && error !is CancellationException) {
-                                        IndexRequestTimedOut(error)
-                                    } else {
-                                        error
-                                    },
-                                ),
-                            )
+                            if (call.isCanceled() && error !is CancellationException) {
+                                continuation.resumeWith(
+                                    Result.failure(
+                                        CancellationException(
+                                            "Cancelled embedded index HTTP request",
+                                        ).also { it.initCause(error) },
+                                    ),
+                                )
+                            } else {
+                                continuation.resumeWith(Result.failure(error))
+                            }
                         }
                     }
                 },
             )
         }
     }
-
-    /** OkHttp ends a request that runs past its time limit by cancelling it; the caller is still waiting. */
-    private class IndexRequestTimedOut(cause: Throwable) : java.io.IOException("Embedded index request timed out", cause)
 
     private fun parseContentRange(value: String?): ContentRange? {
         if (value.isNullOrBlank()) return null

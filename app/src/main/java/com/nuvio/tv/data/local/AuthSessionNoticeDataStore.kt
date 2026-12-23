@@ -7,9 +7,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.preferencesDataStore
 import dagger.hilt.android.qualifiers.ApplicationContext
-import androidx.datastore.preferences.core.stringPreferencesKey
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -19,16 +17,9 @@ private val Context.authSessionNoticeDataStore: DataStore<Preferences> by prefer
     corruptionHandler = androidx.datastore.core.handlers.ReplaceFileCorruptionHandler { androidx.datastore.preferences.core.emptyPreferences() }
 )
 
-internal fun isKeptDataOfAnotherAccount(keptOwner: String?, userId: String): Boolean =
-    keptOwner != null && keptOwner != userId
-
 enum class StartupAuthNotice {
     NUVIO,
-    TRAKT,
-    TRAKT_RESTORED;
-
-    /** How long Home shows the notice; the restore one asks the viewer to do something, so it stays longer. */
-    val shownForMs: Long get() = if (this == TRAKT_RESTORED) 8_000L else 3_200L
+    TRAKT
 }
 
 @Singleton
@@ -38,56 +29,32 @@ class AuthSessionNoticeDataStore @Inject constructor(
     private val hadNuvioAuthKey = booleanPreferencesKey("had_nuvio_auth")
     private val nuvioExplicitLogoutKey = booleanPreferencesKey("nuvio_explicit_logout")
     private val pendingNuvioNoticeKey = booleanPreferencesKey("pending_nuvio_notice")
-    private val lastNuvioUserKey = stringPreferencesKey("last_nuvio_user")
-    private val keptDataUserKey = stringPreferencesKey("kept_data_user")
 
     private val hadTraktAuthKey = booleanPreferencesKey("had_trakt_auth")
     private val traktExplicitLogoutKey = booleanPreferencesKey("trakt_explicit_logout")
     private val pendingTraktNoticeKey = booleanPreferencesKey("pending_trakt_notice")
-    private val pendingTraktRestoredNoticeKey = booleanPreferencesKey("pending_trakt_restored_notice")
 
     val pendingNotice: Flow<StartupAuthNotice?> = context.authSessionNoticeDataStore.data.map { preferences ->
         when {
             preferences[pendingNuvioNoticeKey] == true -> StartupAuthNotice.NUVIO
             preferences[pendingTraktNoticeKey] == true -> StartupAuthNotice.TRAKT
-            preferences[pendingTraktRestoredNoticeKey] == true -> StartupAuthNotice.TRAKT_RESTORED
             else -> null
         }
     }
 
-    suspend fun markNuvioAuthenticated(userId: String) {
+    suspend fun markNuvioAuthenticated() {
         context.authSessionNoticeDataStore.edit { preferences ->
             preferences[hadNuvioAuthKey] = true
             preferences[nuvioExplicitLogoutKey] = false
             preferences[pendingNuvioNoticeKey] = false
-            preferences[lastNuvioUserKey] = userId
-            preferences.remove(keptDataUserKey)
         }
     }
 
-    /** The box kept its data through an unexpected sign-out; remember whose it is. */
-    suspend fun markDataKeptForLastAccount() {
-        context.authSessionNoticeDataStore.edit { preferences ->
-            val owner = preferences[lastNuvioUserKey]
-            if (owner != null) preferences[keptDataUserKey] = owner else preferences.remove(keptDataUserKey)
-        }
-    }
-
-    /** The account signed in on this box, while no sign-out has happened since. */
-    suspend fun signedInUser(): String? = context.authSessionNoticeDataStore.data.first().let { preferences ->
-        preferences[lastNuvioUserKey]?.takeIf { preferences[hadNuvioAuthKey] == true }
-    }
-
-    /** True when the data kept on the box belongs to someone other than [userId]. */
-    suspend fun keptDataBelongsToAnotherAccount(userId: String): Boolean =
-        isKeptDataOfAnotherAccount(context.authSessionNoticeDataStore.data.first()[keptDataUserKey], userId)
-
-    suspend fun markNuvioExplicitLogout(keepDataOwner: Boolean = false) {
+    suspend fun markNuvioExplicitLogout() {
         context.authSessionNoticeDataStore.edit { preferences ->
             preferences[hadNuvioAuthKey] = false
             preferences[nuvioExplicitLogoutKey] = true
             preferences[pendingNuvioNoticeKey] = false
-            if (!keepDataOwner) preferences.remove(keptDataUserKey)
         }
     }
 
@@ -145,19 +112,11 @@ class AuthSessionNoticeDataStore @Inject constructor(
         }
     }
 
-    /** A backup from another box was restored without its Trakt sign-in. */
-    suspend fun markTraktLeftOutOnRestore() {
-        context.authSessionNoticeDataStore.edit { preferences ->
-            preferences[pendingTraktRestoredNoticeKey] = true
-        }
-    }
-
     suspend fun consumeNotice(notice: StartupAuthNotice) {
         context.authSessionNoticeDataStore.edit { preferences ->
             when (notice) {
                 StartupAuthNotice.NUVIO -> preferences[pendingNuvioNoticeKey] = false
                 StartupAuthNotice.TRAKT -> preferences[pendingTraktNoticeKey] = false
-                StartupAuthNotice.TRAKT_RESTORED -> preferences[pendingTraktRestoredNoticeKey] = false
             }
         }
     }

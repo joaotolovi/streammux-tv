@@ -43,17 +43,20 @@ fun Modifier.placeholderCardShimmer(
     shimmerOffsetState: State<Float>,
     backgroundColor: Color? = null
 ): Modifier = drawWithCache {
-    // One band, built once and slid across: a new gradient per frame is a new native shader per frame.
-    val band = Brush.linearGradient(
+    val shimmerBrush = Brush.linearGradient(
         colorStops = PLACEHOLDER_SHIMMER_COLOR_STOPS,
-        start = Offset.Zero,
+        start = Offset(0f, 0f),
         end = Offset(PLACEHOLDER_SHIMMER_WIDTH_FRACTION * PLACEHOLDER_SHIMMER_DISTANCE_PX, 0f)
     )
     onDrawBehind {
         backgroundColor?.let { drawRect(color = it) }
-        val left = shimmerOffsetState.value * PLACEHOLDER_SHIMMER_DISTANCE_PX
-        translate(left = left) {
-            drawRect(brush = band, topLeft = Offset(-left, 0f), size = size)
+        val translateX = shimmerOffsetState.value * PLACEHOLDER_SHIMMER_DISTANCE_PX
+        translate(left = translateX) {
+            drawRect(
+                brush = shimmerBrush,
+                topLeft = Offset(-translateX, 0f),
+                size = size
+            )
         }
     }
 }

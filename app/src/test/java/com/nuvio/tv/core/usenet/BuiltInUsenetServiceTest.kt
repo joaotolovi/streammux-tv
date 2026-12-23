@@ -36,14 +36,13 @@ class BuiltInUsenetServiceTest {
         val client = mockk<NewznabClient>()
         coEvery { client.capabilities(any()) } returns NewznabCapabilities()
         for (indexer in config.indexers) {
-            coEvery { client.search(indexer, any(), any(), config.fetchAllowance(indexer)) } returns listOf(
+            coEvery { client.search(indexer, any(), any(), config.indexerResults(indexer)) } returns listOf(
                 UsenetRelease("Show.S01E03.1080p", "https://${indexer.id}.test/nzb/1", indexerId = indexer.id))
         }
         val groups = BuiltInUsenetService(client, mockk(), mockk()).search(config, "series", "tt123:1:3", null, null)
             .toList().mapNotNull { it.groups }
         assertEquals(1, groups.last().flattenInSearchOrder().size)
-        // Unlimited asks for the most an indexer may be asked for, not for every page it has.
-        coVerify { client.search(hydra, any(), any(), UsenetSourceConfiguration.MAX_INDEXER_RESULTS) }
+        coVerify { client.search(hydra, any(), any(), 0) }
         coVerify { client.search(direct, any(), any(), 100) }
     }
 
@@ -71,7 +70,7 @@ class BuiltInUsenetServiceTest {
         val bad = UsenetIndexer(id = "bad", name = "Bad", apiUrl = "https://bad.test/api")
         val config = UsenetSourceConfiguration(enabled = true,
             providers = listOf(UsenetProvider(name = "News", host = "news.test", username = "user", password = "pass")),
-            indexers = listOf(good, bad), addonNameFormat = "{indexer.name}")
+            indexers = listOf(good, bad))
         val client = mockk<NewznabClient>()
         val tmdb = mockk<TmdbService>()
         coEvery { client.capabilities(good) } returns NewznabCapabilities()
@@ -205,8 +204,7 @@ class BuiltInUsenetServiceTest {
     @Test fun `every indexer is searched by default and repeated releases are kept unless hidden`() = runTest {
         val first = UsenetIndexer(id = "a", name = "A", apiUrl = "https://a.test/api", priority = 1)
         val backup = UsenetIndexer(id = "c", name = "C", apiUrl = "https://c.test/api", priority = 2)
-        val config = UsenetSourceConfiguration(enabled = true, providers = listOf(provider), indexers = listOf(first, backup),
-            addonNameFormat = "{indexer.name}")
+        val config = UsenetSourceConfiguration(enabled = true, providers = listOf(provider), indexers = listOf(first, backup))
         val client = mockk<NewznabClient>()
         coEvery { client.capabilities(any()) } returns NewznabCapabilities()
         coEvery { client.search(first, any(), any()) } returns
@@ -218,8 +216,6 @@ class BuiltInUsenetServiceTest {
             service.search(config, "movie", "tt1", null, null).toList().mapNotNull { it.groups }.last()
         val defaults = groups(config)
         assertEquals(listOf("A", "C"), defaults.map { it.addonName })
-        val oneTab = groups(config.copy(addonNameFormat = DEFAULT_USENET_ADDON_NAME_FORMAT))
-        assertEquals(listOf(BuiltInUsenetService.GROUP_NAME), oneTab.map { it.addonName })
         assertEquals(
             listOf("Movie.2020.1080p-GRP", "Movie 2020 1080p-GRP", "Movie.2020.720p-GRP", "Movie.2020.480p-GRP"),
             defaults.flattenInSearchOrder().map { it.title }
@@ -596,8 +592,7 @@ class BuiltInUsenetServiceTest {
     @Test fun `forced indexers share the catalog show lookup when TMDB is offline and the cache is cold`() = runTest {
         val first = UsenetIndexer(name = "First", apiUrl = "https://one.test/api", searchMode = UsenetSearchMode.FORCED_QUERY)
         val second = first.copy(id = "second", name = "Second", apiUrl = "https://two.test/api")
-        val config = UsenetSourceConfiguration(enabled = true, providers = listOf(provider), indexers = listOf(first, second),
-            addonNameFormat = "{indexer.name}")
+        val config = UsenetSourceConfiguration(enabled = true, providers = listOf(provider), indexers = listOf(first, second))
         val client = mockk<NewznabClient>()
         val tmdb = mockk<TmdbService>()
         coEvery { tmdb.ensureTmdbId("tt123:2:3", "series") } throws java.io.IOException("offline")
@@ -825,7 +820,7 @@ class BuiltInUsenetServiceTest {
         coEvery { tmdbApi.getTvDetails(77548, any(), any()) } returns Response.success(koreanSuits())
         coEvery { tmdbApi.getTvExternalIds(77548, any()) } returns
             Response.success(com.nuvio.tv.data.remote.api.TmdbExternalIdsResponse(77548, "tt8084058", 336811))
-        coEvery { tmdbApi.searchTvNames(any(), "Suits") } returns Response.success(suitsSearch())
+        coEvery { tmdbApi.searchTv(any(), "Suits") } returns Response.success(suitsSearch())
         return tmdb to tmdbApi
     }
 
@@ -842,7 +837,7 @@ class BuiltInUsenetServiceTest {
             .mapNotNull { it.groups }.last().flattenInSearchOrder().map { it.title }.toSet()
         assertEquals(setOf("Suits.2018.S01E02.1080p.NF.WEB-DL-TSRG"), titles())
         // Without the series of its name, only names with another year are another series'.
-        coEvery { tmdbApi.searchTvNames(any(), "Suits") } throws java.io.IOException("offline")
+        coEvery { tmdbApi.searchTv(any(), "Suits") } throws java.io.IOException("offline")
         assertEquals(setOf("Suits.2018.S01E02.1080p.NF.WEB-DL-TSRG", "Suits.S01E02.1080p.BluRay-GERUDO"), titles())
         // Without its year, every result is listed.
         coEvery { tmdbApi.getTvDetails(77548, any(), any()) } throws java.io.IOException("offline")
@@ -867,7 +862,7 @@ class BuiltInUsenetServiceTest {
             seasons = listOf(com.nuvio.tv.data.remote.api.TmdbSeasonSummary(2, 13, "2016-07-01"))))
         coEvery { tmdbApi.getTvExternalIds(62425, any()) } returns
             Response.success(com.nuvio.tv.data.remote.api.TmdbExternalIdsResponse(62425, "tt4159076", 292174))
-        coEvery { tmdbApi.searchTvNames(any(), "Dark Matter") } returns Response.success(com.nuvio.tv.data.remote.api.TmdbTvSearchResponse(listOf(
+        coEvery { tmdbApi.searchTv(any(), "Dark Matter") } returns Response.success(com.nuvio.tv.data.remote.api.TmdbTvSearchResponse(listOf(
             com.nuvio.tv.data.remote.api.TmdbTvSearchResult(196322, "Dark Matter", "Dark Matter", "2024-05-08", listOf("US"), 903),
             com.nuvio.tv.data.remote.api.TmdbTvSearchResult(62425, "Dark Matter", "Dark Matter", "2015-06-12", listOf("CA"), 912),
             com.nuvio.tv.data.remote.api.TmdbTvSearchResult(99, "Dark Matter", "Dark Matter", "2010-01-01", listOf("US"), 3))))

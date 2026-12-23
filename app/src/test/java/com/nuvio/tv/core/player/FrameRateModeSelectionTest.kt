@@ -89,10 +89,10 @@ class FrameRateModeSelectionTest {
 
     @Test
     fun `hd and uhd content that already matched is unchanged`() {
-        assertEquals(12, pick(stick, 25f, 1920, 1080))
+        assertEquals(16, pick(stick, 25f, 1920, 1080))
         assertEquals(11, pick(stick, film, 3840, 2160))
         assertEquals(18, pick(stick, 25f, 1280, 720))
-        assertEquals(14, pick(am9, 25f, 1920, 1080))
+        assertEquals(17, pick(am9, 25f, 1920, 1080))
         assertEquals(9, pick(am9, film, 3840, 2160))
         assertEquals(22, pick(am9, 25f, 1280, 720))
     }
@@ -105,8 +105,8 @@ class FrameRateModeSelectionTest {
 
     @Test
     fun `resolution matching off keeps the same-size choice`() {
-        assertEquals(5, pick(stick, 25f, 640, 480, resolutionMatching = false))
-        assertEquals(5, pick(am9, 25f, 640, 480, resolutionMatching = false))
+        assertEquals(9, pick(stick, 25f, 640, 480, resolutionMatching = false))
+        assertEquals(8, pick(am9, 25f, 640, 480, resolutionMatching = false))
         assertEquals(11, pick(stick, film, 1920, 1080, resolutionMatching = false))
     }
 
@@ -118,7 +118,7 @@ class FrameRateModeSelectionTest {
 
     @Test
     fun `unknown video size uses the same-size modes`() {
-        assertEquals(5, pick(stick, 25f, null, null))
+        assertEquals(9, pick(stick, 25f, null, null))
     }
 
     @Test
@@ -175,14 +175,6 @@ class FrameRateModeSelectionTest {
     }
 
     @Test
-    fun `a larger size with an inexact multiple does not beat exact pulldown at the video size`() {
-        val modes = listOf(mode(1, 1920, 1080, 59.94f), mode(2, 1920, 1080, 60f), mode(3, 3840, 2160, 120f))
-        assertEquals(1, pick(modes, film, 1920, 1080, activeId = 2))
-        val exact = listOf(mode(1, 1920, 1080, 59.94f), mode(2, 1920, 1080, 60f), mode(3, 3840, 2160, 119.88f))
-        assertEquals(3, pick(exact, film, 1920, 1080, activeId = 2))
-    }
-
-    @Test
     fun `a rate that is not a multiple is never picked over pulldown`() {
         assertEquals(60f, pickRate(listOf(60f, 165f), 24f))
     }
@@ -191,35 +183,6 @@ class FrameRateModeSelectionTest {
     fun `resolution matching also prefers a clean multiple to pulldown`() {
         val modes = listOf(mode(1, 1920, 1080, 60f), mode(2, 1920, 1080, 120f), mode(3, 3840, 2160, 60f))
         assertEquals(2, pick(modes, 24f, 1920, 1080, activeId = 1))
-    }
-
-    @Test
-    fun `an exact rate at a smaller size still beats a multiple`() {
-        val modes = listOf(mode(1, 3840, 2160, 60f), mode(2, 3840, 2160, 120f), mode(3, 1920, 1080, 24f))
-        assertEquals(3, pick(modes, 24f, 3840, 2160, activeId = 1))
-        val only720 = listOf(mode(1, 1920, 1080, 60f), mode(2, 1920, 1080, 50f), mode(3, 1280, 720, film))
-        assertEquals(3, pick(only720, film, 1920, 1080, activeId = 2))
-    }
-
-    @Test
-    fun `a larger size with the exact rate is still taken`() {
-        val modes = listOf(mode(1, 1920, 1080, 60f), mode(2, 1920, 1080, 50f), mode(3, 3840, 2160, film))
-        assertEquals(3, pick(modes, film, 1920, 1080, activeId = 2))
-    }
-
-    @Test
-    fun `23_976 or 24 follows the size the film will play at`() {
-        val modes = listOf(mode(1, 3840, 2160, 60f), mode(2, 1920, 1080, film), mode(3, 1920, 1080, 24f))
-        val active = modes[0]
-        assertEquals(film, FrameRateUtils.refineFrameRateForModes(modes, active, 24f, true, 1920, 1080, true), 0.0001f)
-        assertEquals(24f, FrameRateUtils.refineFrameRateForModes(modes, active, 24f, true, null, null, false), 0.0001f)
-        assertEquals(film, FrameRateUtils.refineFrameRateForModes(modes, active, 24f, true, 3840, 2160, true), 0.0001f)
-    }
-
-    @Test
-    fun `a larger size with a clean multiple beats pulldown at the video size`() {
-        val modes = listOf(mode(1, 1920, 1080, 60f), mode(2, 3840, 2160, 60f), mode(3, 3840, 2160, 120f))
-        assertEquals(3, pick(modes, 24f, 1920, 1080, activeId = 1))
     }
 
     @Test

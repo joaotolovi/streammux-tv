@@ -9,7 +9,7 @@ class ChapterSkipIntervalsTest {
     private val durationMs = 24 * 60_000L // 24 minutes
 
     private fun chapters(vararg entries: Pair<Long, String?>): List<PlayerChapter> =
-        entries.sortedBy { it.first }.mapIndexed { index, (ms, title) -> PlayerChapter(index + 1, ms, title) }
+        PlayerChapters.normalize(entries.map { (ms, title) -> PlayerChapter(ms, title) })
 
     @Test
     fun `OP chapter produces intro interval`() {
@@ -101,7 +101,7 @@ class ChapterSkipIntervalsTest {
 
     @Test
     fun `fewer than two chapters produce no intervals`() {
-        val single = listOf(PlayerChapter(1, 0L, "OP"))
+        val single = listOf(PlayerChapter(0L, "OP"))
         val intervals = ChapterSkipIntervals.fromChapters(single, durationMs)
         assertTrue(intervals.isEmpty())
     }
@@ -223,5 +223,73 @@ class ChapterSkipIntervalsTest {
         val ending = intervals.find { it.type == "outro" }
         // (1440 - 1200) = 240s = exactly at MAX_DURATION limit
         assertEquals(durationMs / 1000.0, ending!!.endTime, 0.01)
+    }
+
+    @Test
+    fun `numbered Opening and Ending with song title match`() {
+        val chapters = chapters(
+            0L to "Opening 4 - \"Bon Voyage!\" por Bon-Bon Blanco",
+            111_000L to "Parte A",
+            619_000L to "Parte B",
+            1_315_000L to "Ending 13 - \"Dream ship\" por Aiko Ikuta",
+            1_386_000L to "Adelanto"
+        )
+        val intervals = ChapterSkipIntervals.fromChapters(chapters, durationMs)
+        assertEquals(0.0, intervals.single { it.type == "intro" }.startTime, 0.01)
+        assertEquals(1_315.0, intervals.single { it.type == "outro" }.startTime, 0.01)
+    }
+
+    @Test
+    fun `OP with colon song title matches`() {
+        val chapters = chapters(
+            0L to "Prologue",
+            90_000L to "OP: Cruel Angel's Thesis",
+            180_000L to "Episode"
+        )
+        val intervals = ChapterSkipIntervals.fromChapters(chapters, durationMs)
+        assertTrue(intervals.any { it.type == "intro" })
+    }
+
+    @Test
+    fun `Opening followed by words without separator does not match`() {
+        val chapters = chapters(
+            0L to "Opening Night",
+            90_000L to "Ending Of The War",
+            180_000L to "Episode"
+        )
+        val intervals = ChapterSkipIntervals.fromChapters(chapters, durationMs)
+        assertTrue(intervals.isEmpty())
+    }
+
+    @Test
+    fun `movie End Credits longer than four minutes match`() {
+        val chapters = chapters(
+            0L to "Opening Titles",
+            5_873_000L to "End Credits"
+        )
+        val movieDuration = 6_191_000L
+        val intervals = ChapterSkipIntervals.fromChapters(chapters, movieDuration)
+        val ending = intervals.single { it.type == "outro" }
+        assertEquals(5_873.0, ending.startTime, 0.01)
+    }
+
+    @Test
+    fun `End Credits longer than fifteen minutes are filtered out`() {
+        val chapters = chapters(
+            0L to "Movie",
+            5_000_000L to "End Credits"
+        )
+        val intervals = ChapterSkipIntervals.fromChapters(chapters, 6_000_000L)
+        assertTrue(intervals.none { it.type == "outro" })
+    }
+
+    @Test
+    fun `ED longer than four minutes is still filtered out`() {
+        val chapters = chapters(
+            0L to "Episode",
+            1_100_000L to "ED"
+        )
+        val intervals = ChapterSkipIntervals.fromChapters(chapters, durationMs)
+        assertTrue(intervals.none { it.type == "outro" })
     }
 }

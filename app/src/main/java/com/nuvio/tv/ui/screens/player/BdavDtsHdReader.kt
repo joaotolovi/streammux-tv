@@ -40,9 +40,6 @@ internal class BdavDtsHdReader(
     private var frameLength = 0
     private var frameTimeUs = C.TIME_UNSET
     private var nextFrameTimeUs = C.TIME_UNSET
-    // The output copies what it is given, so one reader and one header buffer serve every frame.
-    private val sample = ParsableByteArray()
-    private val coreHeader = ByteArray(CORE_HEADER_LENGTH)
 
     /** Bytes of the frame's last core or extension substream that are still to come in the next packet. */
     private var bytesOwed = 0
@@ -117,8 +114,7 @@ internal class BdavDtsHdReader(
 
     private fun coreLength(position: Int): Int {
         if (position + CORE_HEADER_LENGTH > packetLength) return C.LENGTH_UNSET
-        System.arraycopy(packet, position, coreHeader, 0, CORE_HEADER_LENGTH)
-        val length = DtsUtil.getDtsFrameSize(coreHeader)
+        val length = DtsUtil.getDtsFrameSize(packet.copyOfRange(position, position + CORE_HEADER_LENGTH))
         return if (length >= CORE_HEADER_LENGTH) length else C.LENGTH_UNSET
     }
 
@@ -143,14 +139,14 @@ internal class BdavDtsHdReader(
     private fun flushFrame() {
         if (frameLength > 0 && frameTimeUs != C.TIME_UNSET) {
             if (!formatEmitted) {
-                pendingFormat?.let {
-                    output.format(it)
+                val format = pendingFormat
+                if (format != null) {
+                    output.format(format)
                     formatEmitted = true
                 }
             }
             if (formatEmitted) {
-                sample.reset(frame, frameLength)
-                output.sampleData(sample, frameLength)
+                output.sampleData(ParsableByteArray(frame.copyOf(frameLength)), frameLength)
                 output.sampleMetadata(frameTimeUs, C.BUFFER_FLAG_KEY_FRAME, frameLength, 0, null)
             }
         }
@@ -201,8 +197,7 @@ internal class BdavDtsHdReader(
         frameDurationUs = DtsUtil.parseDtsAudioSampleCount(header) * C.MICROS_PER_SECOND / format.sampleRate
         formatChannelCount = format.channelCount
         formatSampleRate = format.sampleRate
-        // Both stream types are DTS-HD: the type the passthrough policy and the labels go by.
-        if (!dtsHdFormatResolved) pendingFormat = format.buildUpon().setSampleMimeType(MimeTypes.AUDIO_DTS_HD).build()
+        if (!dtsHdFormatResolved) pendingFormat = format
     }
 
     companion object {

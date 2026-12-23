@@ -6,13 +6,11 @@ import com.nuvio.tv.core.plugin.cloudstream.toNuvioType
 import com.nuvio.tv.core.plugin.cloudstream.tvTypeFromString
 import com.nuvio.tv.core.plugin.cloudstream.ExternalExtensionLoader
 import com.nuvio.tv.core.plugin.cloudstream.ExternalExtensionRunner
-import com.nuvio.tv.core.plugin.cloudstream.defaultExtensionEnabled
 import com.nuvio.tv.core.plugin.cloudstream.ExternalRepoParser
 import com.nuvio.tv.data.local.PluginDataStore
 import com.nuvio.tv.data.local.PluginSyncProfile
 import com.nuvio.tv.domain.model.ExternalPluginEntry
 import com.nuvio.tv.domain.model.LocalScraperResult
-import com.nuvio.tv.domain.model.NewRepoProviders
 import com.nuvio.tv.domain.model.PluginManifest
 import com.nuvio.tv.domain.model.PluginRepository
 import com.nuvio.tv.domain.model.RemotePluginInfo
@@ -28,7 +26,6 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.sync.Mutex
@@ -36,13 +33,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
@@ -66,38 +56,6 @@ private const val TAG = "PluginManager"
 // providers overlap with fast ones instead of batching in groups of 5. OkHttp's
 // dispatcher + the providers' own internal parallelism stay the real bottleneck.
 private const val MAX_CONCURRENT_SCRAPERS = 10
-private const val SMALL_BOX_SCRAPERS = 3
-private const val MEDIUM_BOX_SCRAPERS = 6
-private const val SMALL_BOX_MB = 1_536L
-private const val MEDIUM_BOX_MB = 2_560L
-
-/**
- * Scrapers run at once for a box of [totalRamMb]. Each running scraper holds its own pages, threads and listeners; ten
- * at once on a box under 1.5 GB filled Arc's memory allowance and froze the screen.
- * Unknown memory keeps the full count.
- */
-internal fun pluginScraperConcurrency(totalRamMb: Long): Int = when {
-    totalRamMb <= 0L -> MAX_CONCURRENT_SCRAPERS
-    totalRamMb < SMALL_BOX_MB -> SMALL_BOX_SCRAPERS
-    totalRamMb < MEDIUM_BOX_MB -> MEDIUM_BOX_SCRAPERS
-    else -> MAX_CONCURRENT_SCRAPERS
-}
-
-/** Extension providers run at once: each one fans out to its own extractors, so a small box runs one at a time. */
-internal fun extensionProvidersAtOnce(totalRamMb: Long): Int = when {
-    totalRamMb <= 0L -> 4
-    totalRamMb < SMALL_BOX_MB -> 1
-    totalRamMb < MEDIUM_BOX_MB -> 2
-    else -> 4
-}
-
-internal val deviceTotalRamMb: Long by lazy {
-    runCatching {
-        com.nuvio.tv.core.usenet.BuiltInUsenet.totalMemoryBytes(java.io.File("/proc/meminfo").readLines().asSequence())
-    }.getOrDefault(0L) / (1024L * 1024L)
-}
-
-private val deviceScraperConcurrency: Int by lazy { pluginScraperConcurrency(deviceTotalRamMb) }
 private const val MAX_RESULT_ITEMS = 150
 private const val MAX_RESPONSE_SIZE = 5 * 1024 * 1024L
 // Outer safety-net timeout for scrapers. The runner now internally caps loadLinks
@@ -105,26 +63,8 @@ private const val MAX_RESPONSE_SIZE = 5 * 1024 * 1024L
 // outside of loadLinks (e.g. slow TMDB enrichment, slow search). Generous to avoid
 // cancelling the runner's coroutine before it can return accumulated links.
 private const val SCRAPER_TIMEOUT_MS = 120_000L
-private const val MAX_SEARCH_SUMMARIES = 12
-
-internal fun scrapersDroppedFromRepo(
-    scrapers: List<ScraperInfo>,
-    repoId: String,
-    listedIds: Set<String>
-): List<ScraperInfo> = scrapers.filter { it.repositoryId == repoId && it.id !in listedIds }
-
-internal fun isRepositoryRefreshDueAtStartup(
-    repo: PluginRepository,
-    installedScrapers: Int,
-    nowMs: Long,
-    minAgeMs: Long
-): Boolean = nowMs - repo.lastUpdated !in 0 until minAgeMs || installedScrapers < repo.scraperCount
-
-/** After a finished download the count is what got installed, so a scraper that keeps failing waits for the age rule. */
-internal fun settledScraperCount(repo: PluginRepository, installedScrapers: Int): Int =
-    minOf(repo.scraperCount, installedScrapers)
 private const val MANIFEST_SUFFIX = "/manifest.json"
-private val pluginUserAgent = "Nuvio/${BuildConfig.VERSION_NAME.ifBlank { "dev" }} NuvioTV/1.0"
+private val pluginUserAgent = "NuvioTV/${BuildConfig.VERSION_NAME.ifBlank { "dev" }}"
 
 @Singleton
 class PluginManager @Inject constructor(
@@ -178,7 +118,7 @@ class PluginManager @Inject constructor(
     /**
      * Check if the input looks like a short code rather than a URL.
      * Short codes are alphanumeric strings without slashes, dots (other than in a domain),
-     * or protocol schemes — e.g. "abcd", "1234".
+     * or protocol schemes — e.g. "cspr", "0094", "megarepo".
      */
     private fun isShortCode(input: String): Boolean {
         val trimmed = input.trim()
@@ -275,12 +215,12 @@ class PluginManager @Inject constructor(
     private val inFlightScrapers = ConcurrentHashMap<String, kotlinx.coroutines.Deferred<List<LocalScraperResult>>>()
     
     // Semaphore to limit concurrent scrapers
-    private val scraperSemaphore = Semaphore(deviceScraperConcurrency)
+    private val scraperSemaphore = Semaphore(MAX_CONCURRENT_SCRAPERS)
 
     
     @OptIn(ExperimentalCoroutinesApi::class)
     private val pluginDispatcher: CoroutineDispatcher =
-        Executors.newFixedThreadPool(deviceScraperConcurrency) { runnable ->
+        Executors.newFixedThreadPool(MAX_CONCURRENT_SCRAPERS) { runnable ->
             Thread({
                 android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
                 runnable.run()
@@ -291,82 +231,22 @@ class PluginManager @Inject constructor(
 
     @OptIn(ExperimentalCoroutinesApi::class)
     private val scraperOrchestrationDispatcher: CoroutineDispatcher =
-        Dispatchers.IO.limitedParallelism(deviceScraperConcurrency)
+        Dispatchers.IO.limitedParallelism(MAX_CONCURRENT_SCRAPERS)
     
     // Flow of all repositories
     val repositories: Flow<List<PluginRepository>> = dataStore.repositories
     
-    // Flow of all scrapers
-    val scrapers: Flow<List<ScraperInfo>> = dataStore.scrapers
+    // Flow of all scrapers belonging to an installed repository (excludes orphaned rows)
+    val scrapers: Flow<List<ScraperInfo>> = combine(
+        dataStore.scrapers,
+        dataStore.repositories
+    ) { scraperList, repoList ->
+        val repoIds = repoList.mapTo(HashSet(repoList.size)) { it.id }
+        scraperList.filter { it.repositoryId in repoIds }
+    }
     
     // Flow of plugins enabled state
     val pluginsEnabled: Flow<Boolean> = dataStore.pluginsEnabled
-
-    val syncedReposToReview: Flow<Set<String>> = dataStore.syncedReposToReview
-
-    private val _lastOutcomes = MutableStateFlow<Map<String, PluginRunOutcome>>(emptyMap())
-    val lastOutcomes: StateFlow<Map<String, PluginRunOutcome>> = _lastOutcomes.asStateFlow()
-    private val _searchSummaries = MutableStateFlow<Map<String, PluginSearchSummary>>(emptyMap())
-    private val searchAliases = java.util.concurrent.ConcurrentHashMap<String, String>()
-
-    fun aliasSearch(contentKey: String, tmdbId: String, mediaType: String, season: Int?, episode: Int?) {
-        searchAliases[contentKey] = runKey(tmdbId, mediaType, season, episode)
-    }
-
-    fun searchSummary(contentKey: String): Flow<PluginSearchSummary?> =
-        _searchSummaries.map { summaries -> searchAliases[contentKey]?.let { summaries[it] } }
-
-    private fun runKey(tmdbId: String, mediaType: String, season: Int?, episode: Int?) =
-        "$tmdbId:${mediaType.lowercase()}:${season ?: ""}:${episode ?: ""}"
-
-    private val summaryRuns = java.util.concurrent.ConcurrentHashMap<String, Any>()
-
-    private fun startSummary(key: String, total: Int) {
-        _searchSummaries.update { current ->
-            (current - key).entries.toList().takeLast(MAX_SEARCH_SUMMARIES - 1).associate { it.key to it.value } +
-                (key to PluginSearchSummary(total = total, outcomes = emptyList()))
-        }
-    }
-
-    private fun record(key: String, outcome: PluginRunOutcome) {
-        _lastOutcomes.update { it + (outcome.scraperId to outcome) }
-        _searchSummaries.update { current ->
-            val summary = current[key] ?: return@update current
-            current + (key to summary.copy(outcomes = summary.outcomes.filter { it.scraperId != outcome.scraperId } + outcome))
-        }
-    }
-
-    private suspend fun runAndRecord(
-        key: String,
-        scraper: ScraperInfo,
-        tmdbId: String,
-        mediaType: String,
-        season: Int?,
-        episode: Int?,
-        linksDueAtMs: Long?
-    ): List<LocalScraperResult> {
-        val problems = PluginRunProblems(linksDueAtMs)
-        try {
-            val results = withContext(problems) {
-                executeScraperWithSingleFlight(scraper, tmdbId, mediaType, season, episode)
-            }
-            record(key, problems.outcome(scraper.id, results.size))
-            return results
-        } catch (e: CancellationException) {
-            record(key, PluginRunOutcome(scraper.id, PluginRunState.STOPPED))
-            throw e
-        }
-    }
-
-    suspend fun acknowledgeSyncedRepos() = dataStore.clearSyncedReposToReview()
-
-    suspend fun acknowledgeSyncedRepo(repoId: String) = dataStore.clearSyncedReposToReview(setOf(repoId))
-
-    private fun NewRepoProviders.startOff(count: Int): Boolean = when (this) {
-        NewRepoProviders.NORMAL -> false
-        NewRepoProviders.OFF_IF_SEVERAL -> count > 1
-        NewRepoProviders.ALL_OFF -> true
-    }
 
     val groupStreamsByRepository: Flow<Boolean> = dataStore.groupStreamsByRepository
     
@@ -407,7 +287,6 @@ class PluginManager @Inject constructor(
             pendingPushAfterSync = true
             return
         }
-        pluginSyncService.markLocalChange()
         if (!authManager.isAuthenticated) {
             Log.d(TAG, "triggerRemoteSync: skipped (not authenticated, state=${authManager.authState.value})")
             return
@@ -434,18 +313,12 @@ class PluginManager @Inject constructor(
      * Add a new repository from manifest URL.
      * Auto-detects format: tries NuvioTV manifest first, then external repo format.
      */
-    suspend fun addRepository(
-        manifestUrl: String,
-        providers: NewRepoProviders = NewRepoProviders.NORMAL
-    ): Result<PluginRepository> =
-        reconcileMutex.withLock { addRepositoryLocked(manifestUrl, providers) }
+    suspend fun addRepository(manifestUrl: String): Result<PluginRepository> =
+        reconcileMutex.withLock { addRepositoryLocked(manifestUrl) }
 
-    private suspend fun addRepositoryLocked(
-        manifestUrl: String,
-        providers: NewRepoProviders
-    ): Result<PluginRepository> = withContext(Dispatchers.IO) {
+    private suspend fun addRepositoryLocked(manifestUrl: String): Result<PluginRepository> = withContext(Dispatchers.IO) {
         try {
-            // Resolve short codes (e.g. "abcd", "1234") via cutt.ly redirect
+            // Resolve short codes (e.g. "cspr", "0094") via cutt.ly redirect
             val resolvedUrl = if (isShortCode(manifestUrl)) {
                 Log.d(TAG, "Input looks like a short code: '$manifestUrl'")
                 resolveShortCode(manifestUrl.trim())
@@ -472,7 +345,7 @@ class PluginManager @Inject constructor(
                 Log.d(TAG, "URL ends in .json — trying external format first: $sanitizedUrl")
                 val externalResult = externalRepoParser.tryParse(sanitizedUrl)
                 if (externalResult != null) {
-                    return@withContext addExternalRepository(sanitizedUrl, externalResult, providers)
+                    return@withContext addExternalRepository(sanitizedUrl, externalResult)
                 }
             }
 
@@ -482,7 +355,7 @@ class PluginManager @Inject constructor(
 
             val manifest = fetchManifest(canonicalManifestUrl)
             if (manifest != null) {
-                return@withContext addNuvioRepository(canonicalManifestUrl, manifest, providers)
+                return@withContext addNuvioRepository(canonicalManifestUrl, manifest)
             }
 
             // If we haven't tried external format yet, try it now
@@ -490,17 +363,11 @@ class PluginManager @Inject constructor(
                 Log.d(TAG, "NuvioTV manifest not found, trying external format: $sanitizedUrl")
                 val externalResult = externalRepoParser.tryParse(sanitizedUrl)
                 if (externalResult != null) {
-                    return@withContext addExternalRepository(sanitizedUrl, externalResult, providers)
+                    return@withContext addExternalRepository(sanitizedUrl, externalResult)
                 }
             }
 
-            val refused = externalRepoParser.refusedStatus(sanitizedUrl)
-            Result.failure(
-                Exception(
-                    if (refused != null) "The repository's host refused the request (HTTP $refused)"
-                    else "Failed to parse repository: unrecognized format"
-                )
-            )
+            Result.failure(Exception("Failed to parse repository: unrecognized format"))
         } catch (e: Exception) {
             Log.e(TAG, "Failed to add repository: ${e.message}", e)
             Result.failure(e)
@@ -514,8 +381,7 @@ class PluginManager @Inject constructor(
      */
     private suspend fun addRepositoryWithTypeHint(
         manifestUrl: String,
-        typeHint: RepositoryType?,
-        providers: NewRepoProviders
+        typeHint: RepositoryType?
     ): Result<PluginRepository> = withContext(Dispatchers.IO) {
         try {
             val sanitizedUrl = sanitizeScheme(manifestUrl).trimEnd('/')
@@ -525,7 +391,7 @@ class PluginManager @Inject constructor(
                     Log.d(TAG, "addRepositoryWithTypeHint: EXTERNAL_DEX hint, trying external format: $sanitizedUrl")
                     val externalResult = externalRepoParser.tryParse(sanitizedUrl)
                     if (externalResult != null) {
-                        return@withContext addExternalRepository(sanitizedUrl, externalResult, providers)
+                        return@withContext addExternalRepository(sanitizedUrl, externalResult)
                     }
                     // Hint was wrong or parse failed — fall through to auto-detect
                     Log.w(TAG, "addRepositoryWithTypeHint: EXTERNAL_DEX hint failed, falling back to auto-detect")
@@ -535,7 +401,7 @@ class PluginManager @Inject constructor(
                     val canonicalManifestUrl = canonicalizeManifestUrl(sanitizedUrl)
                     val manifest = fetchManifest(canonicalManifestUrl)
                     if (manifest != null) {
-                        return@withContext addNuvioRepository(canonicalManifestUrl, manifest, providers)
+                        return@withContext addNuvioRepository(canonicalManifestUrl, manifest)
                     }
                     Log.w(TAG, "addRepositoryWithTypeHint: NUVIO_JS hint failed, falling back to auto-detect")
                 }
@@ -543,7 +409,7 @@ class PluginManager @Inject constructor(
             }
 
             // Fall back to full auto-detection
-            addRepositoryLocked(sanitizedUrl, providers)
+            addRepositoryLocked(sanitizedUrl)
         } catch (e: Exception) {
             Log.e(TAG, "Failed to add repository with hint: ${e.message}", e)
             Result.failure(e)
@@ -552,9 +418,15 @@ class PluginManager @Inject constructor(
 
     private suspend fun addNuvioRepository(
         canonicalManifestUrl: String,
-        manifest: PluginManifest,
-        providers: NewRepoProviders
+        manifest: PluginManifest
     ): Result<PluginRepository> {
+        val existingRepo = dataStore.repositories.first()
+            .find { normalizeUrl(it.url) == normalizeUrl(canonicalManifestUrl) }
+        if (existingRepo != null) {
+            Log.d(TAG, "NuvioTV repository already exists: ${existingRepo.name} (${existingRepo.url})")
+            return Result.success(existingRepo)
+        }
+
         val repo = PluginRepository(
             id = UUID.randomUUID().toString(),
             name = manifest.name,
@@ -566,8 +438,7 @@ class PluginManager @Inject constructor(
         )
 
         dataStore.addRepository(repo)
-        downloadJsScrapers(repo.id, canonicalManifestUrl, manifest.scrapers, startOff = providers.startOff(manifest.scrapers.size))
-        settleJsScraperCount(repo.id)
+        downloadJsScrapers(repo.id, canonicalManifestUrl, manifest.scrapers)
 
         Log.d(TAG, "NuvioTV repository added: ${repo.name} with ${manifest.scrapers.size} scrapers")
         triggerRemoteSync()
@@ -576,8 +447,7 @@ class PluginManager @Inject constructor(
 
     private suspend fun addExternalRepository(
         repoUrl: String,
-        parseResult: com.nuvio.tv.core.plugin.cloudstream.ExternalRepoParseResult,
-        providers: NewRepoProviders
+        parseResult: com.nuvio.tv.core.plugin.cloudstream.ExternalRepoParseResult
     ): Result<PluginRepository> {
         // Prevent duplicate repos by URL
         val existingRepo = dataStore.repositories.first()
@@ -585,10 +455,6 @@ class PluginManager @Inject constructor(
         if (existingRepo != null) {
             Log.d(TAG, "External repository already exists: ${existingRepo.name} (${existingRepo.url})")
             return Result.success(existingRepo)
-        }
-
-        if (parseResult.plugins.isEmpty()) {
-            return Result.failure(Exception("The repository's extension list could not be read"))
         }
 
         val repo = PluginRepository(
@@ -603,17 +469,11 @@ class PluginManager @Inject constructor(
         )
 
         dataStore.addRepository(repo)
-        val installed = downloadDexExtensions(repo.id, parseResult.plugins, startOff = providers.startOff(parseResult.plugins.size))
-        if (installed == 0) {
-            dataStore.removeRepository(repo.id)
-            return Result.failure(Exception("None of the repository's extensions could be downloaded"))
-        }
-        val savedRepo = repo.copy(scraperCount = installed)
-        dataStore.updateRepository(savedRepo)
+        downloadDexExtensions(repo.id, parseResult.plugins)
 
-        Log.d(TAG, "External repository added: ${repo.name} with $installed of ${parseResult.plugins.size} extensions")
+        Log.d(TAG, "External repository added: ${repo.name} with ${parseResult.plugins.size} extensions")
         triggerRemoteSync()
-        return Result.success(savedRepo)
+        return Result.success(repo)
     }
     
     /**
@@ -641,11 +501,9 @@ class PluginManager @Inject constructor(
 
         // Remove repository
         dataStore.removeRepository(repoId)
-        dataStore.clearSyncedReposToReview(setOf(repoId))
 
         // Push synchronously when user-initiated (not during reconciliation)
         // to prevent the next sync pull from re-adding the removed repo
-        if (!isSyncingFromRemote) pluginSyncService.markLocalChange()
         if (!isSyncingFromRemote && authManager.isAuthenticated) {
             Log.d(TAG, "removeRepository: pushing removal to remote synchronously")
             pluginSyncService.pushToRemote()
@@ -696,8 +554,7 @@ class PluginManager @Inject constructor(
                 val typeHint = remotePlugin.repoType?.let {
                     try { RepositoryType.valueOf(it) } catch (_: Exception) { null }
                 }
-                val result = addRepositoryWithTypeHint(remotePlugin.url, typeHint, NewRepoProviders.ALL_OFF)
-                result.getOrNull()?.let { dataStore.markSyncedRepoToReview(it.id) }
+                val result = addRepositoryWithTypeHint(remotePlugin.url, typeHint)
                 if (result.isFailure) {
                     Log.e(TAG, "reconcile: failed to add repo ${remotePlugin.url}: ${result.exceptionOrNull()?.message}")
                 }
@@ -714,6 +571,49 @@ class PluginManager @Inject constructor(
         val reordered = if (shouldRemoveMissingLocal) remoteOrderedRepos else remoteOrderedRepos + extras
         if (reordered.map { it.id } != currentRepos.map { it.id }) {
             dataStore.saveRepositories(reordered)
+        }
+        pruneOrphanedScrapersLocked(reordered)
+    }
+
+    private suspend fun deleteScraperArtifact(scraper: ScraperInfo) {
+        if (scraper.type == RepositoryType.EXTERNAL_DEX) {
+            externalExtensionLoader.deleteExtension(scraper.id)
+        } else {
+            dataStore.deleteScraperCode(scraper.id)
+        }
+    }
+
+    private suspend fun pruneOrphanedScrapersLocked(
+        repositories: List<PluginRepository>? = null
+    ) {
+        val validRepoIds = (repositories ?: dataStore.repositories.first())
+            .mapTo(HashSet()) { it.id }
+        val currentScrapers = dataStore.scrapers.first()
+        val orphaned = currentScrapers.filter { it.repositoryId !in validRepoIds }
+        if (orphaned.isEmpty()) return
+        Log.w(TAG, "Pruning ${orphaned.size} orphaned scraper(s) with no matching repository")
+        orphaned.forEach { deleteScraperArtifact(it) }
+        dataStore.saveScrapers(currentScrapers.filter { it.repositoryId in validRepoIds })
+    }
+
+    private suspend fun pruneScrapersRemovedFromManifest(
+        existingScrapers: MutableList<ScraperInfo>,
+        repoId: String,
+        manifestScraperIds: Set<String>
+    ) {
+        val removed = existingScrapers.filter {
+            it.repositoryId == repoId && it.id !in manifestScraperIds
+        }
+        if (removed.isEmpty()) return
+
+        Log.w(
+            TAG,
+            "Pruning ${removed.size} scraper(s) removed from repository $repoId manifest"
+        )
+        removed.forEach { deleteScraperArtifact(it) }
+        val removedIds = removed.mapTo(HashSet()) { it.id }
+        existingScrapers.removeAll {
+            it.repositoryId == repoId && it.id in removedIds
         }
     }
 
@@ -741,33 +641,32 @@ class PluginManager @Inject constructor(
      * whole list and concurrent repository downloads would drop each other's rows.
      */
     suspend fun refreshAllRepositories() {
+        reconcileMutex.withLock { pruneOrphanedScrapersLocked() }
         val now = System.currentTimeMillis()
-        val scrapers = dataStore.scrapers.first()
+        val activeScrapers = scrapers.first()
         val repos = dataStore.repositories.first()
             .filter { repo ->
-                // A download cut off before its count was settled leaves rows missing: retry those early.
-                isRepositoryRefreshDueAtStartup(
-                    repo = repo,
-                    installedScrapers = scrapers.count { scraper -> scraper.repositoryId == repo.id },
-                    nowMs = now,
-                    minAgeMs = STARTUP_REFRESH_MIN_AGE_MS
-                )
+                val due = now - repo.lastUpdated !in 0 until STARTUP_REFRESH_MIN_AGE_MS
+                // lastUpdated is written even when some code downloads fail, so retry
+                // recent repositories that are missing scraper rows.
+                val missingScrapers =
+                    activeScrapers.count { scraper -> scraper.repositoryId == repo.id } < repo.scraperCount
+                due || missingScrapers
             }
         Log.d(TAG, "Startup plugin refresh: ${repos.size} repositories")
         repos.forEach { repo ->
             // Lock per repository so a long sweep does not block add/remove/toggle for minutes.
-            // Providers a repository added since the last refresh arrive off, as from a synced repository.
-            reconcileMutex.withLock { refreshRepositoryLocked(repo.id, newProvidersOff = true) }
+            reconcileMutex.withLock { refreshRepositoryLocked(repo.id) }
         }
     }
 
-    private suspend fun refreshRepositoryLocked(repoId: String, newProvidersOff: Boolean = false): Result<Unit> = withContext(Dispatchers.IO) {
+    private suspend fun refreshRepositoryLocked(repoId: String): Result<Unit> = withContext(Dispatchers.IO) {
         try {
             val repo = dataStore.repositories.first().find { it.id == repoId }
                 ?: return@withContext Result.failure(Exception("Repository not found"))
 
             if (repo.type == RepositoryType.EXTERNAL_DEX) {
-                return@withContext refreshExternalRepository(repo, newProvidersOff)
+                return@withContext refreshExternalRepository(repo)
             }
 
             val manifest = fetchManifest(repo.url)
@@ -782,11 +681,7 @@ class PluginManager @Inject constructor(
             dataStore.updateRepository(updatedRepo)
 
             // Re-download scrapers
-            downloadJsScrapers(repo.id, repo.url, manifest.scrapers, startOff = newProvidersOff)
-            if (manifest.scrapers.isNotEmpty()) {
-                removeScrapersDroppedFromRepo(repo.id, manifest.scrapers.map { "${repo.id}:${it.id}" }.toSet())
-            }
-            settleJsScraperCount(repo.id)
+            downloadJsScrapers(repo.id, repo.url, manifest.scrapers)
 
             Result.success(Unit)
         } catch (e: Exception) {
@@ -795,57 +690,20 @@ class PluginManager @Inject constructor(
         }
     }
 
-    private suspend fun refreshExternalRepository(repo: PluginRepository, newProvidersOff: Boolean = false): Result<Unit> {
+    private suspend fun refreshExternalRepository(repo: PluginRepository): Result<Unit> {
         val parseResult = externalRepoParser.tryParse(repo.url)
             ?: return Result.failure(Exception("Failed to parse external repository"))
-        if (parseResult.plugins.isEmpty()) {
-            return Result.failure(Exception("The repository's extension list could not be read"))
-        }
-
-        val installed = downloadDexExtensions(repo.id, parseResult.plugins, startOff = newProvidersOff)
-        if (installed == 0) {
-            return Result.failure(Exception("None of the repository's extensions could be downloaded"))
-        }
-        if (parseResult.complete) {
-            removeScrapersDroppedFromRepo(
-                repo.id,
-                parseResult.plugins.map { "${repo.id}:${it.internalName}" }.toSet()
-            )
-        }
 
         val updatedRepo = repo.copy(
             name = parseResult.name,
             lastUpdated = System.currentTimeMillis(),
-            scraperCount = installed
+            scraperCount = parseResult.plugins.size
         )
         dataStore.updateRepository(updatedRepo)
 
+        downloadDexExtensions(repo.id, parseResult.plugins)
+
         return Result.success(Unit)
-    }
-
-    private suspend fun settleJsScraperCount(repoId: String) {
-        val repo = dataStore.repositories.first().find { it.id == repoId } ?: return
-        val installed = dataStore.scrapers.first().count { it.repositoryId == repoId }
-        val settled = settledScraperCount(repo, installed)
-        if (settled != repo.scraperCount) {
-            dataStore.updateRepository(repo.copy(scraperCount = settled))
-        }
-    }
-
-    private suspend fun removeScrapersDroppedFromRepo(repoId: String, listedIds: Set<String>) {
-        val all = dataStore.scrapers.first()
-        val dropped = scrapersDroppedFromRepo(all, repoId, listedIds)
-        if (dropped.isEmpty()) return
-        dropped.forEach { scraper ->
-            if (scraper.type == RepositoryType.EXTERNAL_DEX) {
-                externalExtensionLoader.deleteExtension(scraper.id)
-            } else {
-                dataStore.deleteScraperCode(scraper.id)
-            }
-        }
-        val droppedIds = dropped.map { it.id }.toSet()
-        dataStore.saveScrapers(all.filter { it.id !in droppedIds })
-        Log.d(TAG, "Removed ${dropped.size} providers no longer listed by repo $repoId")
     }
     
     /**
@@ -859,13 +717,6 @@ class PluginManager @Inject constructor(
             }
             dataStore.saveScrapers(updatedScrapers)
         }
-
-    suspend fun setProvidersForRepo(repoId: String, enabledIds: Set<String>) {
-        val updatedScrapers = dataStore.scrapers.first().map { scraper ->
-            if (scraper.repositoryId == repoId) scraper.copy(enabled = scraper.id in enabledIds) else scraper
-        }
-        dataStore.saveScrapers(updatedScrapers)
-    }
 
     /**
      * Toggle all scrapers belonging to a repository
@@ -952,7 +803,7 @@ class PluginManager @Inject constructor(
         if (dexScraperIds.isNotEmpty()) {
             // Also load ALL dex scrapers from the same repos (not just enabled ones)
             // since extractors can live in any .cs3 file
-            val allDexIds = dataStore.scrapers.first()
+            val allDexIds = scrapers.first()
                 .filter { it.type == RepositoryType.EXTERNAL_DEX }
                 .map { it.id }
             withContext(Dispatchers.IO) {
@@ -984,8 +835,7 @@ class PluginManager @Inject constructor(
         season: Int? = null,
         episode: Int? = null,
         priorityBingeGroup: String? = null,
-        preferredPluginOnly: Boolean = false,
-        linkTimeLimitMs: Long? = null
+        preferredPluginOnly: Boolean = false
     ): Flow<Pair<ScraperInfo, List<LocalScraperResult>>> = channelFlow {
         val enabledList = enabledScrapers.first().filter { it.supportsType(mediaType) }
         
@@ -1001,63 +851,42 @@ class PluginManager @Inject constructor(
             preferredOnly = preferredPluginOnly
         )
         val preferred = plan.preferred
-        val summaryKey = runKey(tmdbId, mediaType, season, episode)
-        startSummary(summaryKey, plan.others.size + if (preferred != null) 1 else 0)
-        val run = Any().also { summaryRuns[summaryKey] = it }
-        val linksDueAtMs = linkTimeLimitMs?.let { System.currentTimeMillis() + it }
-        try {
-            if (preferred != null) {
-                Log.d(TAG, "Trying preferred plugin first: ${preferred.name}")
-                preloadDexExtractors(listOf(preferred))
-                val results = try {
-                    runAndRecord(summaryKey, preferred, tmdbId, mediaType, season, episode, linksDueAtMs)
-                } catch (error: CancellationException) {
-                    throw error
-                } catch (error: Exception) {
-                    Log.e(TAG, "Preferred plugin ${preferred.name} failed: ${error.message}")
-                    emptyList()
-                }
-                if (results.isNotEmpty()) {
-                    Log.d(TAG, "Preferred plugin ${preferred.name} returned ${results.size}; skipping ${plan.others.size} scrapers")
-                    startSummary(summaryKey, 1)
-                    record(summaryKey, PluginRunOutcome(preferred.id, PluginRunState.FOUND, results.size))
-                    send(preferred to results)
-                    return@channelFlow
-                }
-                Log.d(TAG, "Preferred plugin ${preferred.name} returned nothing; running ${plan.others.size} other scrapers")
-            } else {
-                Log.d(TAG, "Streaming execution of ${plan.others.size} scrapers for $mediaType:$tmdbId")
+        if (preferred != null) {
+            Log.d(TAG, "Trying preferred plugin first: ${preferred.name}")
+            preloadDexExtractors(listOf(preferred))
+            val results = try {
+                executeScraperWithSingleFlight(preferred, tmdbId, mediaType, season, episode)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                Log.e(TAG, "Preferred plugin ${preferred.name} failed: ${error.message}")
+                emptyList()
             }
+            if (results.isNotEmpty()) {
+                Log.d(TAG, "Preferred plugin ${preferred.name} returned ${results.size}; skipping ${plan.others.size} scrapers")
+                send(preferred to results)
+                return@channelFlow
+            }
+            Log.d(TAG, "Preferred plugin ${preferred.name} returned nothing; running ${plan.others.size} other scrapers")
+        } else {
+            Log.d(TAG, "Streaming execution of ${plan.others.size} scrapers for $mediaType:$tmdbId")
+        }
 
-            preloadDexExtractors(plan.others)
-            coroutineScope {
-                launchPluginScrapers(
-                    summaryKey = summaryKey,
-                    scrapers = plan.others,
-                    tmdbId = tmdbId,
-                    mediaType = mediaType,
-                    season = season,
-                    episode = episode,
-                    linksDueAtMs = linksDueAtMs
-                ) { scraper, results ->
-                    send(scraper to results)
-                }
-            }
-        } finally {
-            // A newer search for the same title owns the summary now.
-            if (summaryRuns.remove(summaryKey, run)) {
-                val planned = listOfNotNull(preferred?.id) + plan.others.map { it.id }
-                _searchSummaries.update { current ->
-                    val summary = current[summaryKey] ?: return@update current
-                    current + (summaryKey to summary.withUnfinishedStopped(planned))
-                }
-            }
+        preloadDexExtractors(plan.others)
+        launchPluginScrapers(
+            scrapers = plan.others,
+            tmdbId = tmdbId,
+            mediaType = mediaType,
+            season = season,
+            episode = episode
+        ) { scraper, results ->
+            send(scraper to results)
         }
     }
 
     private suspend fun preloadDexExtractors(scrapers: List<ScraperInfo>) {
         if (scrapers.none { it.type == RepositoryType.EXTERNAL_DEX }) return
-        val allDexIds = dataStore.scrapers.first()
+        val allDexIds = this.scrapers.first()
             .filter { it.type == RepositoryType.EXTERNAL_DEX }
             .map { it.id }
         if (allDexIds.isEmpty()) return
@@ -1067,13 +896,11 @@ class PluginManager @Inject constructor(
     }
 
     private fun CoroutineScope.launchPluginScrapers(
-        summaryKey: String,
         scrapers: List<ScraperInfo>,
         tmdbId: String,
         mediaType: String,
         season: Int?,
         episode: Int?,
-        linksDueAtMs: Long?,
         onResult: suspend (ScraperInfo, List<LocalScraperResult>) -> Unit
     ) {
         scrapers.forEachIndexed { index, scraper ->
@@ -1082,7 +909,7 @@ class PluginManager @Inject constructor(
                     kotlinx.coroutines.delay(index * 60L)
                 }
                 try {
-                    val results = runAndRecord(summaryKey, scraper, tmdbId, mediaType, season, episode, linksDueAtMs)
+                    val results = executeScraperWithSingleFlight(scraper, tmdbId, mediaType, season, episode)
                     if (results.isNotEmpty()) onResult(scraper, results)
                 } catch (e: CancellationException) {
                     throw e
@@ -1105,14 +932,33 @@ class PluginManager @Inject constructor(
     ): List<LocalScraperResult> {
         val cacheKey = "${scraper.id}:$tmdbId:$mediaType:$season:$episode"
         
-        return runSingleFlight(
-            flights = inFlightScrapers,
-            key = cacheKey,
-            fallback = emptyList(),
-            onFailure = { e -> Log.e(TAG, "Scraper ${scraper.name} failed: ${e.message}") }
-        ) {
-            scraperSemaphore.withPermit {
-                executeScraper(scraper, tmdbId, mediaType, season, episode)
+        // Check if already in flight
+        val existing = inFlightScrapers[cacheKey]
+        if (existing != null) {
+            return try {
+                existing.await()
+            } catch (e: Exception) {
+                emptyList()
+            }
+        }
+        
+        // Create new deferred
+        return coroutineScope {
+            val deferred = async {
+                scraperSemaphore.withPermit {
+                    executeScraper(scraper, tmdbId, mediaType, season, episode)
+                }
+            }
+            
+            inFlightScrapers[cacheKey] = deferred
+            
+            try {
+                deferred.await()
+            } catch (e: Exception) {
+                Log.e(TAG, "Scraper ${scraper.name} failed: ${e.message}")
+                emptyList()
+            } finally {
+                inFlightScrapers.remove(cacheKey)
             }
         }
     }
@@ -1182,22 +1028,14 @@ class PluginManager @Inject constructor(
 
             if (results == null) {
                 Log.w(TAG, "Scraper ${scraper.name} timed out after ${SCRAPER_TIMEOUT_MS}ms")
-                currentCoroutineContext()[PluginRunProblems]?.note(PluginRunReason.TIMEOUT)
                 return emptyList()
             }
 
             Log.d(TAG, "Scraper ${scraper.name} returned ${results.size} results")
             results.map { it.copy(provider = scraper.name) }
 
-        } catch (e: TimeoutCancellationException) {
-            currentCoroutineContext().ensureActive()
-            Log.w(TAG, "Scraper ${scraper.name} hit its own time limit")
-            currentCoroutineContext()[PluginRunProblems]?.note(PluginRunReason.TIMEOUT)
-            emptyList()
         } catch (e: Exception) {
-            if (e is CancellationException) throw e
             Log.e(TAG, "Failed to execute scraper ${scraper.name}: ${e.message}", e)
-            currentCoroutineContext()[PluginRunProblems]?.noteFailure(e)
             emptyList()
         }
     }
@@ -1221,15 +1059,12 @@ class PluginManager @Inject constructor(
             }
             if (results == null) {
                 Log.w(TAG, "DEX scraper ${scraper.name} timed out after ${SCRAPER_TIMEOUT_MS}ms")
-                currentCoroutineContext()[PluginRunProblems]?.note(PluginRunReason.TIMEOUT)
                 return emptyList()
             }
             Log.d(TAG, "DEX scraper ${scraper.name} returned ${results.size} results")
             results.map { it.copy(provider = scraper.name) }
         } catch (e: Exception) {
-            if (e is CancellationException) throw e
             Log.e(TAG, "Failed to execute DEX scraper ${scraper.name}: ${e.message}", e)
-            currentCoroutineContext()[PluginRunProblems]?.noteFailure(e)
             emptyList()
         }
     }
@@ -1312,11 +1147,17 @@ class PluginManager @Inject constructor(
     private suspend fun downloadJsScrapers(
         repoId: String,
         manifestUrl: String,
-        scraperInfos: List<ScraperManifestInfo>,
-        startOff: Boolean = false
+        scraperInfos: List<ScraperManifestInfo>
     ) = withContext(Dispatchers.IO) {
         val baseUrl = manifestUrl.substringBeforeLast("/")
+        val manifestScraperIds = scraperInfos.mapTo(HashSet()) { "$repoId:${it.id}" }
         val existingScrapers = dataStore.scrapers.first().toMutableList()
+        val existingRepoScrapers = existingScrapers.filter { it.repositoryId == repoId }
+        val retainedRepoScrapers = existingRepoScrapers.filter { it.id in manifestScraperIds }
+        val repoStateScrapers = retainedRepoScrapers.ifEmpty { existingRepoScrapers }
+        val repoDisabled = repoStateScrapers.any {
+            it.manifestEnabled && !PluginSafety.isVideoEasyScraper(it.id, it.name, it.filename)
+        } && repoStateScrapers.none { it.enabled }
         
         scraperInfos.forEach { info ->
             try {
@@ -1373,7 +1214,7 @@ class PluginManager @Inject constructor(
                 // Create scraper info
                 val scraperId = "$repoId:${info.id}"
                 val existingScraper = existingScrapers.firstOrNull { it.id == scraperId }
-                val defaultEnabled = !startOff && info.enabled &&
+                val defaultEnabled = !repoDisabled && info.enabled &&
                     !PluginSafety.isVideoEasyScraper(
                         scraperId = info.id,
                         scraperName = info.name,
@@ -1407,7 +1248,8 @@ class PluginManager @Inject constructor(
                 Log.e(TAG, "Error downloading scraper ${info.name}: ${e.message}", e)
             }
         }
-        
+
+        pruneScrapersRemovedFromManifest(existingScrapers, repoId, manifestScraperIds)
         dataStore.saveScrapers(existingScrapers)
     }
 
@@ -1418,10 +1260,12 @@ class PluginManager @Inject constructor(
      */
     private suspend fun downloadDexExtensions(
         repoId: String,
-        plugins: List<ExternalPluginEntry>,
-        startOff: Boolean = false
-    ): Int = withContext(Dispatchers.IO) {
+        plugins: List<ExternalPluginEntry>
+    ) = withContext(Dispatchers.IO) {
         val existingScrapers = dataStore.scrapers.first().toMutableList()
+        val existingRepoScrapers = existingScrapers.filter { it.repositoryId == repoId }
+        val repoDisabled = existingRepoScrapers.any { it.manifestEnabled } &&
+            existingRepoScrapers.none { it.enabled }
         val downloadSemaphore = Semaphore(MAX_PARALLEL_DOWNLOADS)
         val newScrapers = java.util.Collections.synchronizedList(mutableListOf<ScraperInfo>())
 
@@ -1454,14 +1298,12 @@ class PluginManager @Inject constructor(
                             version = plugin.version.toString(),
                             filename = plugin.url,
                             supportedTypes = supportedTypes,
-                            enabled = existingScrapers.firstOrNull { it.id == scraperId }?.enabled
-                                ?: (!startOff && defaultExtensionEnabled(plugin.status, plugin.tvTypes)),
+                            enabled = existingScrapers.firstOrNull { it.id == scraperId }?.enabled ?: !repoDisabled,
                             manifestEnabled = plugin.status == 1,
                             logo = plugin.iconUrl,
-                            contentLanguage = listOfNotNull(plugin.language?.trim()?.takeIf { it.isNotEmpty() }),
+                            contentLanguage = emptyList(),
                             formats = null,
-                            type = RepositoryType.EXTERNAL_DEX,
-                            tags = plugin.tvTypes.orEmpty()
+                            type = RepositoryType.EXTERNAL_DEX
                         )
 
                         newScrapers.add(scraper)
@@ -1482,7 +1324,6 @@ class PluginManager @Inject constructor(
         dataStore.saveScrapers(existingScrapers)
 
         Log.d(TAG, "Downloaded ${newScrapers.size}/${plugins.size} extensions for repo $repoId")
-        newScrapers.size
     }
 
     companion object {

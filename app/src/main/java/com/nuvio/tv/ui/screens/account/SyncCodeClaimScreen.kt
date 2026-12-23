@@ -2,8 +2,7 @@
 
 package com.nuvio.tv.ui.screens.account
 
-import com.nuvio.tv.ui.v2.components.arcSurface
-import com.nuvio.tv.ui.v2.components.SurfaceKind
+import com.nuvio.tv.ui.theme.NuvioPrimitives
 import com.nuvio.tv.ui.theme.NuvioTheme
 
 import androidx.activity.compose.BackHandler
@@ -25,6 +24,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
@@ -61,7 +61,10 @@ fun SyncCodeClaimScreen(
         Column(
             modifier = Modifier
                 .fillMaxWidth(0.5f)
-                .arcSurface(SurfaceKind.PANEL, RoundedCornerShape(20.dp), NuvioTheme.colors.BackgroundElevated)
+                .background(
+                    color = NuvioTheme.colors.BackgroundElevated,
+                    shape = RoundedCornerShape(20.dp)
+                )
                 .padding(NuvioTheme.spacing.xxl),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -89,7 +92,7 @@ fun SyncCodeClaimScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(
-                            color = NuvioTheme.colors.Success.copy(alpha = 0.15f),
+                            color = NuvioPrimitives.green700.copy(alpha = 0.15f),
                             shape = RoundedCornerShape(NuvioTheme.radii.md)
                         )
                         .padding(20.dp),
@@ -98,7 +101,7 @@ fun SyncCodeClaimScreen(
                     Text(
                         text = stringResource(R.string.sync_claim_success),
                         style = MaterialTheme.typography.bodyMedium,
-                        color = NuvioTheme.colors.Success,
+                        color = NuvioPrimitives.green300,
                         textAlign = TextAlign.Center,
                         fontWeight = FontWeight.Medium
                     )
@@ -168,7 +171,7 @@ fun SyncCodeClaimScreen(
                     Text(
                         text = uiState.error ?: "",
                         style = MaterialTheme.typography.bodySmall,
-                        color = NuvioTheme.colors.Error
+                        color = Color(0xFFF44336)
                     )
                 }
 

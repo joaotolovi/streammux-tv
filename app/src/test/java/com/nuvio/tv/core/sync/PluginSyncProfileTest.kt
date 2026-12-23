@@ -151,8 +151,7 @@ class PluginSyncProfileTest {
             authManager,
             plugins,
             profileManager,
-            identity,
-            io.mockk.mockk(relaxed = true)
+            identity
         )
         return Harness(plugins, service, activeProfileId, factory, pushedProfiles, pushedRepositoryIds)
     }

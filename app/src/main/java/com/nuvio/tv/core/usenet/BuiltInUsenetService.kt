@@ -84,8 +84,8 @@ class NewznabClient internal constructor(
     storage: NewznabStateStorage,
     /** Counts every request; null in unit tests that do not look. */
     private val stats: UsenetSourceStats? = null,
-    /** The global User-Agent of a request; settings can change it at any time. An indexer's own comes first. */
-    private val agent: () -> String = { USENET_USER_AGENT }
+    /** The global User-Agent of the next request; settings can change it at any time. An indexer's own comes first. */
+    private val agent: () -> String = { NUVIO_USER_AGENT }
 ) {
     @Inject constructor(storage: NewznabStateStorage, settings: UsenetSettings, stats: UsenetSourceStats) :
         this(storage, stats, { settings.settings.value.searchAgent })
@@ -325,7 +325,7 @@ class NewznabClient internal constructor(
 
     private suspend fun get(indexer: UsenetIndexer, url: HttpUrl): IndexerResponse = suspendCancellableCoroutine { continuation ->
         val call = clientFor(indexer).newCall(Request.Builder().url(url).header(USER_AGENT, indexer.searchAgent(agent()))
-            .header("Content-Type", "application/xml").header("Accept", "application/xml").build())
+            .header("Cache-Control", "no-store").build())
         continuation.invokeOnCancellation { call.cancel() }
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
@@ -364,9 +364,6 @@ class NewznabClient internal constructor(
 
 /** Each non-null [groups] value is a complete snapshot of the search results so far. */
 data class BuiltInUsenetResult(val groups: List<AddonStreams>? = null, val failure: String? = null)
-
-/** What a built-in badge tells the viewer, for the list to colour from its theme. */
-enum class UsenetBadgeTone { GOOD, CAUTION, MUTED, PLAIN }
 
 /** How a listed release, and its upload's other episodes, last went. */
 private class ListedOutcome(val failed: Boolean, val played: Boolean, val sibling: SiblingOutcome?)
@@ -433,7 +430,6 @@ class BuiltInUsenetService @Inject constructor(
         val sizeBadges = try { badgeSettings?.settings?.first()?.showFileSizeBadges == true }
             catch (e: CancellationException) { throw e }
             catch (_: Exception) { false }
-        val searchStarted = System.currentTimeMillis()
         coroutineScope {
             // A failed child would cancel this scope; keep lookup failures per indexer.
             // A series' TMDB id and details, asked for once: its metadata and its seasons' episode counts
@@ -533,7 +529,7 @@ class BuiltInUsenetService @Inject constructor(
                     launch {
                         val result = try {
                             val caps = client.capabilities(indexer)
-                            val found = searchIndexer(indexer, request, caps, config.fetchAllowance(indexer),
+                            val found = searchIndexer(indexer, request, caps, config.indexerResults(indexer),
                                 metadata, titleMetadata) { releases -> seriesChecked(indexer, releases,
                                     titleMetadata.takeIf { it.isCompleted }?.await() ?: seriesFacts.get()
                                         ?: metadata.takeIf { it.isCompleted }?.await()) }
@@ -560,7 +556,7 @@ class BuiltInUsenetService @Inject constructor(
                             val outcome = outcomes.getValue(release.nzbUrl)
                             release.toStream(config, series, outcome.failed, outcome.played, pack = series && release.packSeasons.isNotEmpty(),
                                 seasonEpisodes = seasonCounts(), sibling = outcome.sibling, searched = searched,
-                                runtimeMinutes = { runtime }, profile = profile, sizeBadge = sizeBadges, servers = servers, rank = rank, templates = templates)
+                                runtimeMinutes = { runtime }, profile = profile, sizeBadge = sizeBadges, rank = rank, templates = templates)
                         }.groupBy { it.addonGroupName }.map { (name, streams) -> AddonStreams(name, null, streams) }
                         emit(BuiltInUsenetResult(groups = groups))
                     }
@@ -639,7 +635,6 @@ class BuiltInUsenetService @Inject constructor(
             factsLookup?.cancel()
             seasonLookup?.cancel()
         }
-        UsenetPrepareSteps.noteSearch(System.currentTimeMillis() - searchStarted)
     }
 
     /** One search of [indexer] in its statistics; its releases count for it once downloaded or played. */
@@ -762,7 +757,7 @@ class BuiltInUsenetService @Inject constructor(
      */
     private suspend fun namesakes(title: String, id: Int?, season: Int?, episode: Int?): Namesakes? = coroutineScope {
         val found = try {
-            tmdbApi.searchTvNames(BuildConfig.TMDB_API_KEY, title).body()?.results?.filter {
+            tmdbApi.searchTv(BuildConfig.TMDB_API_KEY, title).body()?.results?.filter {
                 it.id != id && (NewznabProtocol.sameName(it.name, title) || NewznabProtocol.sameName(it.originalName, title))
             }
         } catch (e: CancellationException) { throw e }
@@ -843,7 +838,7 @@ class BuiltInUsenetService @Inject constructor(
     private fun UsenetRelease.toStream(config: UsenetSourceConfiguration, series: Boolean, failed: Boolean = false,
         played: Boolean = false, pack: Boolean = false, seasonEpisodes: Map<Int, Int>? = null, sibling: SiblingOutcome? = null,
         searched: Pair<Int, Int>? = null, runtimeMinutes: () -> Int? = { null }, profile: StreamRankingProfile? = null,
-        sizeBadge: Boolean = false, servers: List<String> = config.servers(), rank: Int, templates: DebridSettings?): Stream {
+        sizeBadge: Boolean = false, rank: Int, templates: DebridSettings?): Stream {
         fun gb(bytes: Long) = "%.2f GB".format(Locale.ROOT, bytes / (1024.0 * 1024 * 1024))
         // A pack's size is its seasons', not the episode's that plays: with their episode counts, the
         // size badge shows an episode's share and the details keep the whole size.
@@ -905,7 +900,7 @@ class BuiltInUsenetService @Inject constructor(
                 blurayLabel?.let {
                     StreamBadge(name = it, tagColor = BLURAY_COLOR, textColor = "#FFFFFF", tagStyle = StreamBadge.STYLE_LABEL)
                 }),
-            nzbUrl = nzbUrl, servers = servers,
+            nzbUrl = nzbUrl, servers = config.servers(),
             publishedAt = publishedAt.takeIf { it > 0 },
             usenetSeason = searched?.first, usenetEpisode = searched?.second,
             quality = resolution.takeIf { it > 0 }?.let { "${it}p" }, qualityValue = resolution,
@@ -1072,18 +1067,6 @@ class BuiltInUsenetService @Inject constructor(
                 else R.string.usenet_badge_episode_played) to episode
             }
         }
-
-        /** Null for a badge that is not one of built-in Usenet's own. */
-        fun badgeTone(name: String): UsenetBadgeTone? = when {
-            name == AVAILABLE_LABEL -> UsenetBadgeTone.GOOD
-            name == UNAVAILABLE_LABEL -> UsenetBadgeTone.MUTED
-            name == SEASON_PACK_LABEL || name in BLURAY_LABELS -> UsenetBadgeTone.PLAIN
-            else -> SIBLING_LABEL.matchEntire(name)?.let {
-                if (it.groupValues[2] == "FAILED") UsenetBadgeTone.CAUTION else UsenetBadgeTone.GOOD
-            }
-        }
-
-        private val BLURAY_LABELS = setOf("BLU-RAY", "BLU-RAY ISO", "UHD BLU-RAY", "UHD BLU-RAY ISO")
 
         fun siblingBadge(outcome: SiblingOutcome): StreamBadge =
             StreamBadge(name = "E%02d %s".format(Locale.ROOT, outcome.episode, if (outcome.failed) "FAILED" else "PLAYED"),

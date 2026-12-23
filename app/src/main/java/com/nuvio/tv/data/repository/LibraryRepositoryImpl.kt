@@ -19,7 +19,6 @@ import com.nuvio.tv.core.tracking.localLibraryStatusKey
 import com.nuvio.tv.core.tracking.localLibraryStatusTabs
 import com.nuvio.tv.core.tracking.selectedLocalLibraryStatus
 import com.nuvio.tv.core.tracking.TrackingMembershipMutationException
-import com.nuvio.tv.core.tracking.defaultToggleAdds
 import com.nuvio.tv.core.tracking.dispatchTrackingMembershipChanges
 import com.nuvio.tv.core.tracking.TrackingRefreshIntent
 import com.nuvio.tv.core.tracking.effectiveLibrarySourceMode
@@ -74,7 +73,6 @@ class LibraryRepositoryImpl @Inject constructor(
     private val metaRepository: MetaRepository,
     private val trackingProviders: TrackingLibraryProviderRegistry,
     private val profileManager: ProfileManager,
-    private val genreFill: LibraryGenreFill,
     private val addonEventDispatcher: AddonEventDispatcher,
     private val watchProgressPreferences: WatchProgressPreferences,
     private val watchedItemsPreferences: WatchedItemsPreferences,
@@ -127,7 +125,7 @@ class LibraryRepositoryImpl @Inject constructor(
         .flatMapLatest { mode ->
             val provider = mode.providerId?.let(trackingProviders::provider)
             if (provider != null) {
-                if (provider.providerId == TrackingProviderId.TRAKT) provider.items else genreFill.fill(provider.items)
+                provider.items
             } else {
                 libraryPreferences.libraryItems.map { items ->
                     items.map { saved ->
@@ -181,8 +179,7 @@ class LibraryRepositoryImpl @Inject constructor(
             val provider = mode.providerId?.let(trackingProviders::provider)
             provider?.observeMembershipLookup()
                 ?: libraryPreferences.libraryItems.map { items ->
-                    val keys = items.filter { item -> item.status != TrackingListStatus.DROPPED }
-                        .mapTo(HashSet()) { item -> item.type.lowercase() to item.id }
+                    val keys = items.mapTo(HashSet()) { item -> item.type.lowercase() to item.id }
                     LibraryMembershipLookup { itemId, itemType -> (itemType.lowercase() to itemId) in keys }
                 }
         }
@@ -192,7 +189,7 @@ class LibraryRepositoryImpl @Inject constructor(
             val provider = mode.providerId?.let(trackingProviders::provider)
             if (provider != null) {
                 provider.observeMembership(itemId, itemType)
-                    .map { memberships -> memberships.any(provider::countsAsInLibrary) }
+                    .map { memberships -> memberships.isNotEmpty() }
             } else {
                 libraryPreferences.isInLibrary(itemId = itemId, itemType = itemType)
             }
@@ -231,7 +228,7 @@ class LibraryRepositoryImpl @Inject constructor(
         val provider = sourceMode.first().providerId?.let(trackingProviders::provider)
         if (provider != null) {
             if (item.isServerItem) throw IllegalStateException(appContext.getString(R.string.library_server_title_unsupported))
-            val currentMembership = provider.getDefaultMembershipSnapshot(item).listMembership
+            val currentMembership = provider.getMembershipSnapshot(item).listMembership
             val changes = ListMembershipChanges(
                 provider.toggledDefaultMembership(currentMembership)
             )
@@ -247,7 +244,7 @@ class LibraryRepositoryImpl @Inject constructor(
                 changes = changes,
                 destructiveRemovalConfirmed = provider.providerId in confirmedRemovalProviders
             )
-            return TrackingMembershipApplyResult(added = defaultToggleAdds(currentMembership, changes.desiredMembership))
+            return TrackingMembershipApplyResult()
         }
 
         val profileId = profileManager.activeProfileId.value
@@ -273,7 +270,7 @@ class LibraryRepositoryImpl @Inject constructor(
             }
         }
         triggerRemoteSync(profileId)
-        return TrackingMembershipApplyResult(added = !isInLocal, addedStatus = addedStatus)
+        return TrackingMembershipApplyResult(addedStatus = addedStatus)
     }
 
     private suspend fun initialStatus(item: SavedLibraryItem, profileId: Int): TrackingListStatus =
@@ -281,7 +278,7 @@ class LibraryRepositoryImpl @Inject constructor(
             item = item,
             progress = watchProgressPreferences.observeAllProgress(profileId).first(),
             watched = watchedItemsPreferences.getAllItems(profileId),
-            fullyWatchedSeriesIds = watchedSeriesStateHolder.fullyWatchedSeriesIds.value
+            fullyWatchedSeriesIds = watchedSeriesStateHolder.confirmedSeriesIds.value
         )
 
     override suspend fun getMembershipSnapshot(item: LibraryEntryInput): ListMembershipSnapshot {

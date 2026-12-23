@@ -1,14 +1,13 @@
 package com.nuvio.tv.data.mediaserver
 
-import kotlinx.serialization.EncodeDefault
-import kotlinx.serialization.ExperimentalSerializationApi
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.encodeToJsonElement
 
-@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class SyncedServer(
     val id: String,
@@ -22,9 +21,6 @@ data class SyncedServer(
     val libraries: List<SyncedLibrary> = emptyList(),
     val enabled: Boolean = true,
     @SerialName("use_catalog_metadata") val useCatalogMetadata: Boolean = false,
-    @EncodeDefault(EncodeDefault.Mode.NEVER)
-    @SerialName("display_name") val displayName: String? = null,
-    @EncodeDefault(EncodeDefault.Mode.NEVER)
     @SerialName("import_watch_state") val importWatchState: Boolean? = null
 ) {
     val key: String
@@ -49,11 +45,59 @@ class ServerSyncSnapshot(
     val syncedKeys: Set<String>?
 )
 
+/**
+ * Server types the account backend has refused. One refused entry fails the whole upload, so these are left out for a
+ * while and the other servers keep syncing; they join in by themselves once the backend accepts them.
+ */
+internal class RefusedServerTypes(private val now: () -> Long) {
+    private val refusedAt = ConcurrentHashMap<String, Long>()
+
+    fun isRefused(providerId: String): Boolean {
+        val at = refusedAt[providerId] ?: return false
+        if (now() - at < RETRY_AFTER_MS) return true
+        refusedAt.remove(providerId, at)
+        return false
+    }
+
+    /** Sends [snapshot] without any refused type and returns what the backend accepted. */
+    suspend fun upload(snapshot: ServerSyncSnapshot, send: suspend (ServerSyncSnapshot) -> Unit): ServerSyncSnapshot {
+        var allowed = accepted(snapshot)
+        while (true) {
+            try {
+                send(allowed)
+                return allowed
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                val provider = refusedProvider(error)?.takeIf { id -> allowed.servers.any { it.providerId == id } }
+                    ?: throw error
+                refusedAt[provider] = now()
+                allowed = accepted(allowed)
+            }
+        }
+    }
+
+    private fun accepted(snapshot: ServerSyncSnapshot) = ServerSyncSnapshot(
+        profileId = snapshot.profileId,
+        version = snapshot.version,
+        servers = snapshot.servers.filterNot { isRefused(it.providerId) },
+        pendingPush = snapshot.pendingPush,
+        syncedKeys = snapshot.syncedKeys
+    )
+
+    private fun refusedProvider(error: Throwable): String? =
+        generateSequence(error) { it.cause }
+            .firstNotNullOfOrNull { failure -> failure.message?.let(REFUSED_PROVIDER::find)?.groupValues?.get(1) }
+
+    private companion object {
+        const val RETRY_AFTER_MS = 24 * 60 * 60_000L
+        val REFUSED_PROVIDER = Regex("Unsupported media server provider: ([A-Za-z0-9_-]+)")
+    }
+}
+
 private val syncJson = Json { encodeDefaults = true }
 
 fun List<SyncedServer>.toSyncPayload(): JsonElement = syncJson.encodeToJsonElement(this)
-
-internal fun List<SyncedServer>.withoutDisplayNames(): List<SyncedServer> = map { it.copy(displayName = null) }
 
 fun serverKey(providerId: String, remoteServerId: String, remoteUserId: String): String =
     "$providerId|$remoteServerId|$remoteUserId"
@@ -67,11 +111,7 @@ internal fun mergeSyncedServers(
     val remoteKeys = remote.mapTo(mutableSetOf()) { it.key }
     val kept = remote.map { server ->
         localByKey[server.key]?.let { local ->
-            server.copy(
-                id = local.id,
-                displayName = server.displayName ?: local.displayName,
-                importWatchState = server.importWatchState ?: local.importWatchState
-            )
+            server.copy(id = local.id, importWatchState = server.importWatchState ?: local.importWatchState)
         } ?: server
     }
     val added = local.filter { it.key !in remoteKeys && (syncedKeys == null || it.key !in syncedKeys) }
@@ -90,8 +130,7 @@ internal fun ServerConnection.toSynced(token: String) = SyncedServer(
     libraries = libraries.map { SyncedLibrary(it.id, it.name, it.kind.contentType, it.selected) },
     enabled = enabled,
     useCatalogMetadata = useCatalogMetadata,
-    displayName = displayName,
-    importWatchState = syncedImportWatchState
+    importWatchState = importWatchState
 )
 
 internal fun SyncedServer.toConnection(id: String, credentialRef: String) = ServerConnection(
@@ -110,6 +149,5 @@ internal fun SyncedServer.toConnection(id: String, credentialRef: String) = Serv
     },
     enabled = enabled,
     useCatalogMetadata = useCatalogMetadata,
-    displayName = displayName?.let { serverDisplayName(it, name) ?: "" },
-    syncedImportWatchState = importWatchState
+    importWatchState = importWatchState ?: false
 )

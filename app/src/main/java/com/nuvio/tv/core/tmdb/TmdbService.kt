@@ -22,8 +22,7 @@ private val TMDB_API_KEY = BuildConfig.TMDB_API_KEY
  */
 @Singleton
 class TmdbService @Inject constructor(
-    private val tmdbApi: TmdbApi,
-    private val idStore: TmdbIdStore
+    private val tmdbApi: TmdbApi
 ) {
     // Cache: IMDB ID -> TMDB ID (keyed by "$imdbId:$mediaType")
     private val imdbToTmdbCache = ConcurrentHashMap<String, Int>()
@@ -33,28 +32,9 @@ class TmdbService @Inject constructor(
 
     private val imdbToTmdbInFlight = ConcurrentHashMap<String, CompletableDeferred<Int?>>()
     private val tmdbToImdbInFlight = ConcurrentHashMap<String, CompletableDeferred<String?>>()
-    private val tmdbToTvdbCache = ConcurrentHashMap<Int, Int>()
-    private val tvdbToTmdbCache = ConcurrentHashMap<String, Int>()
     
     // Mutex for thread-safe cache operations
     private val cacheMutex = Mutex()
-
-    @Volatile private var storedIdsLoaded = false
-    private val storedIdsLock = Any()
-
-    /** Fills both caches from the ids kept on disk, once. Call on an IO thread. */
-    private fun loadStoredIds() {
-        if (storedIdsLoaded) return
-        synchronized(storedIdsLock) {
-            if (storedIdsLoaded) return
-            for ((key, imdbId) in idStore.load()) {
-                tmdbToImdbCache.putIfAbsent(key, imdbId)
-                val tmdbId = key.substringBefore(':').toIntOrNull() ?: continue
-                imdbToTmdbCache.putIfAbsent("$imdbId:${key.substringAfter(':')}", tmdbId)
-            }
-            storedIdsLoaded = true
-        }
-    }
     
     /**
      * Convert an IMDB ID to a TMDB ID.
@@ -72,7 +52,6 @@ class TmdbService @Inject constructor(
         
         val normalizedType = normalizeMediaType(mediaType)
         val cacheKey = "$imdbId:$normalizedType"
-        loadStoredIds()
 
         // Check cache first
         imdbToTmdbCache[cacheKey]?.let { cached ->
@@ -122,7 +101,6 @@ class TmdbService @Inject constructor(
                     imdbToTmdbCache[cacheKey] = found.id
                     tmdbToImdbCache["${found.id}:$normalizedType"] = imdbId
                 }
-                idStore.put("${found.id}:$normalizedType", imdbId)
 
                 requestDeferred.complete(found.id)
                  
@@ -145,10 +123,6 @@ class TmdbService @Inject constructor(
         }
     }
     
-    /** The IMDB ID if it is already known, with no request. */
-    fun cachedImdbId(tmdbId: Int, mediaType: String): String? =
-        tmdbToImdbCache["$tmdbId:${normalizeMediaType(mediaType)}"]
-
     /**
      * Convert a TMDB ID to an IMDB ID.
      * 
@@ -159,14 +133,12 @@ class TmdbService @Inject constructor(
     suspend fun tmdbToImdb(tmdbId: Int, mediaType: String): String? = withContext(Dispatchers.IO) {
         val normalizedType = normalizeMediaType(mediaType)
         val cacheKey = "$tmdbId:$normalizedType"
-        loadStoredIds()
 
         // Check cache first
         tmdbToImdbCache[cacheKey]?.let { cached ->
             Log.d(TAG, "Cache hit: TMDB $tmdbId ($normalizedType) -> IMDB $cached")
             return@withContext cached
         }
-        if (idStore.hasNoImdbId(cacheKey)) return@withContext null
         
         val requestKey = cacheKey
         val requestDeferred = CompletableDeferred<String?>()
@@ -203,7 +175,6 @@ class TmdbService @Inject constructor(
                     tmdbToImdbCache[cacheKey] = imdbId
                     imdbToTmdbCache["$imdbId:$normalizedType"] = tmdbId
                 }
-                idStore.put(cacheKey, imdbId)
 
                 requestDeferred.complete(imdbId)
                  
@@ -211,7 +182,6 @@ class TmdbService @Inject constructor(
             }
             
             Log.w(TAG, "No IMDB ID found for TMDB: $tmdbId")
-            idStore.putNoImdbId(cacheKey)
             requestDeferred.complete(null)
             null
             
@@ -224,36 +194,6 @@ class TmdbService @Inject constructor(
             null
         } finally {
             tmdbToImdbInFlight.remove(requestKey, requestDeferred)
-        }
-    }
-
-    /** TheTVDB id of a TMDB series, for media servers that know a show only by its TVDB id. */
-    suspend fun tmdbToTvdb(tmdbId: Int): Int? = withContext(Dispatchers.IO) {
-        tmdbToTvdbCache[tmdbId]?.let { return@withContext it }
-        try {
-            val response = tmdbApi.getTvExternalIds(tmdbId, TMDB_API_KEY)
-            response.body()?.takeIf { response.isSuccessful }?.tvdbId?.takeIf { it > 0 }
-                ?.also { tmdbToTvdbCache[tmdbId] = it }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.w(TAG, "TVDB id lookup failed for TMDB $tmdbId: ${e.message}")
-            null
-        }
-    }
-
-    /** TMDB id of a series a media server knows only by its TheTVDB id. */
-    suspend fun tvdbToTmdb(tvdbId: String): Int? = withContext(Dispatchers.IO) {
-        tvdbToTmdbCache[tvdbId]?.let { return@withContext it }
-        try {
-            val response = tmdbApi.findByExternalId(tvdbId, TMDB_API_KEY, externalSource = "tvdb_id")
-            response.body()?.takeIf { response.isSuccessful }?.tvResults?.firstOrNull()?.id?.takeIf { it > 0 }
-                ?.also { tvdbToTmdbCache[tvdbId] = it }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.w(TAG, "TMDB id lookup failed for TVDB $tvdbId: ${e.message}")
-            null
         }
     }
     
@@ -337,13 +277,6 @@ class TmdbService @Inject constructor(
         tmdbToImdbCache["$tmdbId:$normalizedType"] = imdbId
     }
 
-    /** Looks up the TMDB id this box already knows for an IMDb id, with no network call. */
-    suspend fun knownTmdbIdLookup(): (imdbId: String, mediaType: String) -> Int? = withContext(Dispatchers.IO) {
-        loadStoredIds()
-        val lookup: (String, String) -> Int? = { imdbId, mediaType -> imdbToTmdbCache["$imdbId:${normalizeMediaType(mediaType)}"] }
-        lookup
-    }
-
     /** Returns the cached TMDB ID for an IMDB ID without making any network call. */
     fun cachedTmdbId(imdbId: String): Int? =
         imdbToTmdbCache["$imdbId:movie"] ?: imdbToTmdbCache["$imdbId:tv"]
@@ -367,7 +300,7 @@ class TmdbService @Inject constructor(
                     tmdbApi.getTvDetails(tmdbId, TMDB_API_KEY)
                 val body = response.body() ?: return@runCatching null
                 TmdbImages(
-                    backdropUrl = body.backdropPath?.let { "https://image.tmdb.org/t/p/${TmdbImageSizes.backdrop}$it" },
+                    backdropUrl = body.backdropPath?.let { "https://image.tmdb.org/t/p/w1280$it" },
                     posterUrl = body.posterPath?.let { "https://image.tmdb.org/t/p/w500$it" },
                     runtimeMinutes = body.runtime
                 )

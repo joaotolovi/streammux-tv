@@ -1,7 +1,6 @@
 package com.nuvio.tv.ui.screens.player
 
 import android.util.Log
-import com.nuvio.tv.core.logging.redactLinksForLog
 import androidx.media3.common.C
 import com.nuvio.tv.R
 import com.nuvio.tv.data.local.InternalPlayerEngine
@@ -9,56 +8,29 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-/**
- * A libmpv that never came back from an earlier start blocks every new MPV start until that work finishes closing,
- * so such a start goes to ExoPlayer even with "switch player on error" off. The saved engine choice is left alone.
- * Only the stuck-release path passes [mpvStuck]; every other MPV error follows the setting.
- */
-internal fun startupEngineFailoverPermitted(
-    allowEngineFailover: Boolean,
-    switchOnErrorSetting: Boolean,
-    mpvStuck: Boolean,
-    alreadyTriggered: Boolean
-): Boolean {
-    if (!allowEngineFailover || alreadyTriggered) return false
-    return switchOnErrorSetting || mpvStuck
-}
-
 internal fun PlayerRuntimeController.maybeAutoSwitchInternalPlayerOnStartupError(
     detailedError: String,
-    allowEngineFailover: Boolean,
-    mpvStuck: Boolean = false
+    allowEngineFailover: Boolean
 ): Boolean {
-    if (!startupEngineFailoverPermitted(
-            allowEngineFailover = allowEngineFailover,
-            switchOnErrorSetting = autoSwitchInternalPlayerOnErrorEnabled,
-            mpvStuck = mpvStuck,
-            alreadyTriggered = startupEngineFailoverTriggered
-        )
-    ) return false
+    if (!allowEngineFailover) return false
+    if (!autoSwitchInternalPlayerOnErrorEnabled) return false
+    if (startupEngineFailoverTriggered) return false
     if (!isStartupPhaseForEngineFailover()) return false
 
-    // Automatic engine failover is one-directional. Only
-    // an active MPV session (manual switch, or the MPV/AUTO engine settings)
-    // may fail back to ExoPlayer. ExoPlayer startup failures are handled by
-    // the retry ladders and next-source failover instead of silently dropping
-    // into MPV, which loses this fork's passthrough/DV pipeline behaviour.
-    val mpvActive = currentInternalPlayerEngine == InternalPlayerEngine.MVP_PLAYER ||
-        (currentInternalPlayerEngine == InternalPlayerEngine.AUTO && mpvView != null)
-    if (!mpvActive) return false
-    val targetEngine = InternalPlayerEngine.EXOPLAYER
+    val targetEngine = when (currentInternalPlayerEngine) {
+        InternalPlayerEngine.EXOPLAYER -> InternalPlayerEngine.MVP_PLAYER
+        InternalPlayerEngine.MVP_PLAYER -> InternalPlayerEngine.EXOPLAYER
+        InternalPlayerEngine.AUTO -> if (mpvView != null) InternalPlayerEngine.EXOPLAYER else InternalPlayerEngine.MVP_PLAYER
+    }
+    if (targetEngine == InternalPlayerEngine.MVP_PLAYER && clearKeysNeedExoPlayer) return false
     beginSwitchTraceSession(reason = "startup-failover", targetEngine = targetEngine)
     logSwitchTrace(
         stage = "startup-failover-trigger",
-        message = "allowEngineFailover=$allowEngineFailover mpvStuck=$mpvStuck detailedError=${detailedError.take(220)}"
+        message = "allowEngineFailover=$allowEngineFailover detailedError=${detailedError.take(220)}"
     )
     rememberCurrentTrackPreferenceForEngineSwitch()
-    Log.w(PlayerRuntimeController.TAG, "Startup playback error; auto-switching engine: ${detailedError.redactLinksForLog()}")
+    Log.w(PlayerRuntimeController.TAG, "Startup playback error; auto-switching engine: $detailedError")
     startupEngineFailoverTriggered = true
-    if (_uiState.value.pendingSeekPosition == null && pendingResumeProgress == null) {
-        val resumeAt = mpvFailedStartPositionMs()
-        if (resumeAt > 0L) _uiState.update { it.copy(pendingSeekPosition = resumeAt) }
-    }
 
     val targetEngineLabel = targetEngineLabel(targetEngine)
     val switchMessage = context.getString(R.string.player_engine_switching_message, targetEngineLabel)
@@ -101,7 +73,7 @@ internal fun PlayerRuntimeController.switchToInternalPlayerEngine(
 ) {
     if (currentStreamUrl.isBlank()) return
     if (targetEngine == InternalPlayerEngine.MVP_PLAYER && clearKeysNeedExoPlayer) {
-        Log.i(PlayerRuntimeController.TAG, "Engine switch to libmpv skipped: ClearKey stream is not DASH or MP4")
+        Log.i(PlayerRuntimeController.TAG, "Engine switch to libmpv skipped: ClearKey HLS stream")
         return
     }
 
@@ -253,7 +225,7 @@ private fun PlayerRuntimeController.captureCurrentAudioSelectionForEngineSwitch(
     sourceEngine: InternalPlayerEngine
 ): PlayerRuntimeController.RememberedTrackSelection? {
     val mpvSelected = if (sourceEngine == InternalPlayerEngine.MVP_PLAYER) {
-        mpvView?.latestTrackSnapshot()?.audioTracks?.firstOrNull { it.isSelected }
+        mpvView?.readTrackSnapshot()?.audioTracks?.firstOrNull { it.isSelected }
     } else {
         null
     }
@@ -329,7 +301,7 @@ private fun PlayerRuntimeController.captureCurrentSubtitleSelectionForEngineSwit
         val languageIndexHint: Int?
     )
 
-    val mpvSnapshot = if (sourceEngine == InternalPlayerEngine.MVP_PLAYER) mpvView?.latestTrackSnapshot() else null
+    val mpvSnapshot = if (sourceEngine == InternalPlayerEngine.MVP_PLAYER) mpvView?.readTrackSnapshot() else null
     logSwitchTrace(
         stage = "capture-subtitle-start",
         message = "sourceEngine=$sourceEngine uiSubtitleCount=${state.subtitleTracks.size} " +

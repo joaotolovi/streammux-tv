@@ -1,7 +1,5 @@
 package com.nuvio.tv.ui.components
 
-import coil3.request.transformations
-import com.nuvio.tv.ui.util.RoundedKeepSizeTransformation
 import com.nuvio.tv.ui.theme.NuvioTheme
 
 import androidx.compose.foundation.MarqueeSpacing
@@ -19,6 +17,7 @@ import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,6 +46,7 @@ import coil3.size.Precision
 import com.nuvio.tv.core.network.imageNetworkFetcherFactory
 import com.nuvio.tv.domain.model.StreamBadge
 import okio.Path.Companion.toOkioPath
+import kotlin.math.round
 
 /**
  * Shared badge ImageRequest cache. Badges with the same URL and target decode
@@ -62,10 +62,6 @@ import okio.Path.Companion.toOkioPath
 private val badgeImageRequestCache = HashMap<String, ImageRequest>(32)
 
 private var badgeImageLoader: ImageLoader? = null
-
-internal fun releaseBadgeImageMemory() {
-    badgeImageLoader?.memoryCache?.clear()
-}
 
 private fun getBadgeImageLoader(context: android.content.Context): ImageLoader {
     badgeImageLoader?.let { return it }
@@ -94,8 +90,7 @@ private fun getBadgeImageLoader(context: android.content.Context): ImageLoader {
 }
 
 /** Shared shape instance — all badge chips use the same corner radius. */
-private val BadgeChipRadius = 6.dp
-private val BadgeChipShape = RoundedCornerShape(BadgeChipRadius)
+private val BadgeChipShape = RoundedCornerShape(6.dp)
 
 /** Marquee scroll speed — matches FocusMarqueeText velocity for visual consistency. */
 private val MarqueeVelocity = 45.dp
@@ -105,84 +100,71 @@ fun StreamBadgeChips(
     badges: List<StreamBadge>,
     fileSizeBytes: Long? = null,
     showFileSizeBadge: Boolean = false,
-    decimalFileSize: Boolean = false,
     animate: Boolean = false,
     focused: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val imageBadges = remember(badges) { badges.filter { it.imageURL.isNotBlank() } }
     val labelBadges = remember(badges) {
-        if (!com.nuvio.tv.core.usenet.BuiltInUsenet.available) emptyList()
-        else badges.filter { it.imageURL.isBlank() && it.name.isNotBlank() && it.tagStyle == StreamBadge.STYLE_LABEL }
+        badges.filter { it.imageURL.isBlank() && it.name.isNotBlank() && it.tagStyle == StreamBadge.STYLE_LABEL }
     }
     val sizeBytes = fileSizeBytes.takeIf { showFileSizeBadge }
     if (imageBadges.isEmpty() && labelBadges.isEmpty() && sizeBytes == null) return
 
-    val fade = if (animate) {
+    val chipAlpha = if (animate) {
         val alpha = remember { androidx.compose.animation.core.Animatable(0f) }
         androidx.compose.runtime.LaunchedEffect(Unit) {
             alpha.animateTo(1f, animationSpec = androidx.compose.animation.core.tween(200))
         }
-        alpha
+        alpha.value
     } else {
-        null
+        1f
     }
 
-    Row(
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .then(
-                if (fade != null) Modifier.graphicsLayer {
-                    alpha = fade.value
-                    clip = fade.value < 1f
-                } else Modifier
-            ),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.xs)
+            .clipToBounds()
+            .then(if (focused) Modifier.basicMarquee(iterations = Int.MAX_VALUE, velocity = MarqueeVelocity, spacing = MarqueeSpacing(36.dp)) else Modifier)
+            .then(if (chipAlpha < 1f) Modifier.alpha(chipAlpha) else Modifier),
+        contentAlignment = Alignment.CenterStart
     ) {
-        if (labelBadges.isNotEmpty() || imageBadges.isNotEmpty()) {
-            Box(
-                modifier = Modifier
-                    .weight(1f, fill = false)
-                    .clipToBounds()
-                    .then(if (focused) Modifier.basicMarquee(iterations = MarqueeIterations, velocity = MarqueeVelocity, spacing = MarqueeSpacing(36.dp)) else Modifier),
-                contentAlignment = Alignment.CenterStart
-            ) {
-                Row(
-                    modifier = Modifier.wrapContentWidth(align = Alignment.Start, unbounded = true),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.xs)
-                ) {
-                    labelBadges.forEach { badge ->
-                        StreamLabelBadgeChip(badge = badge)
-                    }
-                    imageBadges.forEach { badge ->
-                        StreamImportedBadgeChip(badge = badge)
-                    }
-                }
+        Row(
+            modifier = Modifier.wrapContentWidth(align = Alignment.Start, unbounded = true),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.xs)
+        ) {
+            labelBadges.forEach { badge ->
+                StreamLabelBadgeChip(badge = badge)
             }
-        }
-        if (sizeBytes != null) {
-            StreamFileSizeBadge(bytes = sizeBytes, decimal = decimalFileSize)
+            imageBadges.forEach { badge ->
+                StreamImportedBadgeChip(badge = badge)
+            }
+            if (sizeBytes != null) {
+                StreamFileSizeBadge(bytes = sizeBytes)
+            }
         }
     }
 }
 
 @Composable
-internal fun StreamFileSizeBadge(bytes: Long, sourceLine: Boolean = false, decimal: Boolean = false) {
+private fun StreamFileSizeBadge(bytes: Long) {
     val gbTemplate = stringResource(R.string.unit_size_gb)
     val mbTemplate = stringResource(R.string.unit_size_mb)
-    val label = remember(bytes, decimal, gbTemplate, mbTemplate) {
-        val (number, inGb) = fileSizeBadgeNumber(bytes, decimal)
-        (if (inGb) gbTemplate else mbTemplate).format(number)
-    }
-    if (sourceLine) {
-        SourceMetadataChip(stringResource(R.string.streams_size, label))
-        return
+    val label = remember(bytes, gbTemplate, mbTemplate) {
+        val gib = bytes.toDouble() / (1024.0 * 1024.0 * 1024.0)
+        if (gib >= 1.0) {
+            val roundedGiB = round(gib * 10.0) / 10.0
+            gbTemplate.format(roundedGiB.toString())
+        } else {
+            val mib = bytes.toDouble() / (1024.0 * 1024.0)
+            mbTemplate.format(round(mib).toInt().toString())
+        }
     }
     Box(
         modifier = Modifier
             .height(20.dp)
+            .clip(BadgeChipShape)
             .background(Color(0xFF0A0C0C), BadgeChipShape)
             .border(NuvioTheme.spacing.hairline, Color(0xFF0A0C0C), BadgeChipShape)
             .padding(horizontal = 6.dp),
@@ -199,19 +181,9 @@ internal fun StreamFileSizeBadge(bytes: Long, sourceLine: Boolean = false, decim
 /** A source's own badge: its name on its colour, shaped as the file size badge. */
 @Composable
 private fun StreamLabelBadgeChip(badge: StreamBadge) {
-    // Built-in Usenet's own badges sit on the file size badge's chip and take their meaning from the
-    // theme; a badge from an imported set keeps the colours its set gave it.
-    val tone = remember(badge.name) { com.nuvio.tv.core.usenet.BuiltInUsenetService.badgeTone(badge.name) }
-    val sizeChip = Color(0xFF0A0C0C)
-    val background = if (tone != null) sizeChip else remember(badge.tagColor) { badge.tagColor.toBadgeColorOrNull() ?: sizeChip }
-    val text = when (tone) {
-        com.nuvio.tv.core.usenet.UsenetBadgeTone.GOOD -> NuvioTheme.colors.Success
-        com.nuvio.tv.core.usenet.UsenetBadgeTone.CAUTION -> NuvioTheme.colors.Warning
-        com.nuvio.tv.core.usenet.UsenetBadgeTone.MUTED -> NuvioTheme.colors.TextSecondary
-        com.nuvio.tv.core.usenet.UsenetBadgeTone.PLAIN -> Color.White
-        null -> remember(badge.textColor) { badge.textColor.toBadgeColorOrNull() ?: Color.White }
-    }
-    val border = if (tone != null) sizeChip else remember(badge.borderColor) { badge.borderColor.toBadgeColorOrNull() ?: background }
+    val background = remember(badge.tagColor) { badge.tagColor.toBadgeColorOrNull() ?: Color(0xFF0A0C0C) }
+    val text = remember(badge.textColor) { badge.textColor.toBadgeColorOrNull() ?: Color.White }
+    val border = remember(badge.borderColor) { badge.borderColor.toBadgeColorOrNull() ?: background }
     val label = com.nuvio.tv.core.usenet.BuiltInUsenetService.badgeText(badge.name)?.let { (id, episode) ->
         if (episode != null) stringResource(id, episode) else stringResource(id)
     } ?: badge.name
@@ -256,16 +228,12 @@ internal fun StreamImportedBadgeChip(badge: StreamBadge, crossfade: Boolean = fa
     // This avoids creating a new Builder + intermediate strings per badge per
     // recomposition and ensures Coil's internal equality checks hit the same
     // object reference — preventing redundant decode dispatches.
-    // Round the picture once when it is decoded (the bitmap is drawn at half size, so twice the chip radius)
-    // instead of clipping every badge on every frame of a scrolling list.
-    val cornerPx = remember(density) { with(density) { BadgeChipRadius.toPx() } * 2 }
-    val cacheKey = "${badge.imageURL}_${decodeWidth}x${decodeHeight}_r"
+    val cacheKey = "${badge.imageURL}_${decodeWidth}x${decodeHeight}"
     val imageRequest = remember(cacheKey) {
         badgeImageRequestCache.getOrPut(cacheKey) {
             ImageRequest.Builder(context)
                 .data(badge.imageURL)
                 .size(width = decodeWidth, height = decodeHeight)
-                .transformations(RoundedKeepSizeTransformation(cornerPx))
                 .memoryCacheKey(cacheKey)
                 .diskCacheKey(badge.imageURL)
                 .memoryCachePolicy(CachePolicy.ENABLED)
@@ -290,7 +258,8 @@ internal fun StreamImportedBadgeChip(badge: StreamBadge, crossfade: Boolean = fa
             contentDescription = badge.name,
             modifier = Modifier
                 .height(NuvioTheme.spacing.lg)
-                .widthIn(min = 34.dp, max = 92.dp),
+                .widthIn(min = 34.dp, max = 92.dp)
+                .clip(BadgeChipShape),
             contentScale = ContentScale.Fit
         )
     }

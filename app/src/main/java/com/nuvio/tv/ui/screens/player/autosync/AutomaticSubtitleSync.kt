@@ -1,12 +1,9 @@
 package com.nuvio.tv.ui.screens.player.autosync
 
 import android.os.SystemClock
-import android.util.Log
 import androidx.media3.common.C
-import com.nuvio.tv.core.player.SubtitleEpisode
-import com.nuvio.tv.ui.screens.player.SubtitleSdh
 import com.nuvio.tv.ui.screens.player.BdavAutoSyncSources
-import com.nuvio.tv.ui.screens.player.PlayerRuntimeController
+import com.nuvio.tv.core.player.SubtitleEpisode
 import com.nuvio.tv.ui.screens.player.SubtitleSyncCue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
@@ -67,8 +64,6 @@ internal object AutomaticSubtitleSync {
     private const val FALLBACK_CANDIDATE_WAIT_MS = 10_000L
 
     private const val MIN_FULL_DIALOGUE_CUES = 8
-    private const val SPARSE_TARGET_REFERENCE_RATIO = 4
-    private const val FORCED_FALLBACK_MIN_GAIN_MS = 20.0
     private const val MIN_FULL_DIALOGUE_CLASSIFICATION_SPAN_MS = 30_000L
     private const val MIN_FULL_DIALOGUE_DENSITY_PER_MINUTE = 2.0
     private const val MIN_LOW_DENSITY_DIALOGUE_CUES = 20
@@ -134,12 +129,6 @@ internal object AutomaticSubtitleSync {
         val forcedFallbackTracks: List<ReferenceTrack>,
         val activityCache: MutableMap<String, AutoSyncTimelineRetimer.PreparedActivity?>,
     )
-
-    /** Subtitle texts and prepared references are only worth keeping while a player is open. */
-    internal fun trimAfterPlayback() {
-        synchronized(parsedSubtitleCacheLock) { parsedSubtitleCache.clear() }
-        synchronized(preparedIndexedRefLock) { preparedIndexedRefCache.clear() }
-    }
 
     internal suspend fun warmIndexedReferences(indexedTimeline: IndexedEmbeddedTimeline) {
         if (indexedTimeline.tracks.isEmpty()) return
@@ -473,11 +462,6 @@ internal object AutomaticSubtitleSync {
                 withTimeoutOrNull(FALLBACK_CANDIDATE_POLL_MS) { indexedTimelineDeferred.await() }
             }
             val indexedTimeline = indexedTimelineDeferred.await()
-            Log.d(
-                PlayerRuntimeController.TAG,
-                "AUTO_SYNC_V2 index source=${indexedTimeline?.source ?: "unavailable"} " +
-                    "tracks=${indexedTimeline?.tracks?.size ?: 0} ms=${indexedTimeline?.loadMs ?: -1}",
-            )
             var selectedResolved = preloadedSelectedResolved || selectedSubtitleDeferred.isCompleted
             var selected =
                 when {
@@ -663,29 +647,26 @@ internal object AutomaticSubtitleSync {
                     forcedFallbackTracks = preparedIndexed.forcedFallbackTracks
                     referenceActivityCache = preparedIndexed.activityCache
                     usedIndexedReferences = true
-                    EmbeddedSubtitleRecording.stop(sourceKey)
                 }
             }
 
             if (referenceTracks.isEmpty() && allowLiveReference) {
                 val useSparseLiveReference =
                     indexedTimeline?.source == "matroska-cues-no-subtitle-entries"
-                val liveSelection = withContext(autoSyncDispatcher) {
-                    awaitNearCompleteLiveReferences(
-                        sourceKey = sourceKey,
-                        preferredLanguage = preferredLanguage,
-                        target = seedTarget,
-                        waitMs = when {
-                            useSparseLiveReference -> SPARSE_LIVE_REFERENCE_WAIT_MS
-                            indexedTimeline?.skipLiveFallbackWait == true -> 0L
-                            // A Blu-ray clip has no subtitle index: its embedded lines never make a
-                            // near-complete reference, so the audio fallback starts at once.
-                            BdavAutoSyncSources.contains(sourceKey) -> 0L
-                            else -> LIVE_REFERENCE_WAIT_MS
-                        },
-                        allowSparseLiveReference = useSparseLiveReference,
-                    )
-                }
+                val liveSelection = awaitNearCompleteLiveReferences(
+                    sourceKey = sourceKey,
+                    preferredLanguage = preferredLanguage,
+                    target = seedTarget,
+                    waitMs = when {
+                        useSparseLiveReference -> SPARSE_LIVE_REFERENCE_WAIT_MS
+                        indexedTimeline?.skipLiveFallbackWait == true -> 0L
+                        // A Blu-ray clip has no subtitle index: its embedded lines never make a
+                        // near-complete reference, so the audio fallback starts at once.
+                        BdavAutoSyncSources.contains(sourceKey) -> 0L
+                        else -> LIVE_REFERENCE_WAIT_MS
+                    },
+                    allowSparseLiveReference = useSparseLiveReference,
+                )
                 referenceTracks = liveSelection.primary
                 forcedFallbackTracks = liveSelection.forcedFallback
             }
@@ -1446,24 +1427,13 @@ internal object AutomaticSubtitleSync {
 
             var winningFamily = bestFamily
             var winningMatch = bestMatch
-            val primaryFamily = bestFamily
-            val primaryMatch = bestMatch
-            val primaryConfident = primaryFamily != null && primaryMatch != null && primaryMatch.timeline.confident
-            // A forced subtitle against a full dialogue track can lock slightly off; a forced track in the
-            // file may fit it exactly, so it is tried too and kept only when it is clearly tighter.
-            val sparseAgainstFullReference = primaryConfident &&
-                primaryFamily.representative.cues.size * SPARSE_TARGET_REFERENCE_RATIO <= primaryMatch.track.cues.size
-            if ((!primaryConfident || sparseAgainstFullReference) && forcedFallbackTracks.isNotEmpty()) {
+            if (
+                (winningFamily == null || winningMatch == null || !winningMatch.timeline.confident) &&
+                forcedFallbackTracks.isNotEmpty()
+            ) {
                 evaluateForcedReferenceFallback()?.let { fallback ->
-                    val tighter = !primaryConfident || (
-                        fallback.second.timeline.confident &&
-                            fallback.second.timeline.medianGroupResidualMs + FORCED_FALLBACK_MIN_GAIN_MS <
-                            primaryMatch.timeline.medianGroupResidualMs
-                        )
-                    if (tighter) {
-                        winningFamily = fallback.first
-                        winningMatch = fallback.second
-                    }
+                    winningFamily = fallback.first
+                    winningMatch = fallback.second
                 }
             }
             if (winningFamily == null || winningMatch == null || !winningMatch.timeline.confident) {
@@ -1504,7 +1474,7 @@ internal object AutomaticSubtitleSync {
                 onAnalysisOutcome?.invoke(AutoSyncAnalysisOutcome.INCONCLUSIVE)
                 return@supervisorScope null
             }
-            if (onProposal != null && winningMatch !== bestMatch) {
+            if (onProposal != null && winningFamily !== bestFamily) {
                 // Emit forced-fallback proposal if it wasn't emitted during the primary loop.
                 onProposal.invoke(finalProposal)
             }
@@ -1567,7 +1537,11 @@ internal object AutomaticSubtitleSync {
         // shortcut whenever local starts contradict or leave a loose median residual.
         val looseDelay = checked.alignmentSource == "delay-only-validated" &&
             checked.medianGroupResidualMs > 175.0
-        if ((!checked.confident || looseDelay) && timeline.confident && !track.sampled) {
+        // An affine result vetoed by the weak-window check already ran full DP
+        // and retried nearby standard scales. Disabling delay-only cannot refine it.
+        val rejectedAffine = timeline.alignmentSource == "activity-correlation" &&
+            checked.rejectReason == AutoSyncLocalAlignment.WEAK_CUT_REJECTION
+        if ((!checked.confident || looseDelay) && timeline.confident && !track.sampled && !rejectedAffine) {
             buildTimelineRetimeResult(
                 track, target, preparedReference, targetActivity,
                 delayOnlyEvidence = preflightEvidence,
@@ -2235,7 +2209,14 @@ internal object AutomaticSubtitleSync {
     }
 
     internal fun isSdhReferenceTrack(track: ReferenceTrack): Boolean {
-        return SubtitleSdh.isBuiltIn(track.roleFlags, track.label)
+        if ((track.roleFlags and C.ROLE_FLAG_DESCRIBES_MUSIC_AND_SOUND) != 0) return true
+        val label = track.label.orEmpty().lowercase()
+        return label.contains("sdh") ||
+            label.contains("shd") ||
+            label.contains("hoh") ||
+            label.contains("hearing impaired") ||
+            label.contains("hearing-impaired") ||
+            label.contains("closed caption")
     }
 
     private fun isDialogueLikeReferenceCue(cue: SubtitleSyncCue): Boolean {
@@ -2581,8 +2562,6 @@ internal object EmbeddedSubtitleCueStore {
     private const val SEEK_DEDUP_WINDOW_MS = 1_500L
     private const val SEEK_TARGET_TOLERANCE_MS = 1_000L
     private const val MAX_RETAINED_GENERATIONS = 6
-    // The stream playing and one prepared ahead of it.
-    private const val MAX_SOURCES = 2
 
     private data class Track(
         var language: String?,
@@ -2610,18 +2589,11 @@ internal object EmbeddedSubtitleCueStore {
         var generation = 0L
         synchronized(lock) {
             generation = (generations[sourceKey] ?: 0L) + 1L
-            sources.remove(sourceKey)
             sources[sourceKey] = linkedMapOf()
             retainedGenerations.remove(sourceKey)
             generations[sourceKey] = generation
             lastSeekTargetMs.remove(sourceKey)
             lastSeekWallMs.remove(sourceKey)
-            sources.keys.take((sources.size - MAX_SOURCES).coerceAtLeast(0)).forEach { staleKey ->
-                sources.remove(staleKey)
-                retainedGenerations.remove(staleKey)
-                lastSeekTargetMs.remove(staleKey)
-                lastSeekWallMs.remove(staleKey)
-            }
         }
 
     }

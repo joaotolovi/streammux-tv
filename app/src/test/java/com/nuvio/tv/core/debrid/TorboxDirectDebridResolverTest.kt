@@ -5,7 +5,6 @@ import com.nuvio.tv.data.remote.api.TorboxApi
 import com.nuvio.tv.data.remote.dto.TorboxCloudItemDto
 import com.nuvio.tv.data.remote.dto.TorboxCachedItemDto
 import com.nuvio.tv.data.remote.dto.TorboxCheckCachedRequestDto
-import com.nuvio.tv.data.remote.dto.TorboxControlTorrentRequestDto
 import com.nuvio.tv.data.remote.dto.TorboxCreateTorrentDataDto
 import com.nuvio.tv.data.remote.dto.TorboxDeviceAuthorizationDto
 import com.nuvio.tv.data.remote.dto.TorboxDeviceTokenDto
@@ -19,9 +18,6 @@ import com.nuvio.tv.domain.model.StreamClientResolve
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.advanceTimeBy
-import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody
@@ -114,192 +110,7 @@ class TorboxDirectDebridResolverTest {
         val result = resolver(api).resolve(pmrStream(), season = 1, episode = 2)
 
         assertTrue(result is DirectDebridResolveResult.Stale)
-        assertEquals(1, api.torrentCalls)
         assertEquals(0, api.requestCalls)
-    }
-
-    @Test
-    fun `a just added title with no files yet is asked again`() = runTest {
-        val ready = Response.success(
-            TorboxEnvelopeDto(
-                success = true,
-                data = TorboxTorrentDataDto(id = 44, files = listOf(TorboxTorrentFileDto(id = 7, name = "right.mkv", size = 20)))
-            )
-        )
-        val notReady = Response.success(TorboxEnvelopeDto(success = true, data = TorboxTorrentDataDto(id = 44, files = emptyList())))
-        val api = FakeTorboxApi(
-            createResponse = Response.success(TorboxEnvelopeDto(success = true, data = TorboxCreateTorrentDataDto(torrentId = 44))),
-            torrentResponse = ready,
-            linkResponse = Response.success(TorboxEnvelopeDto(success = true, data = "https://cdn.example/right.mkv")),
-            torrentSequence = listOf(notReady)
-        )
-
-        val result = resolver(api).resolve(stream(fileIdx = 7), season = null, episode = null)
-
-        assertTrue(result is DirectDebridResolveResult.Success)
-        assertEquals(1, api.createCalls)
-        assertEquals(2, api.torrentCalls)
-        assertEquals(1, api.requestCalls)
-    }
-
-    @Test
-    fun `a link that is not ready yet is asked for again`() = runTest {
-        val api = cachedApi(
-            files = listOf(TorboxTorrentFileDto(id = 7, name = "right.mkv", size = 20)),
-            linkSequence = listOf(
-                Response.success(TorboxEnvelopeDto(success = true, data = null)),
-                Response.success(TorboxEnvelopeDto(success = true, data = ""))
-            )
-        )
-
-        val result = resolver(api).resolve(stream(fileIdx = 7), season = null, episode = null)
-
-        assertTrue(result is DirectDebridResolveResult.Success)
-        assertEquals(1, api.torrentCalls)
-        assertEquals(3, api.requestCalls)
-    }
-
-    @Test
-    fun `a refused link answer is not retried`() = runTest {
-        val api = cachedApi(
-            files = listOf(TorboxTorrentFileDto(id = 7, name = "right.mkv", size = 20)),
-            linkSequence = listOf(Response.success(TorboxEnvelopeDto(success = false, data = null, error = "BAD_TOKEN")))
-        )
-
-        val result = resolver(api).resolve(stream(fileIdx = 7), season = null, episode = null)
-
-        assertTrue(result is DirectDebridResolveResult.Stale)
-        assertEquals(1, api.requestCalls)
-    }
-
-    @Test
-    fun `a refused file list is not retried`() = runTest {
-        val api = FakeTorboxApi(
-            createResponse = Response.success(TorboxEnvelopeDto(success = true, data = TorboxCreateTorrentDataDto(torrentId = 44))),
-            torrentResponse = Response.success(TorboxEnvelopeDto(success = false, data = null, error = "ACTIVE_LIMIT"))
-        )
-
-        val result = resolver(api).resolve(stream(fileIdx = 7), season = null, episode = null)
-
-        assertTrue(result is DirectDebridResolveResult.Stale)
-        assertEquals(1, api.torrentCalls)
-        assertEquals(0, api.requestCalls)
-    }
-
-    @Test
-    fun `the file list and the link share one retry budget`() = runTest {
-        val notReady = Response.success(TorboxEnvelopeDto(success = true, data = TorboxTorrentDataDto(id = 44, files = emptyList())))
-        val blank = Response.success(TorboxEnvelopeDto(success = true, data = ""))
-        val api = FakeTorboxApi(
-            createResponse = Response.success(TorboxEnvelopeDto(success = true, data = TorboxCreateTorrentDataDto(torrentId = 44))),
-            torrentResponse = Response.success(
-                TorboxEnvelopeDto(success = true, data = TorboxTorrentDataDto(id = 44, files = listOf(TorboxTorrentFileDto(id = 7, name = "right.mkv", size = 20))))
-            ),
-            linkResponse = Response.success(TorboxEnvelopeDto(success = true, data = "https://cdn.example/right.mkv")),
-            torrentSequence = listOf(notReady),
-            linkSequence = listOf(blank, blank)
-        )
-
-        val result = resolver(api).resolve(stream(fileIdx = 7), season = null, episode = null)
-
-        assertTrue(result is DirectDebridResolveResult.Stale)
-        assertEquals(2, api.torrentCalls)
-        assertEquals(2, api.requestCalls)
-    }
-
-    @Test
-    fun `a limit answer for the link is not retried`() = runTest {
-        val api = cachedApi(
-            files = listOf(TorboxTorrentFileDto(id = 7, name = "right.mkv", size = 20)),
-            linkSequence = listOf(Response.success(TorboxEnvelopeDto(success = false, data = null, error = "ACTIVE_LIMIT")))
-        )
-
-        val result = resolver(api).resolve(stream(fileIdx = 7), season = null, episode = null)
-
-        assertTrue(result is DirectDebridResolveResult.Stale)
-        assertEquals(1, api.requestCalls)
-    }
-
-    @Test
-    fun `a not found link is not retried`() = runTest {
-        val api = cachedApi(
-            files = listOf(TorboxTorrentFileDto(id = 7, name = "right.mkv", size = 20)),
-            linkSequence = listOf(Response.error(404, """{"success":false}""".toResponseBody("application/json".toMediaType())))
-        )
-
-        val result = resolver(api).resolve(stream(fileIdx = 7), season = null, episode = null)
-
-        assertTrue(result is DirectDebridResolveResult.Stale)
-        assertEquals(1, api.requestCalls)
-    }
-
-    @Test
-    fun `a busy answer on a retry ends as busy`() = runTest {
-        val api = cachedApi(
-            files = listOf(TorboxTorrentFileDto(id = 7, name = "right.mkv", size = 20)),
-            linkSequence = listOf(
-                Response.success(TorboxEnvelopeDto(success = true, data = "")),
-                Response.error(429, "".toResponseBody("text/plain".toMediaType()))
-            )
-        )
-
-        val result = resolver(api).resolve(stream(fileIdx = 7), season = null, episode = null)
-
-        assertTrue(result is DirectDebridResolveResult.Busy)
-        assertEquals(2, api.requestCalls)
-    }
-
-    @Test
-    fun `a cancelled resolve asks nothing more while it waits`() = runTest {
-        val api = FakeTorboxApi(
-            createResponse = Response.success(TorboxEnvelopeDto(success = true, data = TorboxCreateTorrentDataDto(torrentId = 44)))
-        )
-
-        val job = launch { resolver(api).resolve(stream(fileIdx = 7), season = null, episode = null) }
-        advanceTimeBy(NotReadyRetry.DELAY_MS / 2)
-        job.cancel()
-        advanceUntilIdle()
-
-        assertEquals(1, api.torrentCalls)
-    }
-
-    @Test
-    fun `a title that never gets files ends as stale after three tries`() = runTest {
-        val api = FakeTorboxApi(
-            createResponse = Response.success(TorboxEnvelopeDto(success = true, data = TorboxCreateTorrentDataDto(torrentId = 44)))
-        )
-
-        val result = resolver(api).resolve(stream(fileIdx = 7), season = null, episode = null)
-
-        assertTrue(result is DirectDebridResolveResult.Stale)
-        assertEquals(3, api.torrentCalls)
-        assertEquals(0, api.requestCalls)
-    }
-
-    @Test
-    fun `a busy answer for the link is not retried`() = runTest {
-        val api = cachedApi(
-            files = listOf(TorboxTorrentFileDto(id = 7, name = "right.mkv", size = 20)),
-            linkSequence = listOf(Response.error(429, "".toResponseBody("text/plain".toMediaType())))
-        )
-
-        val result = resolver(api).resolve(stream(fileIdx = 7), season = null, episode = null)
-
-        assertTrue(result is DirectDebridResolveResult.Busy)
-        assertEquals(1, api.requestCalls)
-    }
-
-    @Test
-    fun `a refused link is not retried`() = runTest {
-        val api = cachedApi(
-            files = listOf(TorboxTorrentFileDto(id = 7, name = "right.mkv", size = 20)),
-            linkSequence = listOf(Response.error(403, "".toResponseBody("text/plain".toMediaType())))
-        )
-
-        val result = resolver(api).resolve(stream(fileIdx = 7), season = null, episode = null)
-
-        assertTrue(result is DirectDebridResolveResult.Stale)
-        assertEquals(1, api.requestCalls)
     }
 
     @Test
@@ -312,11 +123,11 @@ class TorboxDirectDebridResolverTest {
         assertTrue(hasCheckCached)
     }
 
-    private val pmrFilename = "Example of a Show - S01E02 (BD 1080p x265 Opus) [Dual Audio] [PMR].mkv"
+    private val pmrFilename = "Sentenced to Be a Hero - S01E02 (BD 1080p x265 Opus) [Dual Audio] [PMR].mkv"
     private val pmrFiles = listOf(
         TorboxTorrentFileDto(
             id = 3,
-            name = "Example of a Show - S01E01 (BD 1080p x265 Opus) [Dual Audio] [PMR].mkv",
+            name = "Sentenced to Be a Hero - S01E01 (BD 1080p x265 Opus) [Dual Audio] [PMR].mkv",
             size = 12_359_794_201L,
         ),
         TorboxTorrentFileDto(id = 4, name = pmrFilename, size = 4_817_912_734L),
@@ -326,9 +137,9 @@ class TorboxDirectDebridResolverTest {
         val stream = stream(fileIdx = 1)
         return stream.copy(
             clientResolve = stream.clientResolve?.copy(
-                infoHash = "1111111111111111111111111111111111111111",
-                magnetUri = "magnet:?xt=urn:btih:1111111111111111111111111111111111111111",
-                torrentName = "[PMR] Example of a Show Season 1\n$pmrFilename\nDubbed / Dual Audio",
+                infoHash = "439733a4816b34543c33f010c98b098aa916dca2",
+                magnetUri = "magnet:?xt=urn:btih:439733a4816b34543c33f010c98b098aa916dca2",
+                torrentName = "[PMR] Sentenced to Be a Hero Season 1\n$pmrFilename\nDubbed / Dual Audio",
                 filename = pmrFilename,
                 mediaType = "series",
                 season = 1,
@@ -337,10 +148,7 @@ class TorboxDirectDebridResolverTest {
         )
     }
 
-    private fun cachedApi(
-        files: List<TorboxTorrentFileDto>,
-        linkSequence: List<Response<TorboxEnvelopeDto<String>>> = emptyList()
-    ) = FakeTorboxApi(
+    private fun cachedApi(files: List<TorboxTorrentFileDto>) = FakeTorboxApi(
         createResponse = Response.success(
             TorboxEnvelopeDto(success = true, data = TorboxCreateTorrentDataDto(torrentId = 44))
         ),
@@ -350,7 +158,6 @@ class TorboxDirectDebridResolverTest {
         linkResponse = Response.success(
             TorboxEnvelopeDto(success = true, data = "https://cdn.example/episode-two.mkv")
         ),
-        linkSequence = linkSequence,
     )
 
     private fun resolver(api: TorboxApi): TorboxDirectDebridResolver {
@@ -408,9 +215,7 @@ class TorboxDirectDebridResolverTest {
         ),
         private val linkResponse: Response<TorboxEnvelopeDto<String>> = Response.success(
             TorboxEnvelopeDto(success = true, data = "")
-        ),
-        private val torrentSequence: List<Response<TorboxEnvelopeDto<TorboxTorrentDataDto>>> = emptyList(),
-        private val linkSequence: List<Response<TorboxEnvelopeDto<String>>> = emptyList()
+        )
     ) : TorboxApi {
         var createCalls = 0
         var torrentCalls = 0
@@ -455,20 +260,13 @@ class TorboxDirectDebridResolverTest {
             return createResponse
         }
 
-        override suspend fun controlTorrent(
-            authorization: String,
-            body: TorboxControlTorrentRequestDto
-        ): Response<TorboxEnvelopeDto<Any>> {
-            throw AssertionError("the resolver never removes anything")
-        }
-
         override suspend fun getTorrent(
             authorization: String,
             id: Int,
             bypassCache: Boolean
         ): Response<TorboxEnvelopeDto<TorboxTorrentDataDto>> {
             torrentCalls++
-            return torrentSequence.getOrNull(torrentCalls - 1) ?: torrentResponse
+            return torrentResponse
         }
 
         override suspend fun requestDownloadLink(
@@ -482,22 +280,13 @@ class TorboxDirectDebridResolverTest {
         ): Response<TorboxEnvelopeDto<String>> {
             requestCalls++
             lastFileId = fileId
-            return linkSequence.getOrNull(requestCalls - 1) ?: linkResponse
+            return linkResponse
         }
 
         override suspend fun listCloudTorrents(
             authorization: String
         ): Response<TorboxEnvelopeDto<List<TorboxCloudItemDto>>> {
             return Response.success(TorboxEnvelopeDto(success = true, data = emptyList()))
-        }
-
-        override suspend fun listTorrents(
-            authorization: String,
-            bypassCache: Boolean,
-            offset: Int,
-            limit: Int
-        ): Response<TorboxEnvelopeDto<List<TorboxCloudItemDto>>> {
-            throw AssertionError("the resolver never reads the whole list")
         }
 
         override suspend fun listCloudUsenet(

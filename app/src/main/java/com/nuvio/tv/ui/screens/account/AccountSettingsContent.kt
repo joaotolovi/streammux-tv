@@ -2,16 +2,8 @@
 
 package com.nuvio.tv.ui.screens.account
 
-import com.nuvio.tv.ui.v2.components.arcDrawsControl
-import com.nuvio.tv.ui.v2.components.arcControlOwn
-import com.nuvio.tv.ui.v2.components.arcControlOrOwn
-import com.nuvio.tv.ui.v2.components.arcControlFocusFill
-import com.nuvio.tv.ui.v2.components.arcControlFocusContent
-import com.nuvio.tv.ui.v2.components.arcInset
 import com.nuvio.tv.ui.theme.NuvioPrimitives
 import com.nuvio.tv.ui.theme.NuvioTheme
-import com.nuvio.tv.ui.screens.settings.isV2Settings
-import com.nuvio.tv.ui.screens.settings.settingsItemColor
 import com.nuvio.tv.ui.util.contentTextDirection
 
 import androidx.compose.foundation.BorderStroke
@@ -84,8 +76,7 @@ fun AccountSettingsContent(
     }
 
     LazyColumn(
-        modifier = if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null)
-            Modifier.fillMaxWidth() else Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = NuvioTheme.spacing.sm),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
@@ -146,14 +137,14 @@ private fun SignedInAccountSettingsContent(
     var showSignOutConfirmation by remember { mutableStateOf(false) }
 
     Column(
-        modifier = if (isV2Settings()) Modifier.fillMaxWidth() else Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         LazyColumn(
             state = listState,
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f, fill = !isV2Settings()),
+                .weight(1f),
             contentPadding = PaddingValues(bottom = NuvioTheme.spacing.xs),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
@@ -211,7 +202,10 @@ private fun SyncOverviewCard(overview: SyncOverview) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .arcInset(RoundedCornerShape(NuvioTheme.radii.sm), settingsItemColor(NuvioTheme.colors.BackgroundCard))
+            .background(
+                color = NuvioTheme.colors.BackgroundCard,
+                shape = RoundedCornerShape(NuvioTheme.radii.sm)
+            )
             .padding(10.dp)
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -219,7 +213,10 @@ private fun SyncOverviewCard(overview: SyncOverview) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .arcInset(RoundedCornerShape(6.dp), settingsItemColor(NuvioTheme.colors.BackgroundElevated))
+                    .background(
+                        color = NuvioTheme.colors.BackgroundElevated,
+                        shape = RoundedCornerShape(6.dp)
+                    )
                     .padding(horizontal = NuvioTheme.spacing.sm, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -275,25 +272,20 @@ private fun ProfileSyncRow(profile: ProfileSyncStats) {
         .getOrDefault(NuvioPrimitives.blue500)
     val rowShape = RoundedCornerShape(6.dp)
     var isFocused by remember { mutableStateOf(false) }
-    val restFill = settingsItemColor(NuvioTheme.colors.BackgroundElevated)
-    val focusFill = arcControlFocusFill(NuvioTheme.colors.FocusBackground)
-    val focusLine = NuvioTheme.colors.FocusRing
-    val lineWidth = NuvioTheme.spacing.xxs
-    fun onBody(color: Color, onFocus: Color) = if (isFocused) onFocus else color
-    val nameColor = onBody(NuvioTheme.colors.TextPrimary, arcControlFocusContent(NuvioTheme.colors.TextPrimary))
-    val faintColor = onBody(NuvioTheme.colors.TextTertiary, arcControlFocusContent(NuvioTheme.colors.TextTertiary))
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .onFocusChanged { isFocused = it.isFocused }
             .focusable()
-            .then(
-                if (isFocused) {
-                    Modifier.arcControlOrOwn(true, rowShape, focusFill) {
-                        background(focusFill, rowShape).border(lineWidth, focusLine, rowShape)
-                    }
-                } else Modifier.arcInset(rowShape, restFill)
+            .background(
+                color = if (isFocused) NuvioTheme.colors.FocusBackground else NuvioTheme.colors.BackgroundElevated,
+                shape = rowShape
+            )
+            .border(
+                width = NuvioTheme.spacing.xxs,
+                color = if (isFocused) NuvioTheme.colors.FocusRing else Color.Transparent,
+                shape = rowShape
             )
             .padding(horizontal = NuvioTheme.spacing.sm, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -320,7 +312,7 @@ private fun ProfileSyncRow(profile: ProfileSyncStats) {
             style = MaterialTheme.typography.bodySmall.copy(
                 textDirection = profile.profileName.contentTextDirection()
             ),
-            color = nameColor,
+            color = NuvioTheme.colors.TextPrimary,
             fontWeight = FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -331,33 +323,28 @@ private fun ProfileSyncRow(profile: ProfileSyncStats) {
             modifier = Modifier.weight(1f),
             horizontalArrangement = Arrangement.SpaceEvenly
         ) {
-            if (!com.nuvio.tv.BuildConfig.STREAMMUX) ProfileStatValue(profile.addons, stringResource(R.string.account_stat_addons), nameColor, faintColor)
-            if (!com.nuvio.tv.BuildConfig.STREAMMUX) ProfileStatValue(profile.plugins, stringResource(R.string.account_stat_plugins), nameColor, faintColor)
-            ProfileStatValue(profile.library, stringResource(R.string.account_stat_library), nameColor, faintColor)
-            ProfileStatValue(profile.watchProgress, stringResource(R.string.account_stat_progress), nameColor, faintColor)
-            ProfileStatValue(profile.watchedItems, stringResource(R.string.account_stat_watched), nameColor, faintColor)
+            if (!com.nuvio.tv.BuildConfig.STREAMMUX) ProfileStatValue(profile.addons, stringResource(R.string.account_stat_addons))
+            if (!com.nuvio.tv.BuildConfig.STREAMMUX) ProfileStatValue(profile.plugins, stringResource(R.string.account_stat_plugins))
+            ProfileStatValue(profile.library, stringResource(R.string.account_stat_library))
+            ProfileStatValue(profile.watchProgress, stringResource(R.string.account_stat_progress))
+            ProfileStatValue(profile.watchedItems, stringResource(R.string.account_stat_watched))
         }
     }
 }
 
 @Composable
-private fun ProfileStatValue(
-    count: Int,
-    label: String,
-    valueColor: Color = NuvioTheme.colors.TextPrimary,
-    faintColor: Color = NuvioTheme.colors.TextTertiary
-) {
+private fun ProfileStatValue(count: Int, label: String) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
             text = count.toString(),
             fontSize = 12.sp,
-            color = if (count > 0) valueColor else faintColor,
+            color = if (count > 0) NuvioTheme.colors.TextPrimary else NuvioTheme.colors.TextTertiary,
             fontWeight = FontWeight.Medium
         )
         Text(
             text = label,
             fontSize = 8.sp,
-            color = faintColor
+            color = NuvioTheme.colors.TextTertiary
         )
     }
 }
@@ -367,7 +354,10 @@ private fun SyncOverviewLoadingCard() {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .arcInset(RoundedCornerShape(NuvioTheme.radii.sm), settingsItemColor(NuvioTheme.colors.BackgroundCard))
+            .background(
+                color = NuvioTheme.colors.BackgroundCard,
+                shape = RoundedCornerShape(NuvioTheme.radii.sm)
+            )
             .padding(10.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -388,31 +378,24 @@ private fun SettingsActionButton(
     modifier: Modifier = Modifier
 ) {
     var isFocused by remember { mutableStateOf(false) }
-    val drawn = arcDrawsControl()
-    val shape = RoundedCornerShape(NuvioTheme.radii.sm)
-    fun onBody(color: Color, onFocus: Color) = if (isFocused) onFocus else color
-    val titleColor = onBody(NuvioTheme.colors.TextPrimary, arcControlFocusContent(NuvioTheme.colors.TextPrimary))
-    val noteColor = onBody(NuvioTheme.colors.TextSecondary, arcControlFocusContent(NuvioTheme.colors.TextSecondary))
-    val iconColor = onBody(NuvioTheme.colors.TextSecondary, arcControlFocusContent(NuvioTheme.colors.Primary))
 
     Card(
         onClick = onClick,
         modifier = modifier
             .fillMaxWidth()
-            .onFocusChanged { isFocused = it.isFocused }
-            .arcControlOrOwn(isFocused, shape, NuvioTheme.colors.BackgroundCard) { this },
+            .onFocusChanged { isFocused = it.isFocused },
         colors = CardDefaults.colors(
-            containerColor = arcControlOwn(NuvioTheme.colors.BackgroundCard),
-            focusedContainerColor = arcControlOwn(NuvioTheme.colors.FocusBackground)
+            containerColor = NuvioTheme.colors.BackgroundCard,
+            focusedContainerColor = NuvioTheme.colors.FocusBackground
         ),
         border = CardDefaults.border(
-            focusedBorder = if (drawn) Border.None else Border(
+            focusedBorder = Border(
                 border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
-                shape = shape
+                shape = RoundedCornerShape(NuvioTheme.radii.sm)
             )
         ),
-        shape = CardDefaults.shape(shape = shape),
-        scale = CardDefaults.scale(focusedScale = if (drawn) 1f else 1.02f)
+        shape = CardDefaults.shape(shape = RoundedCornerShape(NuvioTheme.radii.sm)),
+        scale = CardDefaults.scale(focusedScale = 1.02f)
     ) {
         Row(
             modifier = Modifier
@@ -424,20 +407,20 @@ private fun SettingsActionButton(
                 imageVector = icon,
                 contentDescription = null,
                 modifier = Modifier.size(22.dp),
-                tint = iconColor
+                tint = if (isFocused) NuvioTheme.colors.Primary else NuvioTheme.colors.TextSecondary
             )
             Spacer(modifier = Modifier.width(NuvioTheme.spacing.md))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = titleColor,
+                    color = NuvioTheme.colors.TextPrimary,
                     fontWeight = FontWeight.Medium
                 )
                 Text(
                     text = subtitle,
                     fontSize = 11.sp,
-                    color = noteColor
+                    color = NuvioTheme.colors.TextSecondary
                 )
             }
         }
@@ -482,30 +465,21 @@ private fun SignOutSettingsButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var isFocused by remember { mutableStateOf(false) }
-    val drawn = arcDrawsControl()
-    val shape = RoundedCornerShape(NuvioTheme.radii.sm)
-    val error = NuvioTheme.colors.Error
-    val focusedError = arcControlFocusContent(error)
-    val ink = if (isFocused) focusedError else error
     Card(
         onClick = onClick,
-        modifier = modifier
-            .fillMaxWidth()
-            .onFocusChanged { isFocused = it.isFocused }
-            .arcControlOrOwn(isFocused, shape, error.copy(alpha = 0.12f)) { this },
+        modifier = modifier.fillMaxWidth(),
         colors = CardDefaults.colors(
-            containerColor = arcControlOwn(error.copy(alpha = 0.12f)),
-            focusedContainerColor = arcControlOwn(error.copy(alpha = 0.25f))
+            containerColor = NuvioPrimitives.red600.copy(alpha = 0.12f),
+            focusedContainerColor = NuvioPrimitives.red600.copy(alpha = 0.25f)
         ),
         border = CardDefaults.border(
-            focusedBorder = if (drawn) Border.None else Border(
-                border = BorderStroke(NuvioTheme.spacing.xxs, error.copy(alpha = 0.5f)),
-                shape = shape
+            focusedBorder = Border(
+                border = BorderStroke(NuvioTheme.spacing.xxs, Color(0xFFF44336).copy(alpha = 0.5f)),
+                shape = RoundedCornerShape(NuvioTheme.radii.sm)
             )
         ),
-        shape = CardDefaults.shape(shape = shape),
-        scale = CardDefaults.scale(focusedScale = if (drawn) 1f else 1.02f)
+        shape = CardDefaults.shape(shape = RoundedCornerShape(NuvioTheme.radii.sm)),
+        scale = CardDefaults.scale(focusedScale = 1.02f)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = NuvioTheme.spacing.sm),
@@ -515,13 +489,13 @@ private fun SignOutSettingsButton(
                 imageVector = Icons.AutoMirrored.Filled.Logout,
                 contentDescription = null,
                 modifier = Modifier.size(18.dp),
-                tint = ink
+                tint = Color(0xFFF44336)
             )
             Spacer(modifier = Modifier.width(10.dp))
             Text(
                 text = stringResource(R.string.account_sign_out),
                 style = MaterialTheme.typography.bodyMedium,
-                color = ink,
+                color = Color(0xFFF44336),
                 fontWeight = FontWeight.Medium
             )
         }

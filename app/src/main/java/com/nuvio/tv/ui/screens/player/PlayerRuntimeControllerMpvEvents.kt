@@ -1,8 +1,6 @@
 package com.nuvio.tv.ui.screens.player
 
-import android.os.SystemClock
 import android.util.Log
-import com.nuvio.tv.core.logging.redactLinksForLog
 import com.nuvio.tv.R
 import com.nuvio.tv.data.repository.PlaybackIssueErrorInput
 import `is`.xyz.mpv.MPV
@@ -25,7 +23,6 @@ private const val MPV_MAX_AUTO_RETRIES = 2
 private const val MPV_RETRY_DELAY_MS = 1_500L
 private const val MPV_STABLE_PROGRESS_RESET_DELAY_MS = 5_000L
 private const val MPV_ERROR_LOG_LINES = 6
-private const val MPV_HTTP_ERROR_FRESH_MS = 10_000L
 
 private val MPV_HTTP_ERROR_REGEX = Regex("HTTP error (\\d{3})(?:\\s+(.+))?", RegexOption.IGNORE_CASE)
 private val MPV_URL_REGEX = Regex("https?://\\S+")
@@ -106,25 +103,27 @@ internal class MpvEventRelay(
         when (property) {
             MPV_TRACK_LIST_PROPERTY -> controller.markMpvTracksStale()
             MPV_CHAPTER_LIST_PROPERTY -> controller.markMpvChaptersStale()
+            MPV_SID_PROPERTY, MPV_SUB_TEXT_PROPERTY -> syncStyledSubtitles()
         }
     }
 
     override fun eventProperty(property: String, value: Long) = Unit
     override fun eventProperty(property: String, value: Boolean) = Unit
     override fun eventProperty(property: String, value: String) {
-        if (property != MPV_HWDEC_CURRENT_PROPERTY && property != MpvCachedProperty.AUDIO_OUT_FORMAT) return
+        if (property != MPV_SID_PROPERTY && property != MPV_SUB_TEXT_PROPERTY) return
         if (!active.get() || epoch != controller.mpvEventRelayEpoch) return
-        controller.scope.launch {
-            if (!active.get() || epoch != controller.mpvEventRelayEpoch) return@launch
-            if (property == MPV_HWDEC_CURRENT_PROPERTY) {
-                controller.mpvView?.onHwdecCurrentChanged(value)
-            } else {
-                controller.refreshAudioDelayFormatClass("mpv output $value")
-            }
-        }
+        syncStyledSubtitles()
     }
+
     override fun eventProperty(property: String, value: Double) = Unit
     override fun eventProperty(property: String, value: MPVNode) = Unit
+
+    private fun syncStyledSubtitles() {
+        controller.scope.launch {
+            if (!active.get() || epoch != controller.mpvEventRelayEpoch) return@launch
+            controller.syncMpvStyledSubtitles()
+        }
+    }
 }
 
 internal fun PlayerRuntimeController.registerMpvEventRelay(view: NuvioMpvSurfaceView) {
@@ -134,7 +133,6 @@ internal fun PlayerRuntimeController.registerMpvEventRelay(view: NuvioMpvSurface
     mpvFallbackUserAgentRetried = false
     mpvActivePlaylistEntryId = null
     mpvLastErrorLogLine = null
-    mpvLastHttpErrorAtMs = 0L
     mpvLastFileError = null
     resetMpvStartupWatchdog()
     // Changes that happened before the relay was attached are not replayed.
@@ -150,16 +148,15 @@ internal fun PlayerRuntimeController.unregisterMpvEventRelay() {
     val relay = mpvEventRelay ?: return
     mpvEventRelay = null
     relay.active.set(false)
-    mpvView?.mpvIfStarted?.let { core ->
-        runCatching { core.removeObserver(relay) }
-        runCatching { core.removeLogObserver(relay) }
+    mpvView?.let { view ->
+        runCatching { view.mpv.removeObserver(relay) }
+        runCatching { view.mpv.removeLogObserver(relay) }
     }
 }
 
 internal fun PlayerRuntimeController.onMpvEvent(eventId: Int, data: MPVNode) {
     when (eventId) {
         MPV.mpvEvent.MPV_EVENT_START_FILE -> onMpvStartFile(data)
-        MPV.mpvEvent.MPV_EVENT_FILE_LOADED -> mpvView?.onFileLoaded()
         MPV.mpvEvent.MPV_EVENT_END_FILE -> onMpvEndFile(data)
         MPV.mpvEvent.MPV_EVENT_SHUTDOWN -> onMpvCoreShutdown()
         else -> Unit
@@ -167,8 +164,6 @@ internal fun PlayerRuntimeController.onMpvEvent(eventId: Int, data: MPVNode) {
 }
 
 private fun PlayerRuntimeController.onMpvStartFile(data: MPVNode) {
-    mpvView?.onStartFile()
-    forgetAudioDelayFormatReading()
     mpvActivePlaylistEntryId = data.asMap()?.get("playlist_entry_id")?.asInt()
     mpvIdleActiveTicks = 0
 }
@@ -209,7 +204,6 @@ internal fun PlayerRuntimeController.onMpvLogLine(prefix: String, level: Int, te
     if (body.isEmpty()) return
     val line = if (prefix.isBlank()) body else "[${prefix.trim()}] $body"
     mpvLastErrorLogLine = rememberMpvErrorLog(mpvLastErrorLogLine, line)
-    if (isHttp) mpvLastHttpErrorAtMs = SystemClock.elapsedRealtime()
     playbackAnalyticsDiagnostics.recordRawEventLine("MPV_LOG: $line".take(300))
 }
 
@@ -233,7 +227,7 @@ internal fun PlayerRuntimeController.handleMpvPlaybackError(
         val httpCode = mpvHttpStatusCodeFromLog()
         val startupFailed = !hasRenderedFirstFrame
         val savedPosition = if (startupFailed) {
-            mpvFailedStartPositionMs()
+            0L
         } else {
             mpvView?.currentPositionMs()?.coerceAtLeast(0L) ?: 0L
         }
@@ -273,15 +267,11 @@ internal fun PlayerRuntimeController.handleMpvPlaybackError(
         }
         Log.e(
             PlayerRuntimeController.TAG,
-            "MPV_PLAYBACK_ERROR: source=$source code=$mpvErrorCode detail=${detailedError.redactLinksForLog()}"
+            "MPV_PLAYBACK_ERROR: source=$source code=$mpvErrorCode detail=$detailedError"
         )
         playbackAnalyticsDiagnostics.recordRawEventLine(
             "MPV_PLAYBACK_ERROR: source=$source mpvErrorCode=$mpvErrorCode " +
                 "httpStatus=${mpvHttpStatusCodeFromLog()} detail=${detailedError.take(200)}"
-        )
-        com.nuvio.tv.core.report.PlaybackRecorder.event(
-            com.nuvio.tv.core.report.RecorderEvent.ERROR,
-            "mpv source=$source code=${mpvErrorCodeName(mpvErrorCode)} httpStatus=${httpCode ?: "n/a"}"
         )
         lastPlaybackIssueError = PlaybackIssueErrorInput(
             displayMessage = detailedError,
@@ -294,26 +284,10 @@ internal fun PlayerRuntimeController.handleMpvPlaybackError(
         )
         lastPlaybackDiagnosticsForReport =
             lastPlaybackDiagnosticsForReport.copy(result = "Error: $detailedError")
-        val (cardHttpCode, cardLogLine) = mpvStartCardEvidence(
-            httpCode,
-            isMpvHttpErrorFresh(mpvLastHttpErrorAtMs, SystemClock.elapsedRealtime()),
-            mpvLastErrorLogLine,
-            source
-        )
-        holdFailoverCard(
-            if (hasRenderedFirstFrame) null
-            else runCatching { plainMpvStartErrorCard(cardHttpCode, cardLogLine) }.getOrNull(),
-            detailedError
-        )
 
-        if (isMpvDeadLinkHttpStatus(httpCode) &&
-            isMpvHttpErrorFresh(mpvLastHttpErrorAtMs, SystemClock.elapsedRealtime()) &&
-            advanceToNextLiveSource(detailedError)
-        ) {
-            return
-        }
-        val freshHttpCode = httpCode?.takeIf { isMpvHttpErrorFresh(mpvLastHttpErrorAtMs, SystemClock.elapsedRealtime()) }
-        if (tryRefreshExpiredLinkAfterError(detailedError, ReusedLinkRefresh.isLinkError(freshHttpCode, deadSource = false))) return
+        // A link that has likely expired is fetched again before anything else is tried on it.
+        if (tryRefreshExpiredLinkAfterError(detailedError)) return
+        if (tryFallbackToNextSourceAfterError(detailedError)) return
 
         if (startupFailed &&
             maybeAutoSwitchInternalPlayerOnStartupError(
@@ -325,23 +299,14 @@ internal fun PlayerRuntimeController.handleMpvPlaybackError(
         }
 
         val retryCanHelp = httpCode == null || !isPermanentHttpStatus(httpCode)
-        if (retryCanHelp && mpvRetryDecodesSound(source, hasRenderedFirstFrame, mpvView?.bitstreamSoundActive == true) && currentStreamUrl.isNotBlank() &&
-            mpvDecodedSoundStreamUrls.add(currentStreamUrl)
-        ) {
-            Log.w(PlayerRuntimeController.TAG, "MPV_SOUND_FALLBACK: start stalled ($source); the retry decodes the sound")
-        }
         if (retryCanHelp && attemptMpvAutoRetry(detailedError = detailedError, savedPosition = savedPosition)) return
         if (tryNextStream(detailedError)) return
-        if (startupFailed && attemptStartupExhaustedSourceFailover(detailedError)) return
 
         finishLoadingDiagnostics("mpv_error")
         cancelNextEpisodeAutoPlayOnFatalError()
-        val card = if (startupFailed) runCatching { mpvStartErrorCard(cardHttpCode, cardLogLine) }.getOrNull() else null
-        cancelStartupWatchdog()
         _uiState.update {
             it.copy(
-                error = card?.message ?: detailedError,
-                errorCard = card,
+                error = detailedError,
                 showSwitchToMpvErrorAction = false,
                 showLoadingOverlay = false,
                 showPauseOverlay = false,
@@ -362,8 +327,6 @@ internal fun PlayerRuntimeController.tryMpvFallbackUserAgentRetry(
 ): Boolean {
     val view = mpvView ?: return false
     if (currentStreamUrl.isBlank()) return false
-    if (!mpvUserAgentRetryApplies(hasRenderedFirstFrame)) return false
-    if (!isMpvHttpErrorFresh(mpvLastHttpErrorAtMs, SystemClock.elapsedRealtime())) return false
     val httpCode = mpvHttpStatusCodeFromLog()
     if (!PlayerPlaybackNetworking.shouldRetryWithFallbackUserAgent(
             httpStatus = httpCode,
@@ -380,6 +343,7 @@ internal fun PlayerRuntimeController.tryMpvFallbackUserAgentRetry(
     mpvLastErrorLogLine = null
     mpvLastFileError = null
     resetMpvStartupWatchdog()
+    view.consumePlaybackFailure()
     Log.w(
         PlayerRuntimeController.TAG,
         "MPV retrying stream with fallback User-Agent after HTTP $httpCode"
@@ -404,7 +368,7 @@ private fun PlayerRuntimeController.attemptMpvAutoRetry(
 
     Log.w(
         PlayerRuntimeController.TAG,
-        "MPV auto-retry ${attempt + 1}/$MPV_MAX_AUTO_RETRIES after ${MPV_RETRY_DELAY_MS}ms for: ${detailedError.redactLinksForLog()}"
+        "MPV auto-retry ${attempt + 1}/$MPV_MAX_AUTO_RETRIES after ${MPV_RETRY_DELAY_MS}ms for: $detailedError"
     )
 
     errorRetryJob?.cancel()
@@ -423,21 +387,18 @@ private fun PlayerRuntimeController.attemptMpvAutoRetry(
 internal fun PlayerRuntimeController.maybeRunMpvStartupWatchdog(view: NuvioMpvSurfaceView) {
     if (hasRenderedFirstFrame) return
 
+    val enabled = _uiState.value.error == null &&
+        !isReleasingPlayer &&
+        !startupEngineFailoverTriggered &&
+        !mpvErrorRecoveryArmed &&
+        currentStreamUrl.isNotBlank() &&
+        !isInBackground &&
+        !userPausedManually
     val waitingForSurface = view.hasPendingInitialMedia
-    val enabled = MpvStartupWatchdogPolicy.watchdogEnabled(
-        hasError = _uiState.value.error != null,
-        releasing = isReleasingPlayer,
-        failoverTriggered = startupEngineFailoverTriggered,
-        recoveryArmed = mpvErrorRecoveryArmed,
-        hasStream = currentStreamUrl.isNotBlank(),
-        inBackground = isInBackground,
-        playerPaused = !waitingForSurface && view.isPausedNow(),
-        mpvLoaded = view.isMpvLoaded
-    )
     var idleActive = false
     var cacheProgressing = false
     if (enabled && !waitingForSurface) {
-        idleActive = runCatching { view.isIdleActiveNow() }.getOrDefault(false)
+        idleActive = runCatching { view.mpv.getPropertyBoolean("idle-active") }.getOrNull() == true
         if (!idleActive) {
             val cacheSec = runCatching { view.demuxerCacheDurationSec() }.getOrDefault(0.0)
             cacheProgressing = MpvStartupWatchdogPolicy.cacheIsProgressing(mpvLastDemuxerCacheSec, cacheSec)
@@ -457,8 +418,7 @@ internal fun PlayerRuntimeController.maybeRunMpvStartupWatchdog(view: NuvioMpvSu
                 surfaceWaitTicks = mpvSurfaceWaitTicks,
                 idleTicks = mpvIdleActiveTicks,
                 stallTicks = mpvStartupStallTicks,
-                absoluteTicks = mpvStartupAbsoluteTicks,
-                cacheGrowthTicks = mpvStartupCacheGrowthTicks
+                absoluteTicks = mpvStartupAbsoluteTicks
             ),
             limits = MpvStartupWatchdogPolicy.limitsFor(
                 currentStreamUrl,
@@ -470,7 +430,6 @@ internal fun PlayerRuntimeController.maybeRunMpvStartupWatchdog(view: NuvioMpvSu
     mpvIdleActiveTicks = step.counters.idleTicks
     mpvStartupStallTicks = step.counters.stallTicks
     mpvStartupAbsoluteTicks = step.counters.absoluteTicks
-    mpvStartupCacheGrowthTicks = step.counters.cacheGrowthTicks
 
     when (step.action) {
         MpvStartupWatchdogPolicy.Action.Continue -> Unit
@@ -495,49 +454,11 @@ internal fun PlayerRuntimeController.maybeRunMpvStartupWatchdog(view: NuvioMpvSu
     }
 }
 
-internal fun PlayerRuntimeController.maybeRunMpvNoProgressCheck(
-    view: NuvioMpvSurfaceView,
-    positionMs: Long,
-    playingNow: Boolean,
-    cacheBuffering: Boolean
-) {
-    if (!hasRenderedFirstFrame || isReleasingPlayer || mpvErrorRecoveryArmed || _uiState.value.error != null) return
-    val stalled = mpvNoProgressCheck.step(
-        nowMs = SystemClock.elapsedRealtime(),
-        positionMs = positionMs,
-        playing = playingNow && !view.isEofReached(),
-        userPaused = userPausedManually,
-        pausedForCache = cacheBuffering,
-        seeking = view.isSeekingNow()
-    )
-    if (stalled) onMpvNoProgress(view, positionMs)
-}
-
-/**
- * Picture up but the position stuck after a start or resume: the decoded-sound retry, once per stream. No seek nudge:
- * a seek waits on the same stalled core.
- */
-private fun PlayerRuntimeController.onMpvNoProgress(view: NuvioMpvSurfaceView, positionMs: Long) {
-    val bitstream = view.bitstreamSoundActive
-    Log.w(PlayerRuntimeController.TAG, "MPV_NO_PROGRESS: position stuck at ${positionMs}ms bitstream=$bitstream")
-    playbackAnalyticsDiagnostics.recordRawEventLine("MPV_NO_PROGRESS: positionMs=$positionMs bitstream=$bitstream")
-    if (mpvNoProgressRetriesDecodedSound(bitstream, currentStreamUrl, mpvDecodedSoundStreamUrls)) {
-        mpvDecodedSoundStreamUrls.add(currentStreamUrl)
-        Log.w(PlayerRuntimeController.TAG, "MPV_SOUND_FALLBACK: playback stalled (no_progress); the retry decodes the sound")
-        attemptMpvAutoRetry(detailedError = "no_progress", savedPosition = positionMs)
-    }
-}
-
-/** The decoded-sound retry is used once per stream, and only while mpv sends a bitstream. */
-internal fun mpvNoProgressRetriesDecodedSound(bitstreamActive: Boolean, streamUrl: String, decodedSoundStreamUrls: Set<String>): Boolean =
-    bitstreamActive && streamUrl.isNotBlank() && streamUrl !in decodedSoundStreamUrls
-
 internal fun PlayerRuntimeController.resetMpvStartupWatchdog() {
     mpvSurfaceWaitTicks = 0
     mpvIdleActiveTicks = 0
     mpvStartupStallTicks = 0
     mpvStartupAbsoluteTicks = 0
-    mpvStartupCacheGrowthTicks = 0
     mpvLastDemuxerCacheSec = 0.0
 }
 
@@ -556,10 +477,8 @@ internal fun PlayerRuntimeController.scheduleMpvStableProgressReset() {
     }
 }
 
-private fun PlayerRuntimeController.mpvHttpStatusCodeFromLog(): Int? = mpvHttpStatusCode(mpvLastErrorLogLine)
-
-internal fun mpvHttpStatusCode(logLine: String?): Int? {
-    return logLine
+private fun PlayerRuntimeController.mpvHttpStatusCodeFromLog(): Int? {
+    return mpvLastErrorLogLine
         ?.let { MPV_HTTP_ERROR_REGEX.find(it) }
         ?.groupValues
         ?.getOrNull(1)
@@ -567,60 +486,21 @@ internal fun mpvHttpStatusCode(logLine: String?): Int? {
         ?.takeIf { it in 100..599 }
 }
 
-internal fun isMpvDeadLinkHttpStatus(httpCode: Int?): Boolean = httpCode == 404 || httpCode == 410
-
-/**
- * Only before the first frame: a host that sent the film with the browser User-Agent is not blocking it, so a later
- * refusal is the link running out, and reloading from here could start the film again at 0:00.
- */
-internal fun mpvUserAgentRetryApplies(firstFrameShown: Boolean): Boolean = !firstFrameShown
-
-internal fun isMpvHttpErrorFresh(loggedAtMs: Long, nowMs: Long): Boolean =
-    loggedAtMs > 0L && nowMs - loggedAtMs <= MPV_HTTP_ERROR_FRESH_MS
-
 private fun PlayerRuntimeController.mpvCodecContextLine(): String? {
-    val view = mpvView?.takeIf { it.isMpvLoaded } ?: return null
-    val generation = view.coreGeneration
-    // Called on the main thread while mpv may be stuck, so the reads wait on the worker only briefly.
-    val values = MpvWorker.shared.callOrNull(MPV_CODEC_CONTEXT_READ_TIMEOUT_MS) {
-        view.readPropertyStrings(MPV_CODEC_CONTEXT_PROPERTIES, generation)
-    }.orEmpty()
-    return mpvCodecContextLine(mpvLastErrorLogLine.orEmpty(), values::get)
-}
-
-internal const val MPV_CODEC_CONTEXT_READ_TIMEOUT_MS = 300L
-
-internal val MPV_CODEC_CONTEXT_PROPERTIES = listOf(
-    "file-format",
-    "current-vo",
-    "vo",
-    "video-codec",
-    "width",
-    "height",
-    "container-fps",
-    "video-format",
-    "video-params/pixelformat",
-    "current-tracks/video/decoder-desc",
-    "audio-codec",
-    "audio-params/samplerate",
-    "audio-params/channel-count",
-    "hwdec-current",
-    "hwdec"
-)
-
-/** The file's format details for the error card; a property [property] does not know is left out. */
-internal fun mpvCodecContextLine(existing: String, property: (String) -> String?): String? {
-    fun prop(name: String): String? = property(name)
-        ?.trim()
-        ?.substringBefore(" (")
-        ?.trim()
-        ?.takeIf { it.isNotEmpty() && !it.equals("unknown", ignoreCase = true) && !it.equals("no", ignoreCase = true) }
-    fun positiveInt(name: String): Int? = property(name)?.trim()?.toIntOrNull()?.takeIf { it > 0 }
-    val width = positiveInt("width")
-    val height = positiveInt("height")
+    val mpv = mpvView?.mpv ?: return null
+    fun prop(name: String): String? = runCatching {
+        mpv.getPropertyString(name)
+            ?.trim()
+            ?.substringBefore(" (")
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() && !it.equals("unknown", ignoreCase = true) && !it.equals("no", ignoreCase = true) }
+    }.getOrNull()
+    val existing = mpvLastErrorLogLine.orEmpty()
+    val width = runCatching { mpv.getPropertyInt("width") }.getOrNull()?.takeIf { it > 0 }
+    val height = runCatching { mpv.getPropertyInt("height") }.getOrNull()?.takeIf { it > 0 }
     val resolution = if (width != null && height != null) "${width}x$height" else null
-    val rate = positiveInt("audio-params/samplerate")
-    val channels = positiveInt("audio-params/channel-count")
+    val rate = runCatching { mpv.getPropertyInt("audio-params/samplerate") }.getOrNull()?.takeIf { it > 0 }
+    val channels = runCatching { mpv.getPropertyInt("audio-params/channel-count") }.getOrNull()?.takeIf { it > 0 }
     val parts = listOfNotNull(
         fresh(existing, prop("file-format")),
         fresh(existing, prop("current-vo") ?: prop("vo"), label = "vo"),

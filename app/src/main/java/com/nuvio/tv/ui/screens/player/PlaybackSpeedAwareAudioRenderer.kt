@@ -1,7 +1,6 @@
 package com.nuvio.tv.ui.screens.player
 
 import android.content.Context
-import android.os.Build
 import android.os.Handler
 import androidx.media3.common.C
 import androidx.media3.common.Format
@@ -108,17 +107,6 @@ internal class PlaybackSpeedAwareAudioRenderer(
         format: Format,
         requiresSecureDecoder: Boolean
     ): List<MediaCodecInfo> {
-        // Returning no MediaCodec decoder for a policy-denied format makes
-        // supportsFormat() above report FORMAT_UNSUPPORTED_SUBTYPE (it consults this
-        // list), so track selection falls through to FfmpegAudioRenderer. That cannot
-        // strand the track: AudioPassthroughPolicy only denies the five formats the
-        // bundled FFmpeg decoder handles, and only while softwareDecodersAvailable is
-        // true, which already requires the FFmpeg renderer to be in the renderer list.
-        if (playbackSpeedAwareAudioSink.isPolicyDeniedPassthrough(format) ||
-            playbackSpeedAwareAudioSink.isSurroundTranscodedToAc3(format)
-        ) {
-            return emptyList()
-        }
         val decoderInfos = if (!playbackSpeedAwareAudioSink.shouldForcePcmForFormat(format) && playbackSpeedAwareAudioSink.supportsFormat(format)) {
             MediaCodecUtil.getDecryptOnlyDecoderInfo()?.let(::listOf)
                 ?: MediaCodecUtil.getDecoderInfosSoftMatch(
@@ -136,27 +124,6 @@ internal class PlaybackSpeedAwareAudioRenderer(
             )
         }
         return MediaCodecUtil.getDecoderInfosSortedByFormatSupport(decoderInfos, format)
-    }
-
-    override fun getCodecNeedsEosPropagation(): Boolean {
-        return super.getCodecNeedsEosPropagation() ||
-            needsAmazonAc3EosWorkaround(
-                Build.VERSION.SDK_INT,
-                Build.MANUFACTURER,
-                Build.MODEL,
-                codecInfo?.name
-            )
-    }
-
-    override fun onPositionReset(positionUs: Long, joining: Boolean) {
-        super.onPositionReset(positionUs, joining)
-        playbackSpeedAwareAudioSink.onPositionReset(positionUs)
-    }
-
-    override fun onDisabled() {
-        // A kept decoder would stop shouldUseBypass() being asked again on the next enable.
-        releaseCodec()
-        super.onDisabled()
     }
 
     override fun shouldUseBypass(format: Format): Boolean {
@@ -182,20 +149,5 @@ internal class PlaybackSpeedAwareAudioRenderer(
             audioOffloadSupport = audioOffloadSupport or AUDIO_OFFLOAD_SPEED_CHANGE_SUPPORTED
         }
         return audioOffloadSupport
-    }
-
-    companion object {
-        // The Dolby AC-3 decoder on Fire TV with Android 10 or older can freeze when it is sent end of stream.
-        fun needsAmazonAc3EosWorkaround(
-            sdkInt: Int,
-            manufacturer: String?,
-            model: String?,
-            codecName: String?
-        ): Boolean {
-            return sdkInt <= 29 &&
-                manufacturer == "Amazon" &&
-                model?.startsWith("AFT") == true &&
-                codecName == "OMX.dolby.ac3.decoder"
-        }
     }
 }

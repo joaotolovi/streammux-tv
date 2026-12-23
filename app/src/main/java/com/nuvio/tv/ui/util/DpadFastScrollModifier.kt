@@ -1,7 +1,6 @@
 package com.nuvio.tv.ui.util
 
 import android.view.KeyEvent
-import androidx.compose.foundation.gestures.ScrollScope
 import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
@@ -42,19 +41,6 @@ private const val DEFAULT_END_TIMEOUT_MS = 160L
  * Roughly three frames at 60 Hz.
  */
 private const val DEFAULT_MAX_FRAME_DT_SEC = 0.048f
-
-/**
- * How long the held-scroll takes to ramp from a standstill to full velocity, in
- * nanoseconds (~130 ms). Removes the first-frame jerk without making the drag feel
- * sluggish to start. A smoothstep curve is applied across this window.
- */
-private const val RAMP_UP_NANOS = 130_000_000L
-
-/**
- * Velocity floor as a fraction of full speed. The ease never drops the drag below
- * this, so approaching an edge slows but never crawls.
- */
-private const val MIN_EASE = 0.35f
 
 private enum class FastScrollMode { None, Vertical }
 
@@ -222,7 +208,19 @@ fun Modifier.dpadVerticalFastScroll(
                 scope.launch {
                     try {
                         scrollableState.scroll {
-                            holdDrag(sign, velocityPxPerSec, maxFrameDtSec, shouldHaltForward)
+                            var lastFrame = withFrameNanos { it }
+                            while (true) {
+                                val now = withFrameNanos { it }
+                                val dtSec = ((now - lastFrame) / 1_000_000_000f)
+                                    .coerceAtMost(maxFrameDtSec)
+                                lastFrame = now
+
+                                if (sign > 0 && shouldHaltForward()) break
+
+                                val delta = sign * velocityPxPerSec * dtSec
+                                val consumed = scrollBy(delta)
+                                if (consumed == 0f && delta != 0f) break
+                            }
                         }
                         // Loop exited because the list can't move further
                         // (or the forward halt fired). Land focus immediately
@@ -261,37 +259,5 @@ fun Modifier.dpadVerticalFastScroll(
         } else {
             verticalKeys
         }
-    }
-}
-
-/**
- * Drags at [velocityPxPerSec] until the list stops moving or [shouldHaltForward] says stop. Each step is taken
- * inside the frame, so the list is laid out with the frame instead of in the gap after it.
- */
-internal suspend fun ScrollScope.holdDrag(
-    sign: Int,
-    velocityPxPerSec: Float,
-    maxFrameDtSec: Float,
-    shouldHaltForward: () -> Boolean,
-) {
-    val dragStartNanos = withFrameNanos { it }
-    var lastFrame = dragStartNanos
-    while (true) {
-        val keepGoing = withFrameNanos { now ->
-            val dtSec = ((now - lastFrame) / 1_000_000_000f).coerceAtMost(maxFrameDtSec)
-            lastFrame = now
-            if (sign > 0 && shouldHaltForward()) return@withFrameNanos false
-            // Start ramp: smoothstep from MIN_EASE up to full velocity across RAMP_UP_NANOS, so the drag
-            // glides in rather than jerking to full speed on frame one.
-            val rampT = ((now - dragStartNanos).toFloat() / RAMP_UP_NANOS.toFloat()).coerceIn(0f, 1f)
-            val smooth = rampT * rampT * (3f - 2f * rampT)
-            val ease = MIN_EASE + (1f - MIN_EASE) * smooth
-            val delta = sign * velocityPxPerSec * ease * dtSec
-            // Near the edge scrollBy consumes less than asked; when it consumes nothing the drag ends and
-            // focus lands, so the last frames slow against the edge instead of stopping dead.
-            val consumed = scrollBy(delta)
-            !(consumed == 0f && delta != 0f)
-        }
-        if (!keepGoing) break
     }
 }

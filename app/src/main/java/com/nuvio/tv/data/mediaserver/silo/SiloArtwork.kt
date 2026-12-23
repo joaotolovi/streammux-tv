@@ -2,13 +2,13 @@ package com.nuvio.tv.data.mediaserver.silo
 
 import android.util.Log
 import com.nuvio.tv.data.mediaserver.ServerException
+import com.nuvio.tv.data.mediaserver.ServerFailure
 import com.nuvio.tv.data.mediaserver.ServerRepository
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
-import com.nuvio.tv.data.mediaserver.ServerFailure
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -22,7 +22,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
 import okhttp3.Response
 
-enum class SiloArtworkKind { POSTER, BACKGROUND, LOGO, LANDSCAPE }
+enum class SiloArtworkKind { POSTER, BACKGROUND, LOGO }
 
 /** The title a Silo artwork link belongs to, carried in the link's fragment (never sent to the server). */
 data class SiloArtworkMark(val connectionId: String, val contentId: String, val kind: SiloArtworkKind) {
@@ -31,7 +31,7 @@ data class SiloArtworkMark(val connectionId: String, val contentId: String, val 
 }
 
 /**
- * Silo signs its artwork links for a few hours. Each link the app keeps (rows, Continue Watching, Library) names its
+ * Silo signs its artwork links for a few hours. Each link the app keeps (rows, Continue watching, Library) names its
  * title, so an expired one can be swapped for a fresh link to the same picture.
  */
 object SiloArtworkLink {
@@ -70,7 +70,7 @@ class SiloArtworkRefresher internal constructor(
     constructor(repository: ServerRepository) : this(
         fetch = { mark ->
             repository.call(mark.connectionId) { provider, session ->
-                (provider as? SiloNativeProvider)?.freshArtwork(session, mark.contentId)
+                (provider as? SiloProvider)?.freshArtwork(session, mark.contentId)
             }
         },
         now = System::currentTimeMillis
@@ -115,8 +115,8 @@ class SiloArtworkRefresher internal constructor(
             } catch (error: CancellationException) {
                 throw error
             } catch (error: ServerException) {
-                Log.w(TAG, "Fresh Silo artwork failed: ${error.failure} ${error.code.orEmpty()}")
-                unreachable = error.network || error.failure == ServerFailure.UNREACHABLE || error.code == "rate_limited"
+                Log.w(TAG, "Fresh Silo artwork failed: ${error.failure} ${error.siloCode.orEmpty()}")
+                unreachable = error.failure == ServerFailure.UNREACHABLE || error.siloCode == "rate_limited"
                 null
             } catch (error: Exception) {
                 Log.w(TAG, "Fresh Silo artwork failed: ${error.javaClass.simpleName}")

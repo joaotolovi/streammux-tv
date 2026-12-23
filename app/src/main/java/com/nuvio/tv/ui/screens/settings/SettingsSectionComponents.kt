@@ -20,10 +20,6 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -142,6 +138,7 @@ internal fun SettingsNote(
 
 @Composable
 internal fun SettingsRailDivider() {
+    if (com.nuvio.tv.BuildConfig.STREAMMUX) return androidx.compose.foundation.layout.Spacer(Modifier.height(12.dp))
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -171,21 +168,13 @@ internal fun SettingsResetButton(
 ) {
     val flat = isFlatSettingsStyle()
     val shape = if (flat) settingsRowShape() else RoundedCornerShape(SettingsPillRadius)
-    var isFocused by remember { mutableStateOf(false) }
     Button(
         onClick = onClick,
-        modifier = modifier.onFocusChanged {
-            isFocused = it.isFocused
-            if (it.isFocused) onFocused()
-        }.settingsSilverEdge(isFocused, shape),
+        modifier = modifier.onFocusChanged { if (it.isFocused) onFocused() },
         shape = ButtonDefaults.shape(shape = shape),
         colors = ButtonDefaults.colors(
             containerColor = NuvioTheme.colors.Background,
-            focusedContainerColor = when {
-                settingsPillOn() -> com.nuvio.tv.ui.v2.appearance.pureBlackPill()
-                flat -> settingsFocusFill()
-                else -> settingsFocusFill(NuvioTheme.colors.Background)
-            }
+            focusedContainerColor = if (flat) settingsFocusFillColor() else NuvioTheme.colors.Background
         ),
         border = if (flat) {
             ButtonDefaults.border(border = Border.None, focusedBorder = Border.None)
@@ -203,14 +192,14 @@ internal fun SettingsResetButton(
             Icon(
                 imageVector = Icons.Default.RestartAlt,
                 contentDescription = null,
-                tint = settingsRowText(NuvioTheme.colors.TextSecondary, isFocused, secondary = true),
+                tint = NuvioTheme.colors.TextSecondary,
                 modifier = Modifier.size(18.dp)
             )
             Spacer(modifier = Modifier.width(NuvioTheme.spacing.sm))
             Text(
                 text = text,
                 style = MaterialTheme.typography.labelLarge,
-                color = settingsRowText(NuvioTheme.colors.TextPrimary, isFocused)
+                color = NuvioTheme.colors.TextPrimary
             )
         }
     }

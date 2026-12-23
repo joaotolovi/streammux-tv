@@ -5,10 +5,6 @@ import com.nuvio.tv.domain.model.ContentType
 import com.nuvio.tv.domain.model.Meta
 import com.nuvio.tv.domain.model.MetaPreview
 import com.nuvio.tv.domain.model.Subtitle
-import java.text.Collator
-import java.util.Locale
-import kotlin.coroutines.AbstractCoroutineContextElement
-import kotlin.coroutines.CoroutineContext
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -42,29 +38,8 @@ data class ServerLibrary(
     val selected: Boolean = true
 ) {
     fun holds(kind: ServerMediaKind): Boolean =
-        this.kind == kind || (this.kind == ServerMediaKind.MIXED && (kind == ServerMediaKind.MOVIE || kind == ServerMediaKind.SERIES))
+        this.kind == kind || (this.kind == ServerMediaKind.MIXED && kind != ServerMediaKind.COLLECTION)
 }
-
-/** A row from the server's own home page, shown on Nuvio Home next to the libraries. */
-@Serializable
-data class ServerHomeRow(
-    val id: String,
-    val title: String,
-    val kind: ServerMediaKind,
-    /** Shown in the app's own words after [title]; null for a row the server names itself. */
-    val label: ServerHomeRowLabel? = null,
-    /** The library the row draws from; the row stays off Home while that library is unticked. */
-    val libraryId: String? = null,
-    /** A row of next episodes, which leaves out the shows Continue watching already shows. */
-    val skipsContinueWatching: Boolean = false
-)
-
-@Serializable
-enum class ServerHomeRowLabel { RECENTLY_ADDED, NEXT_UP }
-
-const val SERVER_NEXT_UP_ROW = "nextup"
-
-data class ServerAddresses(val address: String, val alternateAddress: String?)
 
 @Serializable
 data class ServerConnection(
@@ -79,57 +54,18 @@ data class ServerConnection(
     val libraries: List<ServerLibrary> = emptyList(),
     val enabled: Boolean = true,
     val useCatalogMetadata: Boolean = false,
-    /** Auto-play plays from this server first when it has the title. This device only. */
-    val autoPlayFirst: Boolean = false,
-    val importContinueWatching: Boolean = true,
-    val alternateAddress: String? = null,
-    val lastGoodAddress: String? = null,
-    val tlsPins: Map<String, String> = emptyMap(),
-    /** Null: never renamed. Empty: renamed and reset, so other devices drop their name too. */
-    val displayName: String? = null,
-    val homeRows: List<ServerHomeRow> = emptyList(),
-    val showHomeRows: Boolean = true,
-    /** False for a server with no Home rows of its own; null until checked. */
-    val offersHomeRows: Boolean? = null,
-    /** The account's import_watch_state for this server as other apps set it, sent back unchanged. */
-    val syncedImportWatchState: Boolean? = null
+    val importWatchState: Boolean = false
 ) {
-    val shownName: String
-        get() = displayName?.takeIf { it.isNotBlank() } ?: name
-
-    val isRenamed: Boolean
-        get() = shownName != name
-
     val selectedLibraries: List<ServerLibrary>
         get() = libraries.filter { it.selected }
 
-    /**
-     * Every library that holds [kind], ticked or not, for search and stream matching; the ticks only
-     * choose Home rows. A library of movies and shows comes back narrowed to [kind].
-     */
-    fun librariesHolding(kind: ServerMediaKind): List<ServerLibrary> =
-        libraries.filter { it.holds(kind) }.map { if (it.kind == kind) it else it.copy(kind = kind) }
-}
-
-const val SERVER_DISPLAY_NAME_MAX_LENGTH = 30
-
-private val WHITESPACE = Regex("\\s+")
-
-/** Cleans a typed server name; null means the server's own name is used. */
-fun serverDisplayName(input: String?, serverName: String): String? {
-    val cleaned = input.orEmpty()
-        .replace(WHITESPACE, " ")
-        .trim()
-        .take(SERVER_DISPLAY_NAME_MAX_LENGTH)
-        .let { if (it.lastOrNull()?.isHighSurrogate() == true) it.dropLast(1) else it }
-        .trim()
-    return cleaned.takeIf { it.isNotEmpty() && it != serverName }
+    fun selectedLibraries(kind: ServerMediaKind): List<ServerLibrary> =
+        selectedLibraries.filter { it.holds(kind) }
 }
 
 class ServerSession(
     val connection: ServerConnection,
-    val token: String,
-    val address: String = connection.address
+    val token: String
 ) {
     override fun toString(): String = "ServerSession(connection=${connection.id})"
 }
@@ -143,17 +79,6 @@ class ServerSignIn(
     val token: String
 ) {
     override fun toString(): String = "ServerSignIn(serverId=$serverId)"
-}
-
-class ServerQuickConnect(
-    val address: String,
-    val serverName: String,
-    val serverId: String?,
-    val code: String,
-    internal val secret: String,
-    val expiresAtMs: Long
-) {
-    override fun toString(): String = "ServerQuickConnect(serverId=$serverId)"
 }
 
 data class ServerItemRef(
@@ -219,24 +144,12 @@ data class ServerUserState(
     val title: String? = null
 )
 
-data class ServerResumeEntry(
-    val title: ServerTitle,
-    val state: ServerUserState
-)
-
 data class ServerCandidate(
     val target: ServerPlaybackTarget,
     val title: String,
+    val description: String?,
     val filename: String?,
     val sizeBytes: Long?,
-    val bitrateBps: Long? = null,
-    val video: String? = null,
-    val audio: String? = null,
-    val container: String? = null,
-    val versionName: String? = null,
-    val durationMs: Long? = null,
-    /** The default audio track's channel layout, such as "5.1", when the server reports it. */
-    val audioChannels: String? = null,
     val media: ServerMediaFacts = ServerMediaFacts()
 )
 
@@ -281,8 +194,7 @@ data class ServerMediaFacts(
         fun withoutTitle(display: String?, title: String?): String? {
             val text = display?.trim()?.takeIf { it.isNotEmpty() } ?: return null
             val own = title?.trim()?.takeIf { it.isNotEmpty() } ?: return text
-            val wholeWord = Regex("(?<![\\p{L}\\p{N}])${Regex.escape(own)}(?![\\p{L}\\p{N}])", RegexOption.IGNORE_CASE)
-            return text.replace(wholeWord, " ").replace(SPACES, " ")
+            return text.replace(own, " ", ignoreCase = true).replace(SPACES, " ")
                 .trim(' ', '-', '(', ')', ',', '·', '•').takeIf { it.isNotEmpty() }
         }
 
@@ -326,30 +238,10 @@ class ServerPlaybackSession(
     val playMethod: ServerPlayMethod,
     val audioTracks: List<ServerTrack> = emptyList(),
     val burnInSubtitles: List<ServerTrack> = emptyList(),
-    val transcodeReasons: List<String> = emptyList(),
-    val transcodeOffered: Boolean = false
+    val transcodeReasons: List<String> = emptyList()
 ) {
     override fun toString(): String = "ServerPlaybackSession(item=${target.item.itemId}, method=$playMethod)"
 }
-
-enum class ServerSegmentKind {
-    INTRO,
-    RECAP,
-    OUTRO,
-    PREVIEW
-}
-
-data class ServerSegment(
-    val kind: ServerSegmentKind,
-    val startMs: Long,
-    val endMs: Long
-)
-
-/** A named chapter the server knows for the file; [name] is null when it has none. */
-data class ServerChapter(
-    val startMs: Long,
-    val name: String?
-)
 
 data class ServerTrack(
     val index: Int,
@@ -377,93 +269,15 @@ enum class ServerFailure {
     FORBIDDEN,
     UNREACHABLE,
     UNSUPPORTED,
-    STREAM_LIMIT,
     NOT_FOUND,
     INCOMPLETE,
-    CERTIFICATE,
+    REMOTE_PLAYBACK_BLOCKED,
     FAILED
-}
-
-enum class ServerSignInIssue {
-    WEBSITE,
-    SILO_WEBSITE,
-    SILO_JELLYFIN_OFF,
-    PROFILE_NEEDED,
-    PROFILE_NOT_FOUND,
-    PROFILE_PIN,
-    PROFILE_AND_PIN,
-    PIN_WRONG,
-    TEMPORARY_PASSWORD,
-    PASSWORD_SIGN_IN_OFF,
-    TOO_MANY_TRIES,
-    SILO_NOT_NATIVE,
-    PLEX_REMOTE_PASS,
-    SERVER_MESSAGE
 }
 
 class ServerException(
     val failure: ServerFailure,
-    message: String? = null,
-    val network: Boolean = false,
-    val issue: ServerSignInIssue? = null,
-    val detail: String? = null,
-    val httpStatus: Int? = null,
-    val address: String? = null,
-    val code: String? = null
+    message: String? = null
 ) : Exception(message ?: failure.name)
 
-/** A failure for a log line: its kind, HTTP status, Silo's problem code and whether the network failed. */
-internal fun Throwable.forLog(): String = when (this) {
-    is ServerException -> listOfNotNull(
-        failure.name,
-        httpStatus?.let { "http $it" },
-        code,
-        "network".takeIf { network }
-    ).joinToString(" ")
-    else -> javaClass.simpleName
-}
-
-data class ServerLocation(
-    val address: String,
-    val serverId: String?
-)
-
 fun Throwable.serverFailure(): ServerFailure = (this as? ServerException)?.failure ?: ServerFailure.FAILED
-
-/** A shorter connect limit for server requests that have another address to fall back to. */
-class ServerConnectTimeout(val millis: Long) : AbstractCoroutineContextElement(Key) {
-    companion object Key : CoroutineContext.Key<ServerConnectTimeout>
-}
-
-/** A server audio track's channel layout as release names write it ("5.1", "7.1"), or null when the server gives none. */
-internal fun serverChannelLayout(layout: String?, channels: Int?): String? {
-    val name = layout?.trim()?.lowercase().orEmpty()
-    SERVER_CHANNEL_LAYOUT.find(name)?.let { return it.value }
-    if (name.startsWith("stereo")) return "2.0"
-    if (name == "mono") return "1.0"
-    return when (val count = channels ?: 0) {
-        0 -> null
-        1 -> "1.0"
-        2 -> "2.0"
-        3 -> "2.1"
-        6 -> "5.1"
-        7 -> "6.1"
-        8 -> "7.1"
-        else -> if (count > 0) "$count.0" else null
-    }
-}
-
-private val SERVER_CHANNEL_LAYOUT = Regex("""^\d+\.\d""")
-
-/** The order the server list is shown in: grouped by server type, then by name. */
-fun List<ServerConnection>.sortedByTypeThenName(
-    locale: Locale = Locale.getDefault(),
-    typeName: (ServerConnection) -> String
-): List<ServerConnection> {
-    val collator = Collator.getInstance(locale).apply { strength = Collator.SECONDARY }
-    return sortedWith(
-        compareBy<ServerConnection, String>(collator) { typeName(it).trim() }
-            .thenBy(collator) { it.shownName.trim() }
-            .thenBy { it.id }
-    )
-}

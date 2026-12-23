@@ -40,7 +40,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -55,7 +54,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -92,7 +90,6 @@ fun PostPlayOverlay(
     val isAutoPlayPlayable = (mode as? PostPlayMode.AutoPlay)?.nextEpisode?.hasAired == true
 
     var placedFocused by remember(isAutoPlay, controlsVisible) { mutableStateOf(false) }
-    var cardFocused by remember { mutableStateOf(false) }
 
     val slideRtl = isRtlLayout()
     val transition = updateTransition(targetState = mode, label = "PostPlayMode")
@@ -114,16 +111,16 @@ fun PostPlayOverlay(
             onClick = onCardClick,
             shape = CardDefaults.shape(shape = RoundedCornerShape(14.dp)),
             colors = CardDefaults.colors(
-                containerColor = com.nuvio.tv.ui.v2.components.arcSurfaceColor(Color(0xE3191919)),
-                focusedContainerColor = com.nuvio.tv.ui.v2.components.arcSurfaceColor(Color(0xE3191919)),
+                containerColor = Color(0xE3191919),
+                focusedContainerColor = Color(0xE3191919),
             ),
             border = CardDefaults.border(
                 border = Border(
-                    border = BorderStroke(NuvioTheme.spacing.hairline, com.nuvio.tv.ui.v2.components.arcControlLine(Color.White.copy(alpha = 0.16f))),
+                    border = BorderStroke(NuvioTheme.spacing.hairline, Color.White.copy(alpha = 0.16f)),
                     shape = RoundedCornerShape(14.dp),
                 ),
                 focusedBorder = Border(
-                    border = BorderStroke(NuvioTheme.spacing.xxs, com.nuvio.tv.ui.v2.components.arcRingUnlessCut(Color.White)),
+                    border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
                     shape = RoundedCornerShape(14.dp),
                 ),
             ),
@@ -131,8 +128,6 @@ fun PostPlayOverlay(
             modifier = Modifier
                 .width(420.dp)
                 .focusRequester(nextEpisodeFocusRequester)
-                .onFocusChanged { cardFocused = it.isFocused }
-                .then(with(com.nuvio.tv.ui.v2.components.ObsidianGlass) { Modifier.originalCutRing(RoundedCornerShape(14.dp), { cardFocused }, originalCutRing()) })
                 .onPlaced {
                     if (isAutoPlay && !controlsVisible && !placedFocused) {
                         placedFocused = true
@@ -196,13 +191,10 @@ private fun AutoPlayBody(
 
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
             Text(
-                text = nextEpisode.mixName?.let { stringResource(R.string.scout_mixes_next_in, it) }
-                    ?: stringResource(R.string.next_episode_label),
+                text = stringResource(R.string.next_episode_label),
                 color = Color.White.copy(alpha = 0.8f),
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
             )
             Spacer(modifier = Modifier.height(NuvioTheme.spacing.xxs))
             Text(
@@ -214,9 +206,6 @@ private fun AutoPlayBody(
                 fontWeight = FontWeight.SemiBold,
             )
             val statusText = when {
-                nextEpisode.mixName != null -> mode.countdownSec?.let {
-                    pluralStringResource(R.plurals.scout_mixes_starts_in, it, it)
-                }
                 !isPlayable && !nextEpisode.unairedMessage.isNullOrBlank() -> nextEpisode.unairedMessage
                 mode.searching -> stringResource(R.string.next_episode_finding_source)
                 !mode.sourceName.isNullOrBlank() && mode.countdownSec != null ->
@@ -234,7 +223,7 @@ private fun AutoPlayBody(
                 .padding(start = NuvioTheme.spacing.sm)
                 .clip(CircleShape)
                 .border(
-                    BorderStroke(NuvioTheme.spacing.hairline, com.nuvio.tv.ui.v2.components.arcControlLine(Color.White.copy(alpha = 0.2f))),
+                    BorderStroke(NuvioTheme.spacing.hairline, Color.White.copy(alpha = 0.2f)),
                     CircleShape,
                 )
                 .padding(horizontal = 10.dp, vertical = 6.dp),
@@ -361,29 +350,25 @@ private fun PostPlayPillButton(
     focusRequester: FocusRequester,
     modifier: Modifier = Modifier,
 ) {
-    var focused by remember { mutableStateOf(false) }
     Card(
         onClick = onClick,
         shape = CardDefaults.shape(shape = CircleShape),
         colors = CardDefaults.colors(
             containerColor = Color.Transparent,
-            focusedContainerColor = com.nuvio.tv.ui.v2.components.arcControlFocusFill(Color.White.copy(alpha = 0.15f)),
+            focusedContainerColor = Color.White.copy(alpha = 0.15f),
         ),
         border = CardDefaults.border(
             border = Border(
-                border = BorderStroke(NuvioTheme.spacing.hairline, com.nuvio.tv.ui.v2.components.arcControlLine(Color.White.copy(alpha = 0.2f))),
+                border = BorderStroke(NuvioTheme.spacing.hairline, Color.White.copy(alpha = 0.2f)),
                 shape = CircleShape,
             ),
             focusedBorder = Border(
-                border = BorderStroke(NuvioTheme.spacing.xxs, com.nuvio.tv.ui.v2.components.arcOwnRing(Color.White)),
+                border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
                 shape = CircleShape,
             ),
         ),
         scale = CardDefaults.scale(focusedScale = 1f),
-        modifier = modifier
-            .focusRequester(focusRequester)
-            .onFocusChanged { focused = it.isFocused }
-            .then(with(com.nuvio.tv.ui.v2.components.ObsidianGlass) { Modifier.originalCutRing(CircleShape, { focused }, originalCutRing()) }),
+        modifier = modifier.focusRequester(focusRequester),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -392,12 +377,12 @@ private fun PostPlayPillButton(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = if (focused) com.nuvio.tv.ui.v2.components.arcControlFocusContent(iconTint) else iconTint,
+                tint = iconTint,
                 modifier = Modifier.size(14.dp),
             )
             Text(
                 text = label,
-                color = if (focused) com.nuvio.tv.ui.v2.components.arcControlFocusContent(textColor) else textColor,
+                color = textColor,
                 fontSize = 12.sp,
                 modifier = Modifier.padding(start = 3.dp),
             )
@@ -467,5 +452,5 @@ private fun nextEpisodeDisplayLabel(nextEpisode: NextEpisodeInfo): String {
         nextEpisode.episode,
     )
     val localizedTitle = nextEpisode.title.localizeEpisodeTitle(context)
-    return listOfNotNull(nextEpisode.showName, code, localizedTitle).joinToString(" • ")
+    return "$code • $localizedTitle"
 }

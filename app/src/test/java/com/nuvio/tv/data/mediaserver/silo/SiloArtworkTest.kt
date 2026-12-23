@@ -1,5 +1,6 @@
 package com.nuvio.tv.data.mediaserver.silo
 
+import kotlinx.coroutines.test.runTest
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -11,85 +12,69 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class SiloArtworkTest {
-    private val base = "http://silo.local:8090/api/v2/artwork/tmdb/movies/603"
-    private val nowSeconds = 1_000_000L
+    private val stale = "https://silo.example.com/api/v2/artwork/a.jpg?exp=1000&sig=old"
+    private val fresh = "https://silo.example.com/api/v2/artwork/a.jpg?exp=2000000000&sig=new"
+    private var fetches = 0
+    private val refresher = SiloArtworkRefresher(
+        fetch = { fetches++; mapOf(SiloArtworkKind.POSTER to fresh) },
+        now = { 1_500_000L }
+    )
 
-    private fun link(kind: String, exp: Long, sig: String) = "$base/$kind/w500.r1.webp?exp=$exp&sig=$sig"
+    @Test
+    fun aLinkNamesItsTitle() {
+        val link = SiloArtworkLink.mark(stale, "c1", "movie-tmdb-6.03", SiloArtworkKind.POSTER)
 
-    private class Fake(private val status: (Request) -> Int) {
+        val mark = SiloArtworkLink.parse(link.toHttpUrl())
+
+        assertEquals(SiloArtworkMark("c1", "movie-tmdb-6.03", SiloArtworkKind.POSTER), mark)
+        assertEquals(1000L, SiloArtworkLink.expiresAt(link.toHttpUrl()))
+        assertNull(SiloArtworkLink.parse(stale.toHttpUrl()))
+    }
+
+    @Test
+    fun anExpiredLinkIsSwappedBeforeItIsFetched() {
         val sent = mutableListOf<Request>()
-        fun client(interceptor: SiloArtworkInterceptor): OkHttpClient = OkHttpClient.Builder()
-            .addInterceptor(interceptor)
+        val client = OkHttpClient.Builder()
+            .addInterceptor(SiloArtworkInterceptor({ refresher }, nowSeconds = { 1_500L }))
             .addInterceptor { chain ->
-                val request = chain.request()
-                synchronized(sent) { sent += request }
-                Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(status(request)).message("x")
-                    .body("img".toResponseBody(null)).build()
+                sent += chain.request()
+                Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                    .body(ByteArray(0).toResponseBody()).build()
             }
             .build()
-    }
+        val link = SiloArtworkLink.mark(stale, "c1", "movie-tmdb-603", SiloArtworkKind.POSTER)
 
-    private fun setup(status: (Request) -> Int = { 200 }, links: Map<SiloArtworkKind, String>? = null): Triple<Fake, OkHttpClient, () -> Int> {
-        var fetches = 0
-        val refresher = SiloArtworkRefresher(
-            fetch = { fetches++; links },
-            now = { nowSeconds * 1_000L }
-        )
-        val fake = Fake(status)
-        return Triple(fake, fake.client(SiloArtworkInterceptor({ refresher }, { nowSeconds })), { fetches })
-    }
+        client.newCall(Request.Builder().url(link).build()).execute().close()
 
-    private fun OkHttpClient.get(url: String) = newCall(Request.Builder().url(url).build()).execute().use { it.code }
-
-    @Test
-    fun aMarkNamesItsTitleAndSurvivesOddIds() {
-        val marked = SiloArtworkLink.mark(link("poster", 1, "a"), "c1", "local.12#a b", SiloArtworkKind.POSTER)
-
-        assertEquals(SiloArtworkMark("c1", "local.12#a b", SiloArtworkKind.POSTER), SiloArtworkLink.parse(marked.toHttpUrl()))
-        assertEquals("$base/poster/w500.r1.webp", marked.toHttpUrl().newBuilder().query(null).fragment(null).build().toString())
-        assertNull(SiloArtworkLink.parse(link("poster", 1, "a").toHttpUrl()))
+        assertEquals("new", sent.single().url.queryParameter("sig"))
     }
 
     @Test
-    fun anExpiredLinkIsSwappedForAFreshOneOncePerTitle() {
-        val fresh = mapOf(
-            SiloArtworkKind.POSTER to link("poster", nowSeconds + 14_400, "new1"),
-            SiloArtworkKind.BACKGROUND to link("backdrop", nowSeconds + 14_400, "new2")
-        )
-        val (fake, client, fetches) = setup(links = fresh)
+    fun aRefusedLinkIsTriedOnceMoreWithAFreshOne() {
+        val sent = mutableListOf<Request>()
+        val client = OkHttpClient.Builder()
+            .addInterceptor(SiloArtworkInterceptor({ refresher }, nowSeconds = { 0L }))
+            .addInterceptor { chain ->
+                sent += chain.request()
+                val code = if (chain.request().url.queryParameter("sig") == "old") 403 else 200
+                Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(code).message("x")
+                    .body(ByteArray(0).toResponseBody()).build()
+            }
+            .build()
+        val link = SiloArtworkLink.mark(stale, "c1", "movie-tmdb-603", SiloArtworkKind.POSTER)
 
-        assertEquals(200, client.get(SiloArtworkLink.mark(link("poster", nowSeconds - 10, "old1"), "c1", "movie-tmdb-603", SiloArtworkKind.POSTER)))
-        assertEquals(200, client.get(SiloArtworkLink.mark(link("backdrop", nowSeconds - 10, "old2"), "c1", "movie-tmdb-603", SiloArtworkKind.BACKGROUND)))
+        client.newCall(Request.Builder().url(link).build()).execute().close()
 
-        assertEquals(listOf("new1", "new2"), fake.sent.map { it.url.queryParameter("sig") })
-        assertEquals(listOf<String?>(null, null), fake.sent.map { it.url.fragment })
-        assertEquals(1, fetches())
+        assertEquals(listOf("old", "new"), sent.map { it.url.queryParameter("sig") })
     }
 
     @Test
-    fun aLinkStillValidGoesAsItIsAndARefusalIsRetriedWithAFreshOne() {
-        val fresh = mapOf(SiloArtworkKind.POSTER to link("poster", nowSeconds + 14_400, "new"))
-        val (fake, client, fetches) = setup(status = { if (it.url.queryParameter("sig") == "gone") 404 else 200 }, links = fresh)
+    fun freshLinksAreKeptPerTitle() = runTest {
+        val mark = SiloArtworkMark("c1", "movie-tmdb-603", SiloArtworkKind.POSTER)
 
-        assertEquals(200, client.get(SiloArtworkLink.mark(link("poster", nowSeconds + 3_600, "ok"), "c1", "movie-tmdb-603", SiloArtworkKind.POSTER)))
-        assertEquals(0, fetches())
-        assertEquals(200, client.get(SiloArtworkLink.mark(link("poster", nowSeconds + 3_600, "gone"), "c1", "movie-tmdb-603", SiloArtworkKind.POSTER)))
+        refresher.freshLink(mark, stale.toHttpUrl())
+        refresher.freshLink(mark.copy(kind = SiloArtworkKind.BACKGROUND), stale.toHttpUrl())
 
-        assertEquals(listOf("ok", "gone", "new"), fake.sent.map { it.url.queryParameter("sig") })
-        assertEquals(1, fetches())
-    }
-
-    @Test
-    fun otherLinksAndFailedLookupsAreLeftAlone() {
-        val (fake, client, fetches) = setup(links = null)
-
-        assertEquals(200, client.get("https://image.tmdb.org/t/p/w500/x.jpg"))
-        assertEquals(0, fetches())
-        repeat(2) {
-            client.get(SiloArtworkLink.mark(link("poster", nowSeconds - 10, "old"), "c1", "movie-tmdb-603", SiloArtworkKind.POSTER))
-        }
-
-        assertEquals(listOf(null, "old", "old"), fake.sent.map { it.url.queryParameter("sig") })
-        assertEquals(1, fetches())
+        assertEquals(1, fetches)
     }
 }

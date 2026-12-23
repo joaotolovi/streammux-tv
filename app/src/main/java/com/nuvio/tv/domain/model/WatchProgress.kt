@@ -28,8 +28,6 @@ data class WatchProgress(
     val traktShowId: Int? = null,
     val traktEpisodeId: Int? = null,
     val simklPlaybackId: Long? = null,
-    /** MDBList paused-session id, used to clear the session server-side. */
-    val mdbListPlaybackId: Long? = null,
     override val trackingProviderId: String? = null,
     override val trackingProviderItemId: String? = null,
     override val trackingSourceUrl: String? = null,
@@ -106,14 +104,14 @@ data class WatchProgress(
         // Position is the most precise resume indicator. Prefer it over
         // progressPercent even when saved duration is 0 (e.g. progress was
         // saved while paused and getEffectiveDuration returned 0).
-        if (position > 0 && position < actualDuration) {
-            return position
+        if (position > 0) {
+            return position.coerceIn(0L, actualDuration)
         }
         progressPercent?.let { explicitPercent ->
             val fraction = (explicitPercent / 100f).coerceIn(0f, 1f)
             return (actualDuration * fraction).toLong()
         }
-        return 0L
+        return position.coerceAtLeast(0L)
     }
 }
 
@@ -127,14 +125,5 @@ data class NextToWatch(
     val nextVideoId: String?,           // Video ID to play next
     val nextSeason: Int?,               // Next season number
     val nextEpisode: Int?,              // Next episode number
-    val displayText: String,             // Text to show on button (e.g., "Resume S1E2", "Play S1E3")
-    /**
-     * Fork: true when every available episode of a series is
-     * watched and none is resumable - e.g. the newest aired episode was just
-     * finished and the next is unreleased. The Play target is then the LAST
-     * episode (an honest replay) and the details-page hero source line
-     * suppresses itself (no preview, no prefetch). Default false keeps every
-     * other construction site unchanged.
-     */
-    val isCaughtUp: Boolean = false
+    val displayText: String             // Text to show on button (e.g., "Resume S1E2", "Play S1E3")
 )

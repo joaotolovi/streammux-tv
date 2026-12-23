@@ -7,11 +7,12 @@ import com.nuvio.tv.ui.theme.NuvioTheme
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
@@ -27,13 +28,15 @@ import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -42,6 +45,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Card
@@ -52,6 +56,8 @@ import androidx.compose.ui.res.stringResource
 import com.nuvio.tv.R
 import com.nuvio.tv.data.repository.SkipInterval
 import com.nuvio.tv.data.repository.segmentCategory
+import com.nuvio.tv.ui.components.FixedMotionDurationScale
+import kotlinx.coroutines.withContext
 
 /**
  * Skip Intro/Outro/Recap button for the player.
@@ -88,7 +94,7 @@ fun SkipIntroButton(
     val internalFocusRequester = remember { FocusRequester() }
     val activeFocusRequester = focusRequester ?: internalFocusRequester
     var isFocused by remember { mutableStateOf(false) }
-    var progress by remember { mutableFloatStateOf(0f) }
+    val progress = remember { Animatable(1f) }
 
     // Reset auto-hide and progress when interval category changes (opening/ending/recap),
     // but not when the same category switches provider (e.g. op[aniskip] -> intro[chapters]).
@@ -96,14 +102,14 @@ fun SkipIntroButton(
     LaunchedEffect(intervalCategory) {
         autoHidden = false
         manuallyDismissed = false
-        progress = 0f
+        progress.snapTo(0f)
     }
 
     LaunchedEffect(dismissed) {
         if (!dismissed) {
             if (!manuallyDismissed) {
                 autoHidden = false
-                progress = 0f
+                progress.snapTo(0f)
             }
         } else {
             manuallyDismissed = true
@@ -113,7 +119,12 @@ fun SkipIntroButton(
     // Auto-hide after 10 seconds — pause countdown while controls are visible
     LaunchedEffect(shouldShow, autoHidden, controlsVisible) {
         if (shouldShow && !autoHidden && !controlsVisible) {
-            runSkipIntroAutoHide(progress) { progress = it }
+            withContext(FixedMotionDurationScale) {
+                progress.animateTo(1f, animationSpec = tween(
+                    durationMillis = skipIntroAutoHideRemainingMs(progress.value),
+                    easing = LinearEasing
+                ))
+            }
             autoHidden = true
         }
     }
@@ -203,8 +214,8 @@ fun SkipIntroButton(
                     if (it.isFocused) onFocused?.invoke()
                 },
             colors = CardDefaults.colors(
-                containerColor = com.nuvio.tv.ui.v2.components.arcSurfaceColor(NuvioPrimitives.neutral875.copy(alpha = 0.85f)),
-                focusedContainerColor = com.nuvio.tv.ui.v2.components.arcFilmControlFocusFill(Color.White)
+                containerColor = NuvioPrimitives.neutral875.copy(alpha = 0.85f),
+                focusedContainerColor = NuvioTheme.colors.Secondary
             ),
             shape = CardDefaults.shape(shape = RoundedCornerShape(NuvioTheme.radii.md))
         ) {
@@ -218,30 +229,37 @@ fun SkipIntroButton(
                     Icon(
                         imageVector = Icons.Default.SkipNext,
                         contentDescription = null,
-                        tint = if (isFocused) com.nuvio.tv.ui.v2.components.arcControlFocusContent(Color(0xFF16161A)) else Color.White,
+                        tint = if (isFocused) NuvioTheme.colors.OnSecondary else Color.White,
                         modifier = Modifier.size(20.dp)
                     )
                     Text(
                         text = getSkipLabel(lastType, targetsPostCredits),
-                        color = if (isFocused) com.nuvio.tv.ui.v2.components.arcControlFocusContent(Color(0xFF16161A)) else Color.White,
+                        color = if (isFocused) NuvioTheme.colors.OnSecondary else Color.White,
                         fontSize = 14.sp,
                         modifier = Modifier.padding(start = NuvioTheme.spacing.sm)
                     )
                 }
+                val showProgressBar = !(controlsVisible || autoHidden || dismissed)
+                val trackColor = Color.White.copy(alpha = 0.15f)
+                val fillColor = NuvioPrimitives.neutral875.copy(alpha = 0.85f)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(NuvioTheme.spacing.xs)
                         .clip(RoundedCornerShape(bottomStart = NuvioTheme.spacing.md, bottomEnd = NuvioTheme.spacing.md))
-                        .background(if (controlsVisible || autoHidden || dismissed) Color.Transparent else com.nuvio.tv.ui.v2.components.arcControlLine(Color.White.copy(alpha = 0.15f)))
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(progress)
-                            .height(NuvioTheme.spacing.xs)
-                            .background(NuvioPrimitives.neutral875.copy(alpha = if (controlsVisible || autoHidden || dismissed) 0f else 0.85f))
-                    )
-                }
+                        .drawBehind {
+                            if (!showProgressBar) return@drawBehind
+                            drawRect(color = trackColor)
+                            val fillWidth = size.width * progress.value.coerceIn(0f, 1f)
+                            if (fillWidth <= 0f) return@drawBehind
+                            val startX = if (layoutDirection == LayoutDirection.Rtl) size.width - fillWidth else 0f
+                            drawRect(
+                                color = fillColor,
+                                topLeft = Offset(startX, 0f),
+                                size = Size(fillWidth, size.height)
+                            )
+                        }
+                )
             }
         }
     }

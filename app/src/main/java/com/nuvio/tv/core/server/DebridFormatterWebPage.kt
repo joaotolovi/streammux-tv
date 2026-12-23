@@ -53,9 +53,11 @@ object DebridFormatterWebPage {
     margin-bottom: 2.5rem;
   }
   .header-logo {
-    height: 48px;
+    height: 40px;
     width: auto;
     margin-bottom: 0.5rem;
+    filter: brightness(0) invert(1);
+    opacity: 0.9;
   }
   .header p {
     font-size: 0.875rem;
@@ -264,7 +266,7 @@ object DebridFormatterWebPage {
   @media (max-width: 480px) {
     .page { padding: 0 1rem 5rem; }
     .header { padding: 2rem 0 2rem; }
-    .header-logo { height: 40px; }
+    .header-logo { height: 32px; }
     .grid { grid-template-columns: 1fr; }
     .actions { flex-direction: column; }
     .tabs { grid-template-columns: 1fr; }
@@ -275,7 +277,7 @@ object DebridFormatterWebPage {
 <body>
 <div class="page">
   <div class="header">
-    <img src="/logo.png" alt="$appName" class="header-logo">
+    <img src="/logo.png" alt="NuvioTV" class="header-logo">
     <p>${s(R.string.web_debrid_title, "Direct Debrid Settings").html()}</p>
   </div>
 
@@ -330,10 +332,6 @@ object DebridFormatterWebPage {
       <div class="field">
         <label for="maxPerQuality">${s(R.string.web_debrid_per_quality, "Per Quality").html()}</label>
         <input id="maxPerQuality" type="number" min="0" max="100" inputmode="numeric">
-      </div>
-      <div class="field">
-        <label for="maxPerResolutionQuality">${s(R.string.web_debrid_per_resolution_quality, "Per Resolution and Quality").html()}</label>
-        <input id="maxPerResolutionQuality" type="number" min="0" max="100" inputmode="numeric">
       </div>
       <div class="field">
         <label for="sizeMinGb">${s(R.string.web_debrid_min_size_gb, "Min Size GB").html()}</label>
@@ -462,7 +460,6 @@ function collectPreferences(){
     maxResults:numberValue('maxResults'),
     maxPerResolution:numberValue('maxPerResolution'),
     maxPerQuality:numberValue('maxPerQuality'),
-    maxPerResolutionQuality:numberValue('maxPerResolutionQuality'),
     sizeMinGb:numberValue('sizeMinGb'),
     sizeMaxGb:numberValue('sizeMaxGb'),
     sortCriteria:sortCriteriaForPreset(document.getElementById('sortPreset').value),
@@ -474,7 +471,7 @@ function collectPreferences(){
 }
 function applyPreferences(prefs){
   const p=prefs||{};
-  ['maxResults','maxPerResolution','maxPerQuality','maxPerResolutionQuality','sizeMinGb','sizeMaxGb'].forEach(id=>{document.getElementById(id).value=p[id]||0;});
+  ['maxResults','maxPerResolution','maxPerQuality','sizeMinGb','sizeMaxGb'].forEach(id=>{document.getElementById(id).value=p[id]||0;});
   document.getElementById('sortPreset').value=presetForSortCriteria(p.sortCriteria);
   groups.forEach(([id])=>setChecks(id,p[id]));
   document.getElementById('requiredReleaseGroups').value=(p.requiredReleaseGroups||[]).join('\\n');

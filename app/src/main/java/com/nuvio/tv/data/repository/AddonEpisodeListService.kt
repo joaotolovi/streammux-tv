@@ -25,20 +25,8 @@ import javax.inject.Singleton
 class AddonEpisodeListService @Inject constructor(
     private val metaRepository: MetaRepository
 ) {
-    internal companion object {
-        /** A show no addon numbered is asked again after this long, not on every Continue Watching update. */
-        const val MISS_RETRY_MS = 10 * 60_000L
-        /** A lookup that timed out, failed or was rate limited is tried again sooner. */
-        const val FAILED_RETRY_MS = 60_000L
-        const val MAX_REMEMBERED_MISSES = 256
-    }
-
-    internal var nowMs: () -> Long = System::currentTimeMillis
     private val cacheMutex = Mutex()
     private val episodesCache = mutableMapOf<String, List<EpisodeMappingEntry>>()
-    private val missRetryAtMs = LinkedHashMap<String, Long>()
-
-    private class SeriesMetaLookup(val meta: Meta?, val definiteMiss: Boolean)
     // In-flight dedup: prevents multiple concurrent coroutines from fetching
     // the same show's addon episodes simultaneously.
     private val episodesInFlight = mutableMapOf<String, CompletableDeferred<List<EpisodeMappingEntry>>>()
@@ -76,10 +64,9 @@ class AddonEpisodeListService @Inject constructor(
     ): List<EpisodeMappingEntry> {
         val cacheKey = cacheKey(contentId, contentType)
 
-        // Fast path: cache hit, or a recent miss
+        // Fast path: cache hit
         cacheMutex.withLock {
             episodesCache[cacheKey]?.let { return it }
-            if (isRecentMiss(cacheKey)) return emptyList()
         }
 
         // Dedup: if another coroutine is already fetching this show, await its result.
@@ -106,23 +93,14 @@ class AddonEpisodeListService @Inject constructor(
         }
 
         return try {
-            val lookup = fetchSeriesMeta(contentId, contentType)
-            val episodes = lookup.meta?.videos?.toEpisodeMappingEntries() ?: emptyList()
-            cacheMutex.withLock {
-                if (episodes.isNotEmpty()) {
-                    episodesCache[cacheKey] = episodes
-                    missRetryAtMs.remove(cacheKey)
-                } else {
-                    rememberMiss(cacheKey, if (lookup.definiteMiss) MISS_RETRY_MS else FAILED_RETRY_MS)
-                }
+            val meta = fetchSeriesMeta(contentId, contentType)
+            val episodes = meta?.videos?.toEpisodeMappingEntries() ?: emptyList()
+            if (episodes.isNotEmpty()) {
+                cacheMutex.withLock { episodesCache[cacheKey] = episodes }
             }
             deferred.complete(episodes)
             episodes
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            deferred.completeExceptionally(e)
-            throw e
         } catch (e: Exception) {
-            cacheMutex.withLock { rememberMiss(cacheKey, FAILED_RETRY_MS) }
             deferred.completeExceptionally(e)
             emptyList()
         } finally {
@@ -130,26 +108,11 @@ class AddonEpisodeListService @Inject constructor(
         }
     }
 
-    private fun isRecentMiss(cacheKey: String): Boolean {
-        val retryAt = missRetryAtMs[cacheKey] ?: return false
-        if (nowMs() < retryAt) return true
-        missRetryAtMs.remove(cacheKey)
-        return false
-    }
-
-    private fun rememberMiss(cacheKey: String, retryAfterMs: Long) {
-        missRetryAtMs.remove(cacheKey)
-        missRetryAtMs[cacheKey] = nowMs() + retryAfterMs
-        while (missRetryAtMs.size > MAX_REMEMBERED_MISSES) {
-            missRetryAtMs.remove(missRetryAtMs.keys.first())
-        }
-    }
-
     private fun cacheKey(contentId: String, contentType: String): String {
         return "${contentType.trim().lowercase()}|${contentId.trim()}"
     }
 
-    private suspend fun fetchSeriesMeta(contentId: String, contentType: String): SeriesMetaLookup {
+    private suspend fun fetchSeriesMeta(contentId: String, contentType: String): Meta? {
         val typeCandidates = buildList {
             val normalized = contentType.lowercase()
             if (normalized.isNotBlank()) add(normalized)
@@ -158,7 +121,7 @@ class AddonEpisodeListService @Inject constructor(
                 add("tv")
             }
         }.distinct()
-        if (typeCandidates.isEmpty()) return SeriesMetaLookup(null, definiteMiss = true)
+        if (typeCandidates.isEmpty()) return null
 
         val idCandidates = buildList {
             add(contentId)
@@ -166,7 +129,6 @@ class AddonEpisodeListService @Inject constructor(
             if (contentId.startsWith("trakt:")) add(contentId.substringAfter(':'))
         }.distinct()
 
-        var definiteMiss = true
         for (type in typeCandidates) {
             for (candidateId in idCandidates) {
                 val result = try {
@@ -175,21 +137,16 @@ class AddonEpisodeListService @Inject constructor(
                             .dropWhile { it is NetworkResult.Loading }
                             .firstOrNull()
                     }
-                } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                    throw cancelled
                 } catch (_: Exception) {
                     null
-                }
-                when (result) {
-                    is NetworkResult.Success -> if (result.data.videos.any { it.season != null && it.episode != null }) {
-                        return SeriesMetaLookup(result.data, definiteMiss = false)
-                    }
-                    is NetworkResult.Error -> if (result.code != NetworkResult.META_NOT_FOUND_CODE) definiteMiss = false
-                    else -> definiteMiss = false
+                } ?: continue
+                val meta = (result as? NetworkResult.Success)?.data ?: continue
+                if (meta.videos.any { it.season != null && it.episode != null }) {
+                    return meta
                 }
             }
         }
-        return SeriesMetaLookup(null, definiteMiss)
+        return null
     }
 
     private fun List<Video>.toEpisodeMappingEntries(): List<EpisodeMappingEntry> {

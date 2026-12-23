@@ -12,7 +12,6 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
@@ -157,58 +156,6 @@ class TraktEpisodeMappingServiceTest {
         assertNull(first.await())
         assertNull(withTimeout(1_000) { waiter.await() })
         coVerify(exactly = 1) { traktApi.getShowSeasons(any(), any(), any()) }
-    }
-
-    @Test
-    fun `a cancelled episode list request does not hold up later ones`() = runTest {
-        val requestStarted = CompletableDeferred<Unit>()
-        val service = service(stallingOnce(requestStarted, traktSeasons = listOf(48)), addonSeasons = listOf(24, 24))
-
-        val cancelled = launch {
-            service.resolveEpisodeMapping("tt1", "series", videoId = null, season = 2, episode = 11)
-        }
-        requestStarted.await()
-        cancelled.cancelAndJoin()
-
-        val mapped = service.resolveEpisodeMapping("tt1", "series", videoId = null, season = 2, episode = 11)
-
-        assertEquals(1, mapped?.season)
-        assertEquals(35, mapped?.episode)
-    }
-
-    @Test
-    fun `a caller waiting on a cancelled episode list request fetches the list itself`() = runTest {
-        val requestStarted = CompletableDeferred<Unit>()
-        val service = service(stallingOnce(requestStarted, traktSeasons = listOf(48)), addonSeasons = listOf(24, 24))
-
-        val cancelled = launch {
-            service.resolveEpisodeMapping("tt1", "series", videoId = null, season = 2, episode = 11)
-        }
-        requestStarted.await()
-        val waiting = async {
-            service.resolveEpisodeMapping("tt1", "series", videoId = null, season = 2, episode = 11)
-        }
-        runCurrent()
-        cancelled.cancelAndJoin()
-
-        val mapping = withTimeout(1_000) { waiting.await() }
-        assertEquals(1, mapping?.season)
-        assertEquals(35, mapping?.episode)
-    }
-
-    private fun stallingOnce(requestStarted: CompletableDeferred<Unit>, traktSeasons: List<Int>): TraktApi {
-        val answering = traktApi(traktSeasons)
-        var stalled = false
-        return mockk<TraktApi> {
-            coEvery { getShowSeasons(any(), any(), any()) } coAnswers {
-                if (!stalled) {
-                    stalled = true
-                    requestStarted.complete(Unit)
-                    awaitCancellation()
-                }
-                answering.getShowSeasons("Bearer a", "tt1", "episodes")
-            }
-        }
     }
 
     private fun chapterTitles(seasonCounts: List<Int>): (Int, Int) -> String = { season, episode ->

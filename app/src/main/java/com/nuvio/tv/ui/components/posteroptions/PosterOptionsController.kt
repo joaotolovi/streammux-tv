@@ -2,6 +2,8 @@ package com.nuvio.tv.ui.components.posteroptions
 
 import android.util.Log
 import android.widget.Toast
+import com.nuvio.tv.core.network.NetworkResult
+import com.nuvio.tv.core.tmdb.TmdbService
 import com.nuvio.tv.core.util.withAppLocale
 import com.nuvio.tv.core.tracking.TrackingMembershipRemovalConfirmation
 import com.nuvio.tv.core.tracking.TrackingProviderId
@@ -20,9 +22,11 @@ import com.nuvio.tv.domain.repository.LibraryRepository
 import com.nuvio.tv.domain.repository.MetaRepository
 import com.nuvio.tv.domain.repository.WatchProgressRepository
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -31,6 +35,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -48,12 +53,12 @@ class PosterOptionsController @Inject constructor(
     private val watchProgressRepository: WatchProgressRepository,
     private val metaRepository: MetaRepository,
     private val watchedSeriesStateHolder: WatchedSeriesStateHolder,
-    private val titleIdentity: PosterTitleIdentity
+    private val tmdbService: TmdbService
 ) {
     private val _state = MutableStateFlow(PosterOptionsState())
     val state: StateFlow<PosterOptionsState> = _state.asStateFlow()
 
-    private val targetFlow = MutableStateFlow<Pair<MetaPreview, TitleAlias?>?>(null)
+    private val targetFlow = MutableStateFlow<MetaPreview?>(null)
 
     private var scope: CoroutineScope? = null
     private var bound = false
@@ -89,23 +94,33 @@ class PosterOptionsController @Inject constructor(
             }
             .launchIn(scope)
 
+        // A dismissed dialog may reopen on this series before the repository write finishes.
+        targetFlow.flatMapLatest { item ->
+            if (item != null && isSeriesLikeType(item.apiType)) {
+                watchedSeriesStateHolder.pendingSeriesToggle(item.id).map { pending -> item to pending }
+            } else {
+                emptyFlow()
+            }
+        }.onEach { (item, pending) ->
+            _state.update { if (it.target == item) it.copy(isWatchedPending = pending) else it }
+        }.launchIn(scope)
+
         targetFlow
-            .flatMapLatest { shown ->
-                if (shown == null) {
+            .flatMapLatest { item ->
+                if (item == null) {
                     flowOf(false to false)
                 } else {
-                    val (item, alias) = shown
                     val isSeries = item.apiType.equals("series", ignoreCase = true) ||
                         item.apiType.equals("tv", ignoreCase = true) ||
                         item.apiType.equals("anime", ignoreCase = true)
                     if (isSeries) {
                         combine(
-                            libraryRepository.isInLibraryOrAlias(item.id, item.apiType, alias),
+                            libraryRepository.isInLibrary(item.id, item.apiType),
                             watchedSeriesStateHolder.fullyWatchedSeriesIds
                         ) { lib, watchedIds -> lib to (item.id in watchedIds) }
                     } else {
                         combine(
-                            libraryRepository.isInLibraryOrAlias(item.id, item.apiType, alias),
+                            libraryRepository.isInLibrary(item.id, item.apiType),
                             watchProgressRepository.isWatched(item.id, videoId = item.imdbId)
                         ) { lib, watched -> lib to watched }
                     }
@@ -126,69 +141,53 @@ class PosterOptionsController @Inject constructor(
         val launchScope = this.scope ?: return
         showJob?.cancel()
         showJob = launchScope.launch {
-            publishTarget(item, shown = item, addonBaseUrl = addonBaseUrl)
-            val saved = titleIdentity.resolve(item, addonBaseUrl)
-            if (saved != item) publishTarget(saved, shown = item, addonBaseUrl = addonBaseUrl)
-        }
-    }
-
-    private suspend fun publishTarget(target: MetaPreview, shown: MetaPreview, addonBaseUrl: String?) {
-        val alias = TitleAlias.between(target, shown)
-        val isSeries = target.apiType.equals("series", ignoreCase = true) ||
-            target.apiType.equals("tv", ignoreCase = true) ||
-            target.apiType.equals("anime", ignoreCase = true)
-        val initialIsInLibrary = runCatching {
-            libraryRepository.isInLibraryOrAlias(target.id, target.apiType, alias).first()
-        }.getOrDefault(false)
-        val initialIsWatched = if (isSeries) {
-            target.id in watchedSeriesStateHolder.fullyWatchedSeriesIds.value
-        } else {
-            runCatching {
-                watchProgressRepository.isWatched(target.id, videoId = target.imdbId).first()
+            val canonical = canonicalize(item)
+            val isSeries = canonical.apiType.equals("series", ignoreCase = true) ||
+                canonical.apiType.equals("tv", ignoreCase = true) ||
+                canonical.apiType.equals("anime", ignoreCase = true)
+            val initialIsInLibrary = runCatching {
+                libraryRepository.isInLibrary(canonical.id, canonical.apiType).first()
             }.getOrDefault(false)
-        }
+            val initialIsWatched = if (isSeries) {
+                canonical.id in watchedSeriesStateHolder.fullyWatchedSeriesIds.value
+            } else {
+                runCatching {
+                    watchProgressRepository.isWatched(canonical.id, videoId = canonical.imdbId).first()
+                }.getOrDefault(false)
+            }
 
-        _state.update { current ->
-            current.copy(
-                target = target,
-                originalItemId = shown.id,
-                libraryAlias = alias,
-                addonBaseUrl = addonBaseUrl.orEmpty(),
-                isInLibrary = initialIsInLibrary,
-                isWatched = initialIsWatched,
-                isLibraryPending = false,
-                isWatchedPending = false
-            )
+            _state.update { current ->
+                current.copy(
+                    target = canonical,
+                    originalItemId = item.id,
+                    addonBaseUrl = addonBaseUrl.orEmpty(),
+                    isInLibrary = initialIsInLibrary,
+                    isWatched = initialIsWatched,
+                    isLibraryPending = false,
+                    isWatchedPending = false
+                )
+            }
+            targetFlow.value = canonical
         }
-        targetFlow.value = target to alias
     }
 
-    suspend fun isInLibrary(item: MetaPreview): Boolean {
-        val saved = titleIdentity.resolve(item, null)
-        return runCatching {
-            libraryRepository.isInLibraryOrAlias(saved.id, saved.apiType, TitleAlias.between(saved, item)).first()
-        }.getOrDefault(false)
-    }
-
-    /** For a page with its own library button. Returns whether the title is in the library afterwards. */
-    suspend fun toggleLibraryOf(item: MetaPreview): Boolean {
-        val saved = titleIdentity.resolve(item, null)
-        val alias = TitleAlias.between(saved, item)
-        runCatching { libraryRepository.toggleDefaultMerging(saved.toLibraryEntryInput(null), alias) }
-            .onFailure { Log.w(TAG, "Failed to toggle library for ${saved.id}: ${it.message}") }
-        return runCatching {
-            libraryRepository.isInLibraryOrAlias(saved.id, saved.apiType, alias).first()
-        }.getOrDefault(false)
+    private suspend fun canonicalize(item: MetaPreview): MetaPreview {
+        if (item.id.startsWith("tt", ignoreCase = false)) return item
+        val tmdbNumber = parseContentIds(item.id).tmdb ?: item.id.toIntOrNull() ?: return item
+        val mediaType = if (item.apiType.equals("series", ignoreCase = true) ||
+            item.apiType.equals("tv", ignoreCase = true) ||
+            item.apiType.equals("anime", ignoreCase = true)
+        ) "tv" else "movie"
+        val imdb = runCatching { tmdbService.tmdbToImdb(tmdbNumber, mediaType) }.getOrNull()
+        return if (!imdb.isNullOrBlank()) item.copy(id = imdb) else item
     }
 
     private suspend fun ensureCanonical(): MetaPreview? {
-        val state = _state.value
-        val current = state.target ?: return null
-        val canonical = titleIdentity.resolve(current, state.addonBaseUrl.takeIf { it.isNotBlank() })
+        val current = _state.value.target ?: return null
+        val canonical = canonicalize(current)
         if (canonical.id != current.id && _state.value.target?.id == current.id) {
-            val alias = TitleAlias.between(canonical, current) ?: state.libraryAlias
-            _state.update { it.copy(target = canonical, libraryAlias = alias) }
-            targetFlow.value = canonical to alias
+            _state.update { it.copy(target = canonical) }
+            targetFlow.value = canonical
         }
         return canonical
     }
@@ -197,19 +196,18 @@ class PosterOptionsController @Inject constructor(
         showJob?.cancel()
         showJob = null
         targetFlow.value = null
-        _state.update { it.copy(target = null) }
+        _state.update { it.copy(target = null, isWatchedPending = false) }
     }
 
     fun toggleLibrary() {
         val state = _state.value
-        if (state.target == null) return
+        val item = state.target ?: return
         if (state.isLibraryPending) return
         val scope = this.scope ?: return
 
         _state.update { it.copy(isLibraryPending = true) }
         scope.launch {
-            val canonical = ensureCanonical() ?: return@launch
-            val input = canonical.toLibraryEntryInput(state.addonBaseUrl.takeIf { it.isNotBlank() })
+            val input = canonicalize(item).toLibraryEntryInput(state.addonBaseUrl.takeIf { it.isNotBlank() })
             applyLibraryToggle(input, wasInLibrary = state.isInLibrary, confirmedRemovalProviders = emptySet())
         }
     }
@@ -220,7 +218,7 @@ class PosterOptionsController @Inject constructor(
         confirmedRemovalProviders: Set<TrackingProviderId>
     ) {
         runCatching {
-            libraryRepository.toggleDefaultMerging(input, _state.value.libraryAlias, confirmedRemovalProviders)
+            libraryRepository.toggleDefault(input, confirmedRemovalProviders)
         }.onSuccess { result ->
             pendingToggleInput = input.takeIf { result.requiresRemovalConfirmation }
             _state.update {
@@ -231,8 +229,8 @@ class PosterOptionsController @Inject constructor(
                 )
             }
             if (!result.requiresRemovalConfirmation) {
-                val message = appContext.withAppLocale().libraryToggleMessage(wasInLibrary, result.addedStatus, result.added)
-                com.nuvio.tv.ui.components.ArcNotice.makeText(appContext, message, Toast.LENGTH_SHORT).show()
+                val message = appContext.withAppLocale().libraryToggleMessage(wasInLibrary, result.addedStatus)
+                Toast.makeText(appContext, message, Toast.LENGTH_SHORT).show()
             }
         }.onFailure { error ->
             Log.w(TAG, "Failed to toggle library for ${input.itemId}: ${error.message}")
@@ -263,7 +261,7 @@ class PosterOptionsController @Inject constructor(
         targetFlow.value = null
 
         scope.launch {
-            val canonical = titleIdentity.resolve(item, state.addonBaseUrl.takeIf { it.isNotBlank() })
+            val canonical = canonicalize(item)
             val input = canonical.toLibraryEntryInput(state.addonBaseUrl.takeIf { it.isNotBlank() })
             activeListPickerInput = input
             runCatching {
@@ -478,43 +476,38 @@ class PosterOptionsController @Inject constructor(
         if (state.isWatchedPending) return
         val scope = this.scope ?: return
 
-        val currentlyWatched = state.isWatched
-
-        // Optimistic UI update — badge changes immediately. Only this series' id changes, and only this
-        // id is reverted: the profile's saved ids can load in the meantime, and a copy of the ids taken
-        // now would drop them on revert.
-        val seriesId = item.id
-        // The profile the optimistic change was made for, or null when the holder dropped it or it changed
-        // nothing (the series' badge already matched): then there is nothing to revert.
-        val optimisticProfileId = watchedSeriesStateHolder.updateIds { ids ->
-            if (currentlyWatched) ids - seriesId else ids + seriesId
-        }
-
-        _state.update { it.copy(isWatchedPending = true) }
+        // The dialog dismisses immediately. Keep the clicked item and the action its label offered.
+        val toggle = watchedSeriesStateHolder.beginSeriesToggle(
+            item.id, watched = !state.isWatched, originalId = state.originalItemId
+        ) ?: return
+        var succeeded = false
         scope.launch {
-            val canonical = ensureCanonical() ?: return@launch
-            runCatching {
-                if (currentlyWatched) {
-                    unmarkSeriesWatched(canonical)
+            try {
+                if (!watchedSeriesStateHolder.isCurrent(toggle)) return@launch
+                val canonical = canonicalize(item)
+                if (!watchedSeriesStateHolder.includeCanonicalId(toggle, canonical.id)) return@launch
+                val episodes = fetchSeriesEpisodes(canonical).filter {
+                    it.season != null && it.episode != null && it.season != 0
+                }
+                if (!watchedSeriesStateHolder.isCurrent(toggle)) return@launch
+                if (toggle.watched) {
+                    markSeriesWatched(canonical, episodes)
                 } else {
-                    markSeriesWatched(canonical)
+                    unmarkSeriesWatched(canonical, episodes)
                 }
-            }.onFailure { error ->
-                Log.w(TAG, "Failed to toggle series watched for ${canonical.id}: ${error.message}")
-                // Revert optimistic update on failure, for the profile it was made in: after a
-                // profile switch the holder drops it instead of writing it to the new profile.
-                if (optimisticProfileId != null) {
-                    watchedSeriesStateHolder.updateIds(optimisticProfileId) { ids ->
-                        if (currentlyWatched) ids + seriesId else ids - seriesId
-                    }
-                }
+                succeeded = true
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.w(TAG, "Failed to toggle series watched for ${item.id}: ${error.message}")
             }
-            _state.update { it.copy(isWatchedPending = false) }
+        }.invokeOnCompletion {
+            // Also clear the preview if the screen is cancelled before launch runs.
+            watchedSeriesStateHolder.finishSeriesToggle(toggle, succeeded)
         }
     }
 
-    private suspend fun markSeriesWatched(item: MetaPreview) {
-        val episodes = fetchSeriesEpisodes(item).filter { it.season != null && it.episode != null && it.season != 0 }
+    private suspend fun markSeriesWatched(item: MetaPreview, episodes: List<Video>) {
         // Without episodes the only mark left is a show-level one, which trackers answer by marking
         // every episode watched. Fail instead so the optimistic badge is reverted.
         check(episodes.isNotEmpty()) { "No episodes found for ${item.id}" }
@@ -540,10 +533,9 @@ class PosterOptionsController @Inject constructor(
         watchProgressRepository.markAsCompletedBatch(progressList)
     }
 
-    private suspend fun unmarkSeriesWatched(item: MetaPreview) {
-        val episodes = fetchSeriesEpisodes(item).filter { it.season != null && it.episode != null && it.season != 0 }
+    private suspend fun unmarkSeriesWatched(item: MetaPreview, episodes: List<Video>) {
         if (episodes.isEmpty()) {
-            watchProgressRepository.removeFromHistory(item.id, videoId = item.imdbId, wholeSeries = true)
+            watchProgressRepository.removeFromHistory(item.id, videoId = item.imdbId)
             return
         }
 
@@ -558,15 +550,14 @@ class PosterOptionsController @Inject constructor(
         val type = if (item.apiType.equals("tv", ignoreCase = true) ||
             item.apiType.equals("anime", ignoreCase = true)
         ) "series" else item.apiType
-        val addonBaseUrl = _state.value.addonBaseUrl.takeIf { it.isNotBlank() }
-        return lookUpSeriesEpisodes(
-            metaRepository = metaRepository,
-            item = item,
-            type = type,
-            addonBaseUrl = addonBaseUrl,
-            resolve = { titleIdentity.resolve(it, addonBaseUrl) },
-            pick = { it.videos }
-        )
+        var episodes: List<Video> = emptyList()
+        metaRepository.getMetaFromPrimaryAddon(type, item.id)
+            .collect { networkResult ->
+                if (networkResult is NetworkResult.Success) {
+                    episodes = networkResult.data.videos
+                }
+            }
+        return episodes
     }
 
     private var activeListPickerInput: LibraryEntryInput? = null

@@ -38,7 +38,7 @@ internal object HevcDvRpuStripper {
                 nalSize = (nalSize shl 8) or (sample[pos + i].toInt() and 0xFF)
             }
             val nalStart = pos + nalLengthFieldLength
-            if (nalSize <= 0 || nalSize > sampleLen - nalStart) return false
+            if (nalSize <= 0 || nalStart + nalSize > sampleLen) return false
             val nalHeader = sample[nalStart].toInt()
             val nalType = (nalHeader ushr 1) and 0x3F
             val layerId =
@@ -50,7 +50,7 @@ internal object HevcDvRpuStripper {
                 }
             val isRpu = nalType == NAL_TYPE_DV_RPU
             val isEnhancementLayer =
-                layerId > 0 || nalType == NAL_TYPE_DV_EL
+                layerId > 0
             val shouldDrop = isRpu || isEnhancementLayer
             if (shouldDrop) {
                 changed = true
@@ -101,7 +101,7 @@ internal object HevcDvRpuStripper {
         while (offset + nalUnitLengthFieldLength <= sampleLength) {
             val nalSize = readLengthField(sample, offset, nalUnitLengthFieldLength)
             offset += nalUnitLengthFieldLength
-            if (nalSize <= 0 || nalSize > sampleLength - offset) break
+            if (nalSize <= 0 || offset + nalSize > sampleLength) break
             val nalType = (sample[offset].toInt() ushr 1) and 0x3F
             if (nalType == NAL_TYPE_PREFIX_SEI && nalSize >= 3) {
                 // payload_type is a single byte here since 137/144 < 0xFF
@@ -116,125 +116,6 @@ internal object HevcDvRpuStripper {
         }
         return found
     }
-
-    /**
-     * Locates the first DV RPU NAL (HEVC type 62) in a length-delimited
-     * (MP4/fMP4/MKV) sample and returns (nalOffset, nalSize) pointing at the NAL
-     * *including* its 2-byte header, the exact slice
-     * [DoviBridge.getRpuStaticMetadata] / [DoviBridge.detectRpuElType] expect.
-     * Returns null when no RPU NAL is present. Read-only; does not mutate.
-     */
-    fun findRpuNalLengthDelimited(
-        sample: ByteArray,
-        sampleLen: Int,
-        nalLengthFieldLength: Int
-    ): Pair<Int, Int>? {
-        if (nalLengthFieldLength !in 1..4) return null
-        var pos = 0
-        while (pos + nalLengthFieldLength <= sampleLen) {
-            val nalSize = readLengthField(sample, pos, nalLengthFieldLength)
-            val nalStart = pos + nalLengthFieldLength
-            if (nalSize <= 0 || nalSize > sampleLen - nalStart) return null
-            val nalType = (sample[nalStart].toInt() ushr 1) and 0x3F
-            if (nalType == NAL_TYPE_DV_RPU) return nalStart to nalSize
-            pos = nalStart + nalSize
-        }
-        return null
-    }
-
-    /**
-     * Diagnostic: lists the HEVC NAL types in a length-delimited sample, in
-     * walk order, so a probe that finds no RPU can be told apart from a framing
-     * desync. An empty/short list or implausible types means the length-field
-     * size is wrong; a sensible list without 62 means the sample carries no RPU.
-     * Capped to avoid log spam.
-     */
-    fun listNalTypesLengthDelimited(
-        sample: ByteArray,
-        sampleLen: Int,
-        nalLengthFieldLength: Int
-    ): List<Int> {
-        if (nalLengthFieldLength !in 1..4) return emptyList()
-        val types = ArrayList<Int>(16)
-        var pos = 0
-        while (pos + nalLengthFieldLength <= sampleLen && types.size < 64) {
-            val nalSize = readLengthField(sample, pos, nalLengthFieldLength)
-            val nalStart = pos + nalLengthFieldLength
-            if (nalSize <= 0 || nalSize > sampleLen - nalStart) break
-            types += (sample[nalStart].toInt() ushr 1) and 0x3F
-            pos = nalStart + nalSize
-        }
-        return types
-    }
-
-    /** True when a length-delimited sample carries Dolby Vision enhancement-layer NALs (type 63 or layer id > 0). */
-    fun hasEnhancementLayerLengthDelimited(
-        sample: ByteArray,
-        sampleLen: Int,
-        nalLengthFieldLength: Int
-    ): Boolean {
-        if (nalLengthFieldLength !in 1..4) return false
-        var pos = 0
-        while (pos + nalLengthFieldLength <= sampleLen) {
-            val nalSize = readLengthField(sample, pos, nalLengthFieldLength)
-            val nalStart = pos + nalLengthFieldLength
-            if (nalSize <= 0 || nalSize > sampleLen - nalStart) return false
-            if (isEnhancementLayerNal(sample, nalStart, nalStart + nalSize)) return true
-            pos = nalStart + nalSize
-        }
-        return false
-    }
-
-    /** Annex-B counterpart of [hasEnhancementLayerLengthDelimited]. */
-    fun hasEnhancementLayerAnnexB(sample: ByteArray, sampleLen: Int): Boolean {
-        var scan = 0
-        while (scan < sampleLen) {
-            val startCode = findStartCode(sample, scan, sampleLen)
-            if (startCode < 0) break
-            val nalBegin = startCode + startCodeLength(sample, startCode, sampleLen)
-            val nextStartCode = findStartCode(sample, nalBegin + 2, sampleLen)
-            val nalEnd = if (nextStartCode < 0) sampleLen else nextStartCode
-            if (nalBegin < nalEnd && isEnhancementLayerNal(sample, nalBegin, nalEnd)) return true
-            scan = nalEnd
-        }
-        return false
-    }
-
-    private fun isEnhancementLayerNal(sample: ByteArray, nalBegin: Int, nalEnd: Int): Boolean {
-        val nalType = (sample[nalBegin].toInt() ushr 1) and 0x3F
-        if (nalType == NAL_TYPE_DV_RPU) return false
-        if (nalType == NAL_TYPE_DV_EL) return true
-        if (nalBegin + 1 >= nalEnd) return false
-        val layerId = ((sample[nalBegin].toInt() and 0x01) shl 5) or ((sample[nalBegin + 1].toInt() ushr 3) and 0x1F)
-        return layerId > 0
-    }
-
-    /**
-     * Annex-B (TS/raw HEVC) counterpart of [findRpuNalLengthDelimited]. Returns
-     * (nalOffset, nalSize) of the first DV RPU NAL payload (excluding the start
-     * code, including the 2-byte NAL header), or null when none is present.
-     */
-    fun findRpuNalAnnexB(
-        sample: ByteArray,
-        sampleLen: Int
-    ): Pair<Int, Int>? {
-        var scan = 0
-        while (scan < sampleLen) {
-            val startCode = findStartCode(sample, scan, sampleLen)
-            if (startCode < 0) break
-            val scLen = startCodeLength(sample, startCode, sampleLen)
-            val nalBegin = startCode + scLen
-            val nextStartCode = findStartCode(sample, nalBegin + 2, sampleLen)
-            val nalEnd = if (nextStartCode < 0) sampleLen else nextStartCode
-            if (nalBegin < nalEnd) {
-                val nalType = (sample[nalBegin].toInt() ushr 1) and 0x3F
-                if (nalType == NAL_TYPE_DV_RPU) return nalBegin to (nalEnd - nalBegin)
-            }
-            scan = nalEnd
-        }
-        return null
-    }
-
     /**
      * Rewrites a length-delimited (MP4/fMP4) sample, removing any NAL unit
      * whose type is 62 (DV RPU). Returns the rewritten bytes, or null if

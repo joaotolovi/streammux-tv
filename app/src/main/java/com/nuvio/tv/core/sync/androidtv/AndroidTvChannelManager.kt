@@ -5,21 +5,16 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.Log
-import androidx.core.content.ContextCompat
-import androidx.core.graphics.drawable.toBitmap
 import androidx.tvprovider.media.tv.Channel
 import androidx.tvprovider.media.tv.PreviewProgram
 import androidx.tvprovider.media.tv.TvContractCompat
-import androidx.tvprovider.media.tv.TvContractCompat.PreviewPrograms as P
 import com.nuvio.tv.MainActivity
 import com.nuvio.tv.R
 import com.nuvio.tv.data.mediaserver.plex.PlexArtworkLink
 import com.nuvio.tv.domain.model.WatchProgress
-import com.nuvio.tv.launcher.AppIconManager
-import dagger.Lazy
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -31,21 +26,12 @@ import kotlin.math.abs
 
 private const val TAG = "TvChannelSync"
 
-internal enum class WeightFix { NONE, UPDATE, REINSERT }
-
-internal data class WeightAttempt(val weight: Int, val tries: Int)
-
-private const val CHANNEL_LOGO_PX = 256
-
 @Singleton
 class AndroidTvChannelManager @Inject constructor(
     @ApplicationContext private val context: Context,
     private val prefs: TvChannelPreferences,
-    private val appIconManager: Lazy<AppIconManager>,
 ) {
     private val syncedProgramFingerprints = ConcurrentHashMap<String, ChannelProgramFingerprint>()
-    private val weightAttempts = ConcurrentHashMap<String, WeightAttempt>()
-    @Volatile private var leftoversRemovedFor: Long? = null
 
     private data class ChannelProgramFingerprint(
         val title: String?,
@@ -53,14 +39,17 @@ class AndroidTvChannelManager @Inject constructor(
         val duration: Int?,
         val imageUri: String?,
         val logoUri: String?,
-        val description: String?,
         val sortOrder: Int,
         val season: Int?,
         val episode: Int?,
         val lastEngagementTime: Long
     )
 
-    fun isSupported(): Boolean = isSupported(context)
+    fun isSupported(): Boolean = try {
+        context.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+    } catch (_: Exception) {
+        false
+    }
 
     /**
      * Returns the channel id, creating or reusing the channel as needed.
@@ -68,37 +57,6 @@ class AndroidTvChannelManager @Inject constructor(
      */
     suspend fun ensureChannel(): Long? = withContext(Dispatchers.IO) {
         if (!isSupported()) return@withContext null
-        val id = findOrCreateChannel() ?: return@withContext null
-        if (leftoversRemovedFor != id) {
-            removeLeftoverChannels(id)
-            leftoversRemovedFor = id
-        }
-        id
-    }
-
-    /**
-     * An earlier build, a lost preference or a rename can leave a second channel of this app behind. The launcher
-     * still offers it, with old titles that never change, so every channel of this app except [keep] is removed.
-     */
-    private fun removeLeftoverChannels(keep: Long) {
-        runCatching {
-            // The provider only returns this app's own channels.
-            val ids = context.contentResolver.query(
-                TvContractCompat.Channels.CONTENT_URI,
-                arrayOf(TvContractCompat.Channels._ID),
-                null, null, null
-            )?.use { c ->
-                val idIdx = c.getColumnIndex(TvContractCompat.Channels._ID)
-                buildList { while (idIdx >= 0 && c.moveToNext()) add(c.getLong(idIdx)) }
-            }.orEmpty()
-            leftoverChannels(ids, keep).forEach { leftover ->
-                context.contentResolver.delete(TvContractCompat.buildChannelUri(leftover), null, null)
-                Log.i(TAG, "Removed leftover channel $leftover (kept $keep)")
-            }
-        }.onFailure { Log.w(TAG, "Leftover channel clean-up failed", it) }
-    }
-
-    private suspend fun findOrCreateChannel(): Long? =
         runCatching {
             val stored = prefs.getChannelId()
             if (stored != null) {
@@ -107,12 +65,7 @@ class AndroidTvChannelManager @Inject constructor(
                     arrayOf(TvContractCompat.Channels._ID),
                     null, null, null
                 )
-                cursor?.use {
-                    if (it.moveToFirst()) {
-                        refreshLogoIfIconChanged(stored)
-                        return@runCatching stored
-                    }
-                }
+                cursor?.use { if (it.moveToFirst()) return@runCatching stored }
                 Log.d(TAG, "Stored channel $stored gone; recreating")
                 prefs.clearChannelId()
             }
@@ -150,12 +103,7 @@ class AndroidTvChannelManager @Inject constructor(
             )
             val channel = Channel.Builder()
                 .setType(TvContractCompat.Channels.TYPE_PREVIEW)
-                .setDisplayName(
-                    launcherChannelName(
-                        context.getString(R.string.app_name),
-                        context.getString(R.string.tv_channel_continue_watching)
-                    )
-                )
+                .setDisplayName(context.getString(R.string.tv_channel_continue_watching))
                 .setAppLinkIntentUri(appLinkUri)
                 .setInternalProviderId(context.packageName)
                 .build()
@@ -168,50 +116,38 @@ class AndroidTvChannelManager @Inject constructor(
             val id = ContentUris.parseId(inserted)
             prefs.setChannelId(id)
             writeChannelLogo(id)
-            runCatching { TvContractCompat.requestChannelBrowsable(context, id) }
-                .onFailure { Log.w(TAG, "requestChannelBrowsable failed", it) }
+            TvContractCompat.requestChannelBrowsable(context, id)
             Log.d(TAG, "Created channel id=$id")
             id
         }.onFailure { Log.w(TAG, "ensureChannel failed", it) }.getOrNull()
+    }
 
     /**
      * Syncs [items] to the Continue Watching channel: upserts present items and
      * removes rows that are no longer in the list (completed or dismissed).
      */
-    suspend fun reconcile(
-        items: List<WatchProgress>,
-        descriptions: Map<String, String> = emptyMap()
-    ) = withContext(Dispatchers.IO) {
+    suspend fun reconcile(items: List<WatchProgress>) = withContext(Dispatchers.IO) {
         if (!isSupported()) return@withContext
         runCatching {
-            // Nothing to show yet: no channel is created and no browsable prompt raised.
-            if (items.isEmpty() && prefs.getChannelId() == null) return@runCatching
             val channelId = ensureChannel() ?: return@runCatching
             val existing = queryExistingPrograms(channelId)
             val desiredKeys = items.map { progressKey(it) }.toSet()
-            Log.d(
-                TAG,
-                "Channel order sent=${items.joinToString(",") { progressKey(it) }} " +
-                    "held=${heldOrder(existing.mapValues { it.value.stored[P.COLUMN_WEIGHT] }).joinToString(",")}"
-            )
 
-            for ((key, rows) in existing) {
+            for ((key, rowIds) in existing) {
                 if (key !in desiredKeys) {
-                    rows.rowIds.forEach { rowId ->
+                    rowIds.forEach { rowId ->
                         context.contentResolver.delete(
                             TvContractCompat.buildPreviewProgramUri(rowId), null, null
                         )
                         Log.d(TAG, "Removed program key=$key rowId=$rowId")
                     }
                     syncedProgramFingerprints.remove(key)
-                    weightAttempts.remove(key)
                 }
             }
 
             items.forEachIndexed { index, progress ->
                 val key = progressKey(progress)
-                val existingRows = existing[key]
-                val rowIds = existingRows?.rowIds
+                val rowIds = existing[key]
 
                 val (imageUri, _) = when {
                     launcherArt(progress.backdrop) != null -> progress.backdrop to TvContractCompat.PreviewPrograms.ASPECT_RATIO_16_9
@@ -230,23 +166,17 @@ class AndroidTvChannelManager @Inject constructor(
                     duration = progress.duration.toInt(),
                     imageUri = imageUri,
                     logoUri = progress.logo,
-                    description = descriptions[progress.videoId],
                     sortOrder = index,
                     season = progress.season,
                     episode = progress.episode,
                     lastEngagementTime = progress.lastWatched
                 )
                 val oldFingerprint = syncedProgramFingerprints[key]
-                val weight = Int.MAX_VALUE - index
-                val storedWeight = existingRows?.stored?.get(P.COLUMN_WEIGHT)
-                val fix = weightFix(storedWeight, weight, attemptsFor(weightAttempts[key], weight))
-                if (fix == WeightFix.NONE && storedWeight?.toLongOrNull() == weight.toLong()) weightAttempts.remove(key)
 
-                if (fix == WeightFix.NONE && !rowIds.isNullOrEmpty() && oldFingerprint != null &&
+                if (!rowIds.isNullOrEmpty() && oldFingerprint != null &&
                     oldFingerprint.title == newFingerprint.title &&
                     oldFingerprint.imageUri == newFingerprint.imageUri &&
                     oldFingerprint.logoUri == newFingerprint.logoUri &&
-                    oldFingerprint.description == newFingerprint.description &&
                     oldFingerprint.sortOrder == newFingerprint.sortOrder &&
                     oldFingerprint.season == newFingerprint.season &&
                     oldFingerprint.episode == newFingerprint.episode &&
@@ -257,35 +187,10 @@ class AndroidTvChannelManager @Inject constructor(
                     return@forEachIndexed
                 }
 
-                val values = buildProgramValues(progress, channelId, index, key, newFingerprint.description)
-                if (existingRows != null && existingRows.rowIds.size == 1 &&
-                    storedProgramMatches(values.toMap(), existingRows.stored)
-                ) {
-                    // A fresh process has no fingerprints yet; the row the launcher holds already matches.
-                    syncedProgramFingerprints[key] = newFingerprint
-                    return@forEachIndexed
-                }
-                if (!rowIds.isNullOrEmpty() && fix == WeightFix.REINSERT) {
-                    // The update before did not change the weight this provider holds: a fresh row takes it.
-                    val inserted = runCatching {
-                        context.contentResolver.insert(TvContractCompat.PreviewPrograms.CONTENT_URI, values)
-                    }.onFailure { Log.w(TAG, "Re-insert failed for key=$key", it) }.getOrNull()
-                    if (inserted != null) {
-                        rowIds.forEach { rowId ->
-                            runCatching {
-                                context.contentResolver.delete(TvContractCompat.buildPreviewProgramUri(rowId), null, null)
-                            }
-                        }
-                        weightAttempts[key] = WeightAttempt(weight, 2)
-                        syncedProgramFingerprints[key] = newFingerprint
-                        Log.d(TAG, "Re-inserted program key=$key weight=$weight (held $storedWeight)")
-                    }
-                    return@forEachIndexed
-                }
-                if (fix == WeightFix.UPDATE) weightAttempts[key] = WeightAttempt(weight, 1)
+                val values = buildProgramValues(progress, channelId, index, key)
                 if (!rowIds.isNullOrEmpty()) {
                     val primaryRowId = rowIds.first()
-                    // UPDATE the existing program row in place, keeping its row ID stable.
+                    // UPDATE the existing program row in place — keeping its row ID stable.
                     context.contentResolver.update(
                         TvContractCompat.buildPreviewProgramUri(primaryRowId), values, null, null
                     )
@@ -316,29 +221,26 @@ class AndroidTvChannelManager @Inject constructor(
             val channelId = prefs.getChannelId() ?: return@runCatching
             val rows = queryExistingPrograms(channelId)
             var deletedCount = 0
-            rows.values.flatMap { it.rowIds }.forEach { rowId ->
+            rows.values.flatten().forEach { rowId ->
                 context.contentResolver.delete(
                     TvContractCompat.buildPreviewProgramUri(rowId), null, null
                 )
                 deletedCount++
             }
             syncedProgramFingerprints.clear()
-            weightAttempts.clear()
             Log.d(TAG, "Cleared $deletedCount programs for channel $channelId")
         }.onFailure { Log.w(TAG, "clearAll failed", it) }
     }
 
     // ---
 
-    private class ExistingPrograms(val rowIds: MutableList<Long>, val stored: Map<String, String?>)
-
-    private fun queryExistingPrograms(channelId: Long): Map<String, ExistingPrograms> {
-        val result = mutableMapOf<String, ExistingPrograms>()
+    private fun queryExistingPrograms(channelId: Long): Map<String, List<Long>> {
         val projection = arrayOf(
             TvContractCompat.PreviewPrograms._ID,
             TvContractCompat.PreviewPrograms.COLUMN_CHANNEL_ID,
             TvContractCompat.PreviewPrograms.COLUMN_INTERNAL_PROVIDER_ID
-        ) + COMPARED_COLUMNS
+        )
+        val result = mutableMapOf<String, MutableList<Long>>()
         // Fire OS rejects any selection clause on preview_program URIs with SecurityException;
         // the provider auto-scopes to the calling package, so we filter channelId in memory.
         context.contentResolver.query(
@@ -352,32 +254,17 @@ class AndroidTvChannelManager @Inject constructor(
             while (c.moveToNext()) {
                 if (c.getLong(channelIdx) != channelId) continue
                 val key = c.getString(keyIdx) ?: continue
-                val rowId = c.getLong(idIdx)
-                val known = result[key]
-                if (known != null) {
-                    known.rowIds.add(rowId)
-                } else {
-                    val stored = COMPARED_COLUMNS.associateWith { column ->
-                        val index = c.getColumnIndex(column)
-                        if (index < 0 || c.isNull(index)) null else runCatching { c.getString(index) }.getOrNull()
-                    }
-                    result[key] = ExistingPrograms(mutableListOf(rowId), stored)
-                }
+                result.getOrPut(key) { mutableListOf() }.add(c.getLong(idIdx))
             }
         }
         return result
     }
 
-    private fun ContentValues.toMap(): Map<String, Any?> =
-        (valueSet() ?: emptySet()).filter { it.key in COMPARED_COLUMNS }.associate { it.key to it.value } +
-            COMPARED_COLUMNS.filterNot { containsKey(it) }.associateWith { null }
-
     private fun buildProgramValues(
         progress: WatchProgress,
         channelId: Long,
         sortOrder: Int,
-        key: String,
-        description: String?
+        key: String
     ): ContentValues {
         val intentUri = Uri.parse(
             Intent(context, MainActivity::class.java).apply {
@@ -409,7 +296,6 @@ class AndroidTvChannelManager @Inject constructor(
             .setIntentUri(intentUri)
             .setInternalProviderId(key)
             .setWeight(Int.MAX_VALUE - sortOrder)
-            .setDescription(description)
 
         // Backdrop/poster fills the tile via posterArt; logo goes to the dedicated logo column
         // so the launcher renders it as a small badge overlay on focus.
@@ -467,24 +353,14 @@ class AndroidTvChannelManager @Inject constructor(
         }
     }
 
-    /** The channel logo is the launcher icon the user picked; adaptive icons are drawn, not decoded. */
-    private suspend fun writeChannelLogo(channelId: Long) {
+    private fun writeChannelLogo(channelId: Long) {
         runCatching {
-            val icons = appIconManager.get()
-            val icon = icons.selectedIcon()
-                ?: ContextCompat.getDrawable(context, R.mipmap.ic_launcher)
+            val bitmap = BitmapFactory.decodeResource(context.resources, R.mipmap.ic_launcher)
                 ?: return
-            val bitmap = icon.toBitmap(CHANNEL_LOGO_PX, CHANNEL_LOGO_PX)
             context.contentResolver.openOutputStream(
                 TvContractCompat.buildChannelLogoUri(channelId)
-            )?.use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-            prefs.setLogoKey(icons.selectedEntry())
+            )?.use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
         }.onFailure { Log.w(TAG, "writeChannelLogo failed", it) }
-    }
-
-    private suspend fun refreshLogoIfIconChanged(channelId: Long) {
-        val current = runCatching { appIconManager.get().selectedEntry() }.getOrNull() ?: return
-        if (prefs.getLogoKey() != current) writeChannelLogo(channelId)
     }
 
     /**
@@ -495,85 +371,6 @@ class AndroidTvChannelManager @Inject constructor(
             "${progress.contentId}_s${progress.season}e${progress.episode}"
         else
             progress.contentId
-
-    companion object {
-        /** Every channel of this app except [keep]. */
-        internal fun leftoverChannels(ids: List<Long>, keep: Long): List<Long> = ids.filter { it != keep }.distinct()
-
-        internal fun attemptsFor(attempt: WeightAttempt?, weight: Int): Int =
-            attempt?.takeIf { it.weight == weight }?.tries ?: 0
-
-        /**
-         * What to do when the provider holds a different weight than this sync writes: update the row first, insert
-         * a fresh row if the update did not stick, then leave it, so a provider that never keeps weights is not
-         * rewritten on every sync. A new weight starts again with an update.
-         */
-        internal fun weightFix(storedWeight: String?, weight: Int, tries: Int): WeightFix {
-            val stored = storedWeight?.toLongOrNull() ?: return WeightFix.NONE
-            if (stored == weight.toLong()) return WeightFix.NONE
-            return when (tries) {
-                0 -> WeightFix.UPDATE
-                1 -> WeightFix.REINSERT
-                else -> WeightFix.NONE
-            }
-        }
-
-        /** The keys the provider holds, highest weight first: the order a launcher that follows the weight shows. */
-        internal fun heldOrder(weights: Map<String, String?>): List<String> =
-            weights.entries.sortedByDescending { it.value?.toLongOrNull() ?: Long.MIN_VALUE }.map { it.key }
-
-        private const val POSITION_COLUMN = TvContractCompat.PreviewPrograms.COLUMN_LAST_PLAYBACK_POSITION_MILLIS
-
-        /** Everything the channel writes that the launcher shows; the engagement time alone never forces a write. */
-        internal val COMPARED_COLUMNS = arrayOf(
-            P.COLUMN_TYPE,
-            P.COLUMN_TITLE,
-            P.COLUMN_INTENT_URI,
-            P.COLUMN_WEIGHT,
-            P.COLUMN_SHORT_DESCRIPTION,
-            P.COLUMN_POSTER_ART_URI,
-            P.COLUMN_POSTER_ART_ASPECT_RATIO,
-            P.COLUMN_LOGO_URI,
-            P.COLUMN_DURATION_MILLIS,
-            POSITION_COLUMN,
-            P.COLUMN_SEASON_DISPLAY_NUMBER,
-            P.COLUMN_EPISODE_DISPLAY_NUMBER,
-            P.COLUMN_EPISODE_TITLE
-        )
-
-        /**
-         * True when the row the launcher already holds carries every value about to be written, the position
-         * within 2 s, so a sync after a restart leaves it alone instead of rewriting it and waking the launcher.
-         */
-        internal fun storedProgramMatches(values: Map<String, Any?>, stored: Map<String, String?>): Boolean {
-            if (stored.isEmpty()) return false
-            return values.all { (column, value) ->
-                if (!stored.containsKey(column)) return@all false
-                val old = stored[column]
-                when {
-                    value == null -> old == null
-                    column == POSITION_COLUMN -> {
-                        val newPosition = value.toString().toLongOrNull()
-                        val oldPosition = old?.toLongOrNull()
-                        newPosition != null && oldPosition != null && abs(newPosition - oldPosition) < 2_000
-                    }
-                    value is ByteArray -> false
-                    value is Boolean -> old == (if (value) "1" else "0") || old.equals(value.toString(), ignoreCase = true)
-                    else -> old == value.toString()
-                }
-            }
-        }
-
-        fun isSupported(context: Context): Boolean = try {
-            val packageManager = context.packageManager
-            launcherChannelsSupported(
-                hasLeanback = packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK),
-                isFireTv = packageManager.hasSystemFeature("amazon.hardware.fire_tv")
-            )
-        } catch (_: Exception) {
-            false
-        }
-    }
 }
 
 /** Artwork the launcher can load by itself: Plex links need the token the app's image loader adds. */

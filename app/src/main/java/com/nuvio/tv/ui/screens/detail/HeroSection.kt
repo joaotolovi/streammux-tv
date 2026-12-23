@@ -1,7 +1,5 @@
 package com.nuvio.tv.ui.screens.detail
 
-import com.nuvio.tv.ui.v2.components.nuvioControlSurface
-import com.nuvio.tv.ui.components.SourceBadgeRow
 import com.nuvio.tv.core.util.formatRuntimeMinutes
 import com.nuvio.tv.ui.theme.NuvioMotion
 
@@ -19,50 +17,34 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.State
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.runtime.withFrameNanos
-import androidx.compose.ui.draw.clipToBounds
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import stream.streammux.tv.hint
 import androidx.compose.ui.graphics.CompositingStrategy
+import stream.streammux.tv.hint
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -74,11 +56,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.type
-import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.tv.material3.Border
 import androidx.tv.material3.Button
@@ -90,10 +67,6 @@ import androidx.tv.material3.IconButtonDefaults
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
-import coil3.compose.asPainter
-import coil3.imageLoader
-import coil3.memory.MemoryCache
-import com.nuvio.tv.core.image.titleLogoCacheKey
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -112,7 +85,6 @@ import com.nuvio.tv.domain.model.NextToWatch
 import com.nuvio.tv.domain.model.isSeriesWithWatchableEpisodes
 import com.nuvio.tv.domain.model.isWatchedAsOneItem
 import com.nuvio.tv.ui.components.ImdbRatingSourceLabel
-import com.nuvio.tv.ui.components.LoadingIndicator
 import com.nuvio.tv.ui.components.MDBListRatingsRow
 import com.nuvio.tv.ui.components.SynopsisDescription
 import com.nuvio.tv.ui.theme.NuvioTheme
@@ -124,10 +96,6 @@ import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material.icons.rounded.StarOutline
-import com.nuvio.tv.data.local.DetailButtonLabels
 import androidx.compose.ui.graphics.painter.Painter
 import coil3.request.ImageRequest
 import coil3.request.crossfade
@@ -138,126 +106,6 @@ import com.nuvio.tv.ui.util.rememberRawSvgPainter
 import java.util.Locale
 
 private const val MAX_VISIBLE_HERO_GENRES = 6
-private val ACTION_ROW_FOCUS_ROOM = 8.dp
-private val DETAIL_CAPTION_GAP = 8.dp
-private val DETAIL_CAPTION_MAX_WIDTH = 200.dp
-private val DETAIL_CAPTION_END_ROOM = 80.dp
-private val DETAIL_ROUND_ICON = 22.dp
-
-internal fun detailActionsIconOnly(labels: DetailButtonLabels, arcLook: Boolean): Boolean =
-    arcLook && labels == DetailButtonLabels.ON_FOCUS
-
-internal fun detailActionCaption(label: String, iconOnly: Boolean, focused: Boolean): String? =
-    label.takeIf { iconOnly && focused }
-
-/** A round button has no name to say it is on, so it fills instead; buttons with their name keep the old body. */
-internal fun detailActionShowsOn(on: Boolean, iconOnly: Boolean): Boolean = on && iconOnly
-
-private enum class ScoutRatePhase { CLOSED, OPENING, OPEN, CLOSING }
-
-/**
- * The Rate button opens its three choices in place. While focus moves between the two, both stay
- * composed for a frame with the outgoing one at no width, so focus never falls out of the row.
- * The choices stay open until one is picked or Back is pressed.
- */
-@OptIn(ExperimentalTvMaterial3Api::class, ExperimentalComposeUiApi::class)
-@Composable
-private fun ScoutRateAction(
-    rating: com.nuvio.tv.domain.model.ScoutRating?,
-    onRate: (com.nuvio.tv.domain.model.ScoutRating?) -> Unit,
-    onFocused: () -> Unit,
-    onOpenChanged: (Boolean) -> Unit,
-    iconOnly: Boolean = false
-) {
-    var phase by remember { mutableStateOf(ScoutRatePhase.CLOSED) }
-    val buttonFocus = remember { FocusRequester() }
-    val choiceFocus = remember { FocusRequester() }
-    val initial = rating ?: com.nuvio.tv.domain.model.ScoutRating.LIKE
-
-    DisposableEffect(Unit) { onDispose { onOpenChanged(false) } }
-
-    LaunchedEffect(phase) {
-        onOpenChanged(phase != ScoutRatePhase.CLOSED)
-        when (phase) {
-            ScoutRatePhase.OPENING -> {
-                withFrameNanos { }
-                runCatching { choiceFocus.requestFocus() }
-                phase = ScoutRatePhase.OPEN
-            }
-            ScoutRatePhase.CLOSING -> {
-                withFrameNanos { }
-                runCatching { buttonFocus.requestFocus() }
-                phase = ScoutRatePhase.CLOSED
-            }
-            else -> Unit
-        }
-    }
-
-    if (phase != ScoutRatePhase.OPEN) {
-        Box(if (phase == ScoutRatePhase.OPENING) Modifier.width(0.dp).clipToBounds() else Modifier) {
-            val label = rating?.let { stringResource(with(it) { com.nuvio.tv.ui.scout.scoutRatingLabelRes(this) }) }
-                ?: stringResource(R.string.scout_rate)
-            ScoutRateButton(
-                rating = rating,
-                label = label,
-                focusRequester = buttonFocus,
-                onClick = { phase = ScoutRatePhase.OPENING },
-                onFocused = onFocused,
-                iconOnly = iconOnly
-            )
-        }
-    }
-    if (phase != ScoutRatePhase.CLOSED) {
-        val v2 = com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null
-        val shape = RoundedCornerShape(if (v2) 14.dp else 999.dp)
-        val startKey = if (androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl) {
-            Key.DirectionRight
-        } else {
-            Key.DirectionLeft
-        }
-        Row(
-            modifier = (if (phase == ScoutRatePhase.CLOSING) Modifier.width(0.dp).clipToBounds() else Modifier)
-                .background(NuvioTheme.colors.TextPrimary.copy(alpha = 0.09f), shape)
-                .onFocusChanged { state ->
-                    if (!state.hasFocus && phase == ScoutRatePhase.OPEN) phase = ScoutRatePhase.CLOSED
-                    if (state.hasFocus) onFocused()
-                }
-                .onPreviewKeyEvent { event ->
-                    if (event.nativeKeyEvent.keyCode != AndroidKeyEvent.KEYCODE_BACK) return@onPreviewKeyEvent false
-                    if (event.nativeKeyEvent.action == AndroidKeyEvent.ACTION_UP) phase = ScoutRatePhase.CLOSING
-                    true
-                }
-                .focusGroup()
-                .focusProperties {
-                    up = FocusRequester.Cancel
-                    down = FocusRequester.Cancel
-                },
-            horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.xs),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            com.nuvio.tv.domain.model.ScoutRating.entries.forEach { choice ->
-                com.nuvio.tv.ui.scout.ScoutRateChip(
-                    rating = choice,
-                    selected = rating == choice,
-                    onClick = {
-                        onRate(if (rating == choice) null else choice)
-                        phase = ScoutRatePhase.CLOSING
-                    },
-                    focusRequester = choiceFocus.takeIf { choice == initial },
-                    modifier = Modifier
-                        .focusProperties {
-                            if (choice == com.nuvio.tv.domain.model.ScoutRating.entries.last()) end = FocusRequester.Cancel
-                        }
-                        .then(
-                            if (choice == com.nuvio.tv.domain.model.ScoutRating.entries.first()) {
-                                Modifier.onKeyEvent { it.key == startKey }
-                            } else Modifier
-                        )
-                )
-            }
-        }
-    }
-}
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -265,11 +113,11 @@ fun HeroContentSection(
     meta: Meta,
     nextEpisode: Video?,
     nextToWatch: NextToWatch?,
+    playVideo: Video? = null,
     onPlayClick: () -> Unit,
     isPlayEnabled: Boolean = true,
     onPlayLongPress: (() -> Unit)? = null,
     isInLibrary: Boolean,
-    isLibraryPending: Boolean = false,
     onToggleLibrary: () -> Unit,
     onLibraryLongPress: () -> Unit,
     isMovieWatched: Boolean,
@@ -284,8 +132,6 @@ fun HeroContentSection(
     shuffleActionPending: Boolean = false,
     onRandomEpisodeClick: () -> Unit = {},
     randomEpisodeFocusRequester: FocusRequester? = null,
-    scoutTitle: com.nuvio.tv.domain.model.ScoutTitle? = null,
-    scoutAliasId: String? = null,
     hideLogoDuringTrailer: Boolean = false,
     mdbListRatings: MDBListRatings? = null,
     mdbListRatingOrder: List<String> = com.nuvio.tv.domain.model.MDBListSettings.DEFAULT_RATING_ORDER,
@@ -296,48 +142,29 @@ fun HeroContentSection(
     playButtonFocusRequester: FocusRequester? = null,
     restorePlayFocusToken: Int = 0,
     onHeroActionFocused: () -> Unit = {},
-    onMoveDownFromActions: (() -> Unit)? = null,
     onPlayFocusRestored: () -> Unit = {},
     onShowFullDescription: () -> Unit = {},
-    onTruncationChanged: (Boolean) -> Unit = {},
-    onActionsFocusChanged: (Boolean) -> Unit = {},
-    sourceSignal: com.nuvio.tv.core.stream.SourcePrefetchSignal? = null,
-    sourceLineEnabled: Boolean = false,
-    heroLogoUrl: String? = null,
-    detailButtonLabels: DetailButtonLabels = DetailButtonLabels.ALWAYS
+    onTruncationChanged: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
-    val v2Hero = com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null
-    val iconOnly = detailActionsIconOnly(detailButtonLabels, v2Hero)
-    val captionReserve = if (iconOnly) {
-        with(LocalDensity.current) { MaterialTheme.typography.labelMedium.lineHeight.toDp() } + DETAIL_CAPTION_GAP
-    } else 0.dp
     val isSeriesApi = remember(meta.apiType) {
         meta.apiType.equals("series", ignoreCase = true) || meta.apiType.equals("tv", ignoreCase = true)
     }
-    val canToggleWatched = remember(meta.apiType, meta.videos) {
+    val canToggleWatched = remember(meta) {
         meta.isWatchedAsOneItem() || meta.isSeriesWithWatchableEpisodes()
     }
-    var failedLogoUrls by remember(meta.id, meta.apiType) { mutableStateOf(emptySet<String>()) }
-    // Keep the Home title artwork stable while Details receives staged metadata.
-    val logoUrl = sequenceOf(heroLogoUrl, meta.logo)
-        .firstOrNull { !it.isNullOrBlank() && it !in failedLogoUrls }
-    val cachedLogo = remember(context, logoUrl) {
-        logoUrl?.let { context.imageLoader.memoryCache?.get(MemoryCache.Key(titleLogoCacheKey(it))) }
-            ?.image?.asPainter(context)
-    }
-    val logoModel = remember(context, logoUrl, cachedLogo) {
-        logoUrl?.let { logo ->
+    val logoModel =remember(context, meta.logo) {
+        meta.logo?.let { logo ->
             ImageRequest.Builder(context)
                 .data(logo)
-                .memoryCacheKey(titleLogoCacheKey(logo))
-                .crossfade(cachedLogo == null)
+                .crossfade(true)
                 .build()
         }
     }
-    var logoLoaded by remember(logoUrl) { mutableStateOf(false) }
+    var logoLoadFailed by remember(meta.logo) { mutableStateOf(false) }
     val shouldShowLogo =
-        logoUrl != null && !com.nuvio.tv.ui.components.titlesAsText()
+        !meta.logo.isNullOrBlank() &&
+            !logoLoadFailed
     val libraryAddPainter = rememberRawSvgPainter(rawIconRes = com.nuvio.tv.R.raw.library_add_plus)
     val trailerPainter = rememberRawSvgPainter(rawIconRes = com.nuvio.tv.R.raw.trailer_play_button)
     val strCreator = stringResource(R.string.hero_creator)
@@ -388,79 +215,55 @@ fun HeroContentSection(
     // on screens taller than the hero (lower-density TV boxes).
     val screenHeight = LocalConfiguration.current.screenHeightDp.dp
     val heroHeight by animateDpAsState(
-        targetValue = if (isTrailerPlaying) maxOf(540.dp, screenHeight) else 540.dp,
+        targetValue = if (isTrailerPlaying) maxOf(540.dp, screenHeight) else if (com.nuvio.tv.BuildConfig.STREAMMUX) 512.dp else 540.dp,
         animationSpec = tween(600),
         label = "heroHeight"
     )
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .height(heroHeight)
-            .drawWithContent {
-                drawContent()
-                com.nuvio.tv.core.performance.DetailEntryTrace.mark("hero_draw", once = true)
-            },
+            .height(heroHeight),
         verticalArrangement = Arrangement.Bottom
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .graphicsLayer { translationY = hideSlideOffset.toPx() }
-                .then(if (v2Hero) Modifier else Modifier.animateContentSize(
+                .animateContentSize(
                     animationSpec = tween(600)
-                ))
-                .padding(start = detailStartInset, end = NuvioTheme.spacing.xxxl, bottom = NuvioTheme.spacing.lg),
+                )
+                .padding(start = NuvioTheme.spacing.xxxl, end = NuvioTheme.spacing.xxxl, bottom = if (com.nuvio.tv.BuildConfig.STREAMMUX) 8.dp else NuvioTheme.spacing.lg),
             verticalArrangement = Arrangement.Bottom
         ) {
             // Logo/Title — always visible during trailer, animates size
-            if (shouldShowLogo) {
-                Box(
-                    modifier = Modifier.height(logoHeight).fillMaxWidth(logoMaxWidth)
+            if (com.nuvio.tv.BuildConfig.STREAMMUX) {
+                stream.streammux.tv.look.TitleArt(meta.logo, meta.name, Modifier.graphicsLayer { alpha = logoHideAlpha })
+                Spacer(Modifier.height(10.dp))
+            } else if (shouldShowLogo) {
+                AsyncImage(
+                    model = logoModel,
+                    contentDescription = meta.name,
+                    onError = { logoLoadFailed = true },
+                    modifier = Modifier
+                        .height(logoHeight)
+                        .fillMaxWidth(logoMaxWidth)
                         .padding(bottom = logoBottomPadding)
                         .graphicsLayer { alpha = logoHideAlpha },
-                    contentAlignment = Alignment.CenterStart
-                ) {
-                    // A remote logo must never leave the title blank while it loads.
-                    if (!logoLoaded && cachedLogo == null && !isTrailerPlaying) {
-                        Text(meta.name, style = MaterialTheme.typography.displayMedium,
-                            color = NuvioTheme.colors.TextPrimary, maxLines = 2,
-                            overflow = TextOverflow.Ellipsis)
-                    }
-                    // Paint the already decoded Home image on the very first frame, even
-                    // before AsyncImage has a state. Keep it during any larger-size decode.
-                    if (!logoLoaded && cachedLogo != null) {
-                        Image(
-                            painter = cachedLogo, contentDescription = null,
-                            modifier = Modifier.matchParentSize(),
-                            contentScale = ContentScale.Fit, alignment = Alignment.CenterStart
-                        )
-                    }
-                    AsyncImage(
-                        model = logoModel,
-                        contentDescription = meta.name,
-                        onSuccess = { logoLoaded = true },
-                        onError = {
-                            if (cachedLogo == null) logoUrl?.let { failedLogoUrls = failedLogoUrls + it }
-                        },
-                        modifier = Modifier.matchParentSize(),
-                        contentScale = ContentScale.Fit,
-                        alignment = Alignment.CenterStart
-                    )
-                }
+                    contentScale = ContentScale.Fit,
+                    alignment = Alignment.CenterStart
+                )
             } else {
                 // Text title hides entirely during trailer
                 AnimatedVisibility(
-                    visible = !isTrailerPlaying || com.nuvio.tv.ui.components.titlesAsText(),
+                    visible = !isTrailerPlaying,
                     enter = fadeIn(tween(NuvioMotion.tokens.durations.overlay)),
                     exit = fadeOut(tween(NuvioMotion.tokens.durations.overlay))
                 ) {
                     Text(
                         text = meta.name,
-                        style = com.nuvio.tv.ui.components.titleStyle(MaterialTheme.typography.displayMedium),
+                        style = MaterialTheme.typography.displayMedium,
                         color = NuvioTheme.colors.TextPrimary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.fillMaxWidth(0.6f).padding(bottom = NuvioTheme.spacing.sm)
+                        modifier = Modifier.padding(bottom = NuvioTheme.spacing.sm)
                     )
                 }
             }
@@ -495,41 +298,24 @@ fun HeroContentSection(
                         compositingStrategy = CompositingStrategy.ModulateAlpha
                     }
                 ) {
-                    var rateOpen by remember { mutableStateOf(false) }
                     val missingPlan = stream.streammux.tv.missingPlan()
-                    val locked = isPlayEnabled && missingPlan != null &&
-                        sourceSignal?.phase != com.nuvio.tv.core.stream.SourcePrefetchPhase.SEARCHING
-                    val latestActionsFocusChanged by rememberUpdatedState(onActionsFocusChanged)
-                    DisposableEffect(Unit) { onDispose { latestActionsFocusChanged(false) } }
+                    val searching = stream.streammux.tv.searchesStream(meta, playVideo, !isSeriesApi || nextToWatch != null)
+                    val locked = isPlayEnabled && missingPlan != null && !searching
+                    if (com.nuvio.tv.BuildConfig.STREAMMUX) stream.streammux.tv.look.TitleWords(
+                        meta, playVideo, meta.imdbRating.takeUnless { hideMetaInfoImdb }, tmdbRating,
+                        playButtonFocusRequester,
+                        onHeroActionFocused, onShowFullDescription, onTruncationChanged
+                    )
                     Row(
-                        modifier = Modifier
-                            .then(
-                                if (com.nuvio.tv.domain.model.ScoutFeature.available) {
-                                    Modifier
-                                        .offset(x = -ACTION_ROW_FOCUS_ROOM)
-                                        .horizontalScroll(rememberScrollState())
-                                        .padding(horizontal = ACTION_ROW_FOCUS_ROOM)
-                                } else Modifier
-                            )
-                            .then(
-                                if (iconOnly) Modifier.padding(end = DETAIL_CAPTION_END_ROOM, bottom = captionReserve)
-                                else Modifier
-                            )
-                            .onFocusChanged { onActionsFocusChanged(it.hasFocus) }
-                            .onPreviewKeyEvent { event ->
-                            if (event.key == Key.DirectionDown && onMoveDownFromActions != null && !rateOpen) {
-                                if (event.type == KeyEventType.KeyDown) onMoveDownFromActions()
-                                true
-                            } else false
-                        },
-                        horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md),
+                        modifier = if (com.nuvio.tv.BuildConfig.STREAMMUX) Modifier.fillMaxWidth() else Modifier,
+                        horizontalArrangement = Arrangement.spacedBy(if (com.nuvio.tv.BuildConfig.STREAMMUX) 10.dp else NuvioTheme.spacing.md),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         PlayButton(
                             text = if (locked) stringResource(R.string.smx_plan_missing)
                                 else if (isPlayEnabled) nextToWatch?.displayText else stringResource(R.string.playback_unavailable),
                             enabled = isPlayEnabled,
-                            loading = isPlayEnabled && !locked && stream.streammux.tv.waitsForStream(sourceSignal),
+                            loading = isPlayEnabled && !locked && searching,
                             locked = locked,
                             onClick = onPlayClick,
                             onLongPress = onPlayLongPress.takeUnless { locked },
@@ -542,8 +328,8 @@ fun HeroContentSection(
                         )
 
                         ActionIconButton(
-                            icon = if (isInLibrary) Icons.Default.Bookmark else null,
-                            painter = if (!isInLibrary) {
+                            icon = if (com.nuvio.tv.BuildConfig.STREAMMUX) stream.streammux.tv.look.libraryGlyph(isInLibrary) else if (isInLibrary) Icons.Default.Bookmark else null,
+                            painter = if (!isInLibrary && !com.nuvio.tv.BuildConfig.STREAMMUX) {
                                 libraryAddPainter
                             } else {
                                 null
@@ -551,11 +337,6 @@ fun HeroContentSection(
                             contentDescription = if (isInLibrary) stringResource(R.string.hero_remove_from_library) else stringResource(R.string.hero_add_to_library),
                             onClick = onToggleLibrary,
                             onLongPress = onLibraryLongPress,
-                            busy = isLibraryPending,
-                            selected = detailActionShowsOn(isInLibrary, iconOnly),
-                            selectedContainerColor = NuvioTheme.colors.Secondary,
-                            selectedContentColor = NuvioTheme.colors.OnSecondary,
-                            iconOnly = iconOnly,
                             onFocused = onHeroActionFocused
                         )
 
@@ -575,33 +356,23 @@ fun HeroContentSection(
                                 enabled = !isMovieWatchedPending,
                                 selected = isMovieWatched,
                                 toggleable = true,
-                                iconOnly = iconOnly,
-                                selectedContainerColor = NuvioTheme.colors.Secondary,
-                                selectedContentColor = NuvioTheme.colors.OnSecondary,
+                                selectedContainerColor = Color.White,
+                                selectedContentColor = Color.Black,
                                 onFocused = onHeroActionFocused
                             )
                         }
 
                         if (ratingState.isAvailable) {
-                            if (iconOnly) {
-                                V2RatingIconAction(
-                                    rating = ratingState.rating,
-                                    onClick = onRateClick,
-                                    onFocused = onHeroActionFocused
-                                )
-                            } else {
-                                RatingActionButton(
-                                    rating = ratingState.rating,
-                                    onClick = onRateClick,
-                                    onFocused = onHeroActionFocused
-                                )
-                            }
+                            RatingActionButton(
+                                rating = ratingState.rating,
+                                onClick = onRateClick,
+                                onFocused = onHeroActionFocused
+                            )
                         }
 
                         if (trailerAvailable) {
                             ActionIconButtonPainter(
                                 painter = trailerPainter,
-                                iconOnly = iconOnly,
                                 contentDescription = stringResource(R.string.hero_play_trailer),
                                 onClick = onTrailerClick,
                                 onFocused = onHeroActionFocused
@@ -616,30 +387,35 @@ fun HeroContentSection(
                                 ),
                                 onClick = { if (!shuffleActionPending) onRandomEpisodeClick() },
                                 focusRequester = randomEpisodeFocusRequester,
-                                iconOnly = iconOnly,
                                 onFocused = onHeroActionFocused
                             )
                         }
-
-                        if (scoutTitle != null) {
-                            val scoutRatings: com.nuvio.tv.ui.scout.ScoutRatingViewModel = androidx.hilt.navigation.compose.hiltViewModel()
-                            val scoutProfile = scoutRatings.profile.collectAsStateWithLifecycle().value
-                            if (scoutProfile.settings.ratingsEnabled) {
-                                val scoutAliases = setOfNotNull(scoutAliasId?.takeIf(String::isNotBlank)) - scoutTitle.id
-                                ScoutRateAction(
-                                    rating = scoutProfile.rating(scoutTitle.id)
-                                        ?: scoutAliases.firstNotNullOfOrNull(scoutProfile::rating),
-                                    onRate = { scoutRatings.setRatingMerging(scoutTitle, scoutAliases, it) },
-                                    onFocused = onHeroActionFocused,
-                                    iconOnly = iconOnly,
-                                    onOpenChanged = { rateOpen = it }
-                                )
-                            }
+                        if (com.nuvio.tv.BuildConfig.STREAMMUX) {
+                            Spacer(Modifier.weight(1f))
+                            if (locked) Text(
+                                missingPlan?.hint().orEmpty(), style = stream.streammux.tv.look.Type.body,
+                                color = stream.streammux.tv.look.Tone.Body, modifier = Modifier.width(214.dp)
+                            ) else stream.streammux.tv.look.Credits(meta, Modifier.align(Alignment.Bottom))
                         }
+                    }
+                    if (com.nuvio.tv.BuildConfig.STREAMMUX) {
+                        stream.streammux.tv.look.PlayBadges(stream.streammux.tv.picturePromised(meta, playVideo, searching))
+                        if (mdbListRatings?.isEmpty() == false) MDBListRatingsRow(ratings = mdbListRatings, order = mdbListRatingOrder)
+                        return@Column
                     }
 
                     Spacer(modifier = Modifier.height(NuvioTheme.spacing.lg))
 
+                    if (locked) {
+                        Text(
+                            text = missingPlan?.hint().orEmpty(),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = NuvioTheme.extendedColors.textSecondary,
+                            modifier = Modifier.fillMaxWidth(0.6f).padding(bottom = 14.dp)
+                        )
+                    }
+
+                    // Director/Writer line above description
                     if (!creditLine.isNullOrBlank()) {
                         Text(
                             text = creditLine,
@@ -654,39 +430,9 @@ fun HeroContentSection(
                         Spacer(modifier = Modifier.height(NuvioTheme.spacing.md))
                     }
 
-                    // MDBList ratings: don't reserve space - a title with no ratings stays
-                    // null (indistinguishable from 'still loading'), so a reserved box would sit
-                    // empty forever. Instead animate the row in when ratings actually arrive, so
-                    // ratingless titles show nothing (no gap) and rated titles get a soft settle.
-                    Column(modifier = if (v2Hero) Modifier else Modifier.animateContentSize()) {
-                        if (mdbListRatings?.isEmpty() == false) {
-                            MDBListRatingsRow(ratings = mdbListRatings, order = mdbListRatingOrder)
-                            Spacer(modifier = Modifier.height(14.dp))
-                        }
-                    }
-
-                    if (locked && missingPlan != null) {
-                        Text(
-                            text = missingPlan.hint(),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = NuvioTheme.extendedColors.textSecondary,
-                            modifier = Modifier.fillMaxWidth(0.6f).padding(bottom = 14.dp)
-                        )
-                    }
-
-                    val sourceLineShown = sourceLineEnabled && sourceSignal != null
-                    if (sourceLineEnabled) {
-                        Column(modifier = Modifier.animateContentSize()) {
-                            if (sourceSignal != null) {
-                                Box(modifier = Modifier.heightIn(min = 24.dp)) {
-                                    SourceBadgeRow(
-                                        signal = sourceSignal,
-                                        modifier = Modifier.fillMaxWidth(0.75f)
-                                    )
-                                }
-                                Spacer(modifier = Modifier.height(14.dp))
-                            }
-                        }
+                    if (mdbListRatings?.isEmpty() == false) {
+                        MDBListRatingsRow(ratings = mdbListRatings, order = mdbListRatingOrder)
+                        Spacer(modifier = Modifier.height(14.dp))
                     }
 
                     meta.description?.let { description ->
@@ -696,7 +442,6 @@ fun HeroContentSection(
                             upFocusRequester = playButtonFocusRequester,
                             onFocused = onHeroActionFocused,
                             onTruncationChanged = onTruncationChanged,
-                            maxLines = if (sourceLineShown) 6 else 8,
                             modifier = Modifier
                                 .fillMaxWidth(0.6f)
                                 .padding(bottom = NuvioTheme.spacing.md)
@@ -730,8 +475,6 @@ internal fun PlayButton(
     restoreFocusToken: Int = 0,
     onFocusRestored: () -> Unit = {}
 ) {
-    val isV2 = com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null
-    val v2Cinematic = com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current?.visualStyle?.blursPage == true
     var longPressTriggered by remember { mutableStateOf(false) }
     val longPressKeyTracker = rememberLongPressKeyTracker()
     val playFallbackLabel = stringResource(R.string.hero_play)
@@ -753,10 +496,8 @@ internal fun PlayButton(
             }
         },
         modifier = modifier
-            .nuvioControlSurface(RoundedCornerShape(if (isV2) 8.dp else NuvioTheme.spacing.xxl))
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .onFocusChanged {
-                if (it.hasFocus) com.nuvio.tv.core.performance.DetailEntryTrace.mark("controls_focus", once = true)
                 if (it.isFocused) {
                     onFocusRestored()
                 }
@@ -793,8 +534,8 @@ internal fun PlayButton(
                 }
                 false
             }
-            .focusProperties { up = FocusRequester.Cancel }
-            .then(with(com.nuvio.tv.ui.v2.components.ObsidianGlass) { Modifier.originalButtonRing(RoundedCornerShape(NuvioTheme.spacing.xxl)) })
+            .focusProperties { if (!com.nuvio.tv.BuildConfig.STREAMMUX) up = FocusRequester.Cancel }
+            .then(if (com.nuvio.tv.BuildConfig.STREAMMUX) Modifier.height(stream.streammux.tv.look.Gauge.Control) else Modifier)
             .then(
                 if (text == null) {
                     Modifier.semantics { this.contentDescription = playFallbackLabel }
@@ -802,27 +543,23 @@ internal fun PlayButton(
                     Modifier
                 }
             ),
-        scale = if (isV2) ButtonDefaults.scale(focusedScale = 1f) else ButtonDefaults.scale(),
         colors = ButtonDefaults.colors(
-            containerColor = if (isV2) Color.Transparent else com.nuvio.tv.ui.v2.components.arcPrimaryFill(),
-            focusedContainerColor = if (isV2) {
-                NuvioTheme.colors.Secondary.copy(alpha = if (v2Cinematic) .16f else .24f)
-            } else {
-                com.nuvio.tv.ui.v2.components.arcPrimaryFill()
-            },
-            contentColor = if (isV2) NuvioTheme.colors.TextPrimary else com.nuvio.tv.ui.v2.components.arcPrimaryContent(),
-            focusedContentColor = if (isV2) NuvioTheme.colors.TextPrimary else com.nuvio.tv.ui.v2.components.arcPrimaryContent()
+            containerColor = if (com.nuvio.tv.BuildConfig.STREAMMUX) stream.streammux.tv.look.Tone.Glass else androidx.compose.ui.graphics.Color.White,
+            focusedContainerColor = if (com.nuvio.tv.BuildConfig.STREAMMUX) stream.streammux.tv.look.Tone.Focus else androidx.compose.ui.graphics.Color.White,
+            contentColor = if (com.nuvio.tv.BuildConfig.STREAMMUX) androidx.compose.ui.graphics.Color.White else androidx.compose.ui.graphics.Color.Black,
+            focusedContentColor = if (com.nuvio.tv.BuildConfig.STREAMMUX) stream.streammux.tv.look.Tone.Ink else androidx.compose.ui.graphics.Color.Black
         ),
+        scale = if (com.nuvio.tv.BuildConfig.STREAMMUX) ButtonDefaults.scale(focusedScale = 1f) else ButtonDefaults.scale(),
         shape = ButtonDefaults.shape(
-            shape = RoundedCornerShape(if (isV2) 8.dp else NuvioTheme.spacing.xxl)
+            shape = RoundedCornerShape(NuvioTheme.spacing.xxl)
         ),
-        border = if (isV2) ButtonDefaults.border() else ButtonDefaults.border(
-            focusedBorder = if (com.nuvio.tv.ui.v2.components.ObsidianGlass.originalCutRing()) Border.None else Border(
+        border = if (com.nuvio.tv.BuildConfig.STREAMMUX) ButtonDefaults.border(focusedBorder = Border.None) else ButtonDefaults.border(
+            focusedBorder = Border(
                 border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
-                shape = RoundedCornerShape(if (isV2) 8.dp else NuvioTheme.spacing.xxl)
+                shape = RoundedCornerShape(NuvioTheme.spacing.xxl)
             )
         ),
-        contentPadding = PaddingValues(horizontal = NuvioTheme.spacing.xl, vertical = 14.dp)
+        contentPadding = if (com.nuvio.tv.BuildConfig.STREAMMUX) PaddingValues(start = 14.dp, end = 18.dp) else PaddingValues(horizontal = NuvioTheme.spacing.xl, vertical = 14.dp)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -841,76 +578,16 @@ internal fun PlayButton(
                 modifier = Modifier.size(18.dp)
             )
             AnimatedVisibility(
-                visible = text != null || isV2,
+                visible = text != null,
                 enter = fadeIn(animationSpec = tween(NuvioMotion.tokens.durations.fast)),
                 exit = fadeOut(animationSpec = tween(NuvioMotion.tokens.durations.quick))
             ) {
                 Text(
-                    text = text ?: stringResource(R.string.player_pill_play),
-                    style = MaterialTheme.typography.labelLarge
+                    text = text ?: "",
+                    maxLines = 1,
+                    style = if (com.nuvio.tv.BuildConfig.STREAMMUX) stream.streammux.tv.look.Type.button else MaterialTheme.typography.labelLarge
                 )
             }
-        }
-    }
-}
-
-@OptIn(ExperimentalTvMaterial3Api::class, ExperimentalComposeUiApi::class)
-@Composable
-private fun ScoutRateButton(
-    rating: com.nuvio.tv.domain.model.ScoutRating?,
-    label: String,
-    focusRequester: FocusRequester,
-    onClick: () -> Unit,
-    onFocused: () -> Unit,
-    iconOnly: Boolean = false
-) {
-    val secondary = NuvioTheme.colors.Secondary
-    if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) {
-        val shape = if (iconOnly) CircleShape else RoundedCornerShape(12.dp)
-        val accent = if (rating != null) Modifier.background(secondary.copy(alpha = .34f), shape).border(1.dp, secondary, shape) else Modifier
-        if (iconOnly) {
-            V2DetailGlassAction(
-                label, onClick, onFocused, true, null,
-                iconOnly = true,
-                modifier = Modifier.focusRequester(focusRequester).then(accent)
-            ) {
-                com.nuvio.tv.ui.scout.ScoutRatingIcon(rating, DETAIL_ROUND_ICON)
-            }
-            return
-        }
-        com.nuvio.tv.ui.v2.components.NuvioActionPill(
-            onClick = onClick,
-            stationary = true,
-            modifier = Modifier
-                .focusRequester(focusRequester)
-                .onFocusChanged { if (it.isFocused) onFocused() }
-                .then(accent)
-        ) {
-            com.nuvio.tv.ui.scout.ScoutRatingIcon(rating, 17.dp)
-            Spacer(Modifier.width(8.dp))
-            Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
-        }
-        return
-    }
-    IconButton(
-        onClick = onClick,
-        modifier = Modifier
-            .focusRequester(focusRequester)
-            .size(NuvioTheme.spacing.xxxl)
-            .nuvioControlSurface(CircleShape)
-            .onFocusChanged { if (it.isFocused) onFocused() }
-            .focusProperties { up = FocusRequester.Cancel }
-            .then(with(com.nuvio.tv.ui.v2.components.ObsidianGlass) { Modifier.originalButtonRing(CircleShape) })
-            .semantics { contentDescription = label },
-        colors = originalActionColours(
-            rest = if (rating != null) com.nuvio.tv.ui.v2.components.arcPrimaryFill() else null,
-            restContent = if (rating != null) com.nuvio.tv.ui.v2.components.arcPrimaryContent() else NuvioTheme.colors.TextPrimary
-        ),
-        border = originalActionBorder(CircleShape, filled = rating != null),
-        shape = IconButtonDefaults.shape(shape = CircleShape)
-    ) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            com.nuvio.tv.ui.scout.ScoutRatingIcon(rating, 20.dp)
         }
     }
 }
@@ -922,30 +599,30 @@ private fun ActionIconButtonPainter(
     contentDescription: String,
     onClick: () -> Unit,
     onFocused: () -> Unit = {},
-    enabled: Boolean = true,
-    iconOnly: Boolean = false
+    enabled: Boolean = true
 ) {
-    val isV2 = com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null
-    if (isV2) {
-        V2DetailGlassAction(contentDescription, onClick, onFocused, enabled, null, iconOnly = iconOnly) {
-            Icon(painter, null, Modifier.size(if (iconOnly) DETAIL_ROUND_ICON else 17.dp))
-        }
-        return
-    }
     IconButton(
         onClick = onClick,
         enabled = enabled,
         modifier = Modifier
-            .size(NuvioTheme.spacing.xxxl)
-            .nuvioControlSurface(CircleShape)
+            .size(if (com.nuvio.tv.BuildConfig.STREAMMUX) stream.streammux.tv.look.Gauge.Control else NuvioTheme.spacing.xxxl)
             .onFocusChanged { state ->
                 if (state.isFocused) onFocused()
             }
-            .focusProperties { up = FocusRequester.Cancel }
-            .then(with(com.nuvio.tv.ui.v2.components.ObsidianGlass) { Modifier.originalButtonRing(CircleShape) }),
-        scale = if (isV2) IconButtonDefaults.scale(focusedScale = 1f) else IconButtonDefaults.scale(),
-        colors = originalActionColours(),
-        border = originalActionBorder(CircleShape),
+            .focusProperties { if (!com.nuvio.tv.BuildConfig.STREAMMUX) up = FocusRequester.Cancel },
+        colors = IconButtonDefaults.colors(
+            containerColor = if (com.nuvio.tv.BuildConfig.STREAMMUX) stream.streammux.tv.look.Tone.Glass else NuvioTheme.colors.BackgroundCard,
+            focusedContainerColor = NuvioTheme.colors.Secondary,
+            contentColor = NuvioTheme.colors.TextPrimary,
+            focusedContentColor = NuvioTheme.colors.OnSecondary
+        ),
+        scale = if (com.nuvio.tv.BuildConfig.STREAMMUX) IconButtonDefaults.scale(focusedScale = 1f) else IconButtonDefaults.scale(),
+        border = if (com.nuvio.tv.BuildConfig.STREAMMUX) IconButtonDefaults.border(focusedBorder = Border.None) else IconButtonDefaults.border(
+            focusedBorder = Border(
+                border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
+                shape = CircleShape
+            )
+        ),
         shape = IconButtonDefaults.shape(
             shape = CircleShape
         )
@@ -953,7 +630,7 @@ private fun ActionIconButtonPainter(
         Icon(
             painter = painter,
             contentDescription = contentDescription,
-            modifier = Modifier.size(22.dp)
+            modifier = Modifier.size(if (com.nuvio.tv.BuildConfig.STREAMMUX) 17.dp else 22.dp)
         )
     }
 }
@@ -971,29 +648,11 @@ private fun ActionIconButton(
     // When true this icon button is a state toggle (watched/unwatched) and announces itself as
     // such; the library add/remove button is a plain action and leaves this off.
     toggleable: Boolean = false,
-    selectedContainerColor: Color = NuvioTheme.colors.Success,
+    selectedContainerColor: Color = Color(0xFF7CFF9B),
     selectedContentColor: Color = Color.Black,
-    busy: Boolean = false,
     onFocused: () -> Unit = {},
-    focusRequester: FocusRequester? = null,
-    iconOnly: Boolean = false
+    focusRequester: FocusRequester? = null
 ) {
-    val isV2 = com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null
-    if (isV2) {
-        val iconSize = if (iconOnly) DETAIL_ROUND_ICON else 17.dp
-        V2DetailGlassAction(
-            contentDescription, onClick, onFocused, enabled, onLongPress, iconOnly = iconOnly,
-            selectedFill = if (detailActionShowsOn(selected, iconOnly)) selectedContainerColor else null,
-            selectedContent = selectedContentColor
-        ) {
-            when {
-                busy -> LoadingIndicator(Modifier.size(iconSize), color = androidx.tv.material3.LocalContentColor.current)
-                icon != null -> Icon(icon, null, Modifier.size(iconSize))
-                painter != null -> Icon(painter, null, Modifier.size(iconSize))
-            }
-        }
-        return
-    }
     var longPressTriggered by remember { mutableStateOf(false) }
     val longPressKeyTracker = rememberLongPressKeyTracker()
 
@@ -1008,8 +667,7 @@ private fun ActionIconButton(
         enabled = enabled,
         modifier = Modifier
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
-            .size(NuvioTheme.spacing.xxxl)
-            .nuvioControlSurface(CircleShape)
+            .size(if (com.nuvio.tv.BuildConfig.STREAMMUX) stream.streammux.tv.look.Gauge.Control else NuvioTheme.spacing.xxxl)
             .onFocusChanged { state ->
                 if (state.isFocused) onFocused()
             }
@@ -1045,43 +703,40 @@ private fun ActionIconButton(
                 }
                 false
             }
-            .focusProperties { up = FocusRequester.Cancel }
-            .then(with(com.nuvio.tv.ui.v2.components.ObsidianGlass) { Modifier.originalButtonRing(CircleShape) })
+            .focusProperties { if (!com.nuvio.tv.BuildConfig.STREAMMUX) up = FocusRequester.Cancel }
             .semantics {
                 if (toggleable) {
                     role = Role.Checkbox
                     toggleableState = if (selected) ToggleableState.On else ToggleableState.Off
                 }
             },
-        scale = if (isV2) IconButtonDefaults.scale(focusedScale = 1f) else IconButtonDefaults.scale(),
-        colors = if (isV2) IconButtonDefaults.colors(
-            containerColor = if (selected) selectedContainerColor else Color.Transparent,
-            focusedContainerColor = Color.Transparent,
-            contentColor = if (selected) selectedContentColor else NuvioTheme.colors.TextPrimary,
-            focusedContentColor = NuvioTheme.colors.TextPrimary
-        ) else originalActionColours(
-            rest = if (selected) selectedContainerColor else null,
-            restContent = if (selected) selectedContentColor else NuvioTheme.colors.TextPrimary
+        colors = IconButtonDefaults.colors(
+            containerColor = if (com.nuvio.tv.BuildConfig.STREAMMUX) stream.streammux.tv.look.Tone.Glass else if (selected) selectedContainerColor else NuvioTheme.colors.BackgroundCard,
+            focusedContainerColor = NuvioTheme.colors.Secondary,
+            contentColor = if (selected && !com.nuvio.tv.BuildConfig.STREAMMUX) selectedContentColor else NuvioTheme.colors.TextPrimary,
+            focusedContentColor = NuvioTheme.colors.OnSecondary
         ),
-        border = if (isV2) IconButtonDefaults.border() else originalActionBorder(CircleShape, filled = selected),
+        scale = if (com.nuvio.tv.BuildConfig.STREAMMUX) IconButtonDefaults.scale(focusedScale = 1f) else IconButtonDefaults.scale(),
+        border = if (com.nuvio.tv.BuildConfig.STREAMMUX) IconButtonDefaults.border(focusedBorder = Border.None) else IconButtonDefaults.border(
+            focusedBorder = Border(
+                border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
+                shape = CircleShape
+            )
+        ),
         shape = IconButtonDefaults.shape(
             shape = CircleShape
         )
     ) {
         when {
-            busy -> LoadingIndicator(
-                modifier = Modifier.size(22.dp),
-                color = androidx.tv.material3.LocalContentColor.current
-            )
             painter != null -> Icon(
                 painter = painter,
                 contentDescription = contentDescription,
-                modifier = Modifier.size(22.dp)
+                modifier = Modifier.size(if (com.nuvio.tv.BuildConfig.STREAMMUX) 17.dp else 22.dp)
             )
             icon != null -> Icon(
                 imageVector = icon,
                 contentDescription = contentDescription,
-                modifier = Modifier.size(NuvioTheme.spacing.xl)
+                modifier = Modifier.size(if (com.nuvio.tv.BuildConfig.STREAMMUX) 18.dp else NuvioTheme.spacing.xl)
             )
         }
     }
@@ -1399,135 +1054,3 @@ private fun MetaInfoDivider() {
         color = NuvioTheme.extendedColors.textTertiary
     )
 }
-
-
-@OptIn(ExperimentalTvMaterial3Api::class)
-@Composable
-private fun V2DetailGlassAction(label: String, onClick: () -> Unit, onFocused: () -> Unit,
-    enabled: Boolean, onLongPress: (() -> Unit)?, iconOnly: Boolean = false, description: String = label,
-    modifier: Modifier = Modifier, selectedFill: Color? = null, selectedContent: Color = Color.Unspecified,
-    icon: @Composable () -> Unit) {
-    val tracker = rememberLongPressKeyTracker()
-    var consumed by remember { mutableStateOf(false) }
-    val latestClick by rememberUpdatedState(onClick)
-    val latestLongPress by rememberUpdatedState(onLongPress)
-    val press: () -> Unit = remember { { if (consumed) consumed = false else latestClick() } }
-    val keys = Modifier.onPreviewKeyEvent { event ->
-        val onLongPress = latestLongPress
-        val native = event.nativeKeyEvent
-        if (onLongPress != null && native.keyCode == AndroidKeyEvent.KEYCODE_MENU) {
-            if (native.action == AndroidKeyEvent.ACTION_DOWN && native.repeatCount == 0) onLongPress()
-            true
-        } else if (onLongPress != null && tracker.handle(native, ::isSelectKey) { consumed = true; onLongPress() }) {
-            if (native.action == AndroidKeyEvent.ACTION_UP) consumed = false
-            true
-        } else false
-    }
-    if (!iconOnly) {
-        com.nuvio.tv.ui.v2.components.NuvioActionPill(
-            onClick = press,
-            modifier = modifier.onFocusChanged { if (it.isFocused) onFocused() }.then(keys),
-            enabled = enabled,
-            stationary = true
-        ) {
-            icon(); Spacer(Modifier.width(8.dp))
-            Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
-        }
-        return
-    }
-    val focus = remember { mutableStateOf(false) }
-    Box(Modifier.size(NuvioTheme.spacing.xxxl)) {
-        com.nuvio.tv.ui.v2.components.NuvioActionPill(
-            onClick = press,
-            modifier = modifier.fillMaxSize()
-                .onFocusChanged {
-                    focus.value = it.isFocused
-                    if (it.isFocused) onFocused()
-                }
-                .then(keys)
-                .semantics { contentDescription = description },
-            enabled = enabled,
-            stationary = true,
-            containerColor = selectedFill,
-            shape = CircleShape,
-            contentPadding = PaddingValues(0.dp)
-        ) {
-            if (selectedFill != null) {
-                androidx.compose.runtime.CompositionLocalProvider(androidx.tv.material3.LocalContentColor provides selectedContent) { icon() }
-            } else {
-                icon()
-            }
-        }
-        DetailActionCaption(label, focus)
-    }
-}
-
-/**
- * The name of the selected round button, drawn under it as plain text. It is measured without a width limit and
- * centred on the button, so a long name neither widens the button nor moves its neighbours.
- */
-@OptIn(ExperimentalTvMaterial3Api::class)
-@Composable
-private fun DetailActionCaption(label: String, focus: State<Boolean>) {
-    val text = detailActionCaption(label, iconOnly = true, focused = focus.value) ?: return
-    Text(
-        text = text,
-        style = MaterialTheme.typography.labelMedium,
-        color = NuvioTheme.colors.TextPrimary,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = Modifier
-            .wrapContentSize(unbounded = true, align = Alignment.TopCenter)
-            .offset(y = NuvioTheme.spacing.xxxl + DETAIL_CAPTION_GAP)
-            .widthIn(max = DETAIL_CAPTION_MAX_WIDTH)
-    )
-}
-
-@OptIn(ExperimentalTvMaterial3Api::class)
-@Composable
-private fun V2RatingIconAction(rating: Double?, onClick: () -> Unit, onFocused: () -> Unit) {
-    val label = rating?.let { stringResource(R.string.rating_rated, formatRating(it)) }
-        ?: stringResource(R.string.rating_rate)
-    val value = rating?.let { stringResource(R.string.rating_value, formatRating(it)) }
-        ?: stringResource(R.string.rating_rate)
-    V2DetailGlassAction(
-        label, onClick, onFocused, true, null,
-        iconOnly = true,
-        description = "${stringResource(R.string.rating_your_rating)}, $value",
-        modifier = Modifier.focusProperties { up = FocusRequester.Cancel }
-    ) {
-        Icon(
-            imageVector = if (rating != null) Icons.Rounded.Star else Icons.Rounded.StarOutline,
-            contentDescription = null,
-            modifier = Modifier.size(DETAIL_ROUND_ICON)
-        )
-    }
-}
-
-/**
- * Nuvio Original's round detail button in the look: its plain body at rest ([rest] when it shows a state), the look's
- * focused fill (Pure Black's pale pill), and its text on that fill.
- */
-@Composable
-private fun originalActionColours(rest: Color? = null, restContent: Color = NuvioTheme.colors.TextPrimary) =
-    IconButtonDefaults.colors(
-        containerColor = rest ?: com.nuvio.tv.ui.v2.components.arcSurfaceColor(NuvioTheme.colors.BackgroundCard),
-        focusedContainerColor = com.nuvio.tv.ui.v2.components.arcControlFocusFill(NuvioTheme.colors.Secondary),
-        contentColor = restContent,
-        focusedContentColor = com.nuvio.tv.ui.v2.components.arcControlFocusContent(NuvioTheme.colors.OnSecondary)
-    )
-
-/**
- * The edge of [originalActionColours]: Pure Black's fine line at rest and no ring on its pill (a [filled] button keeps
- * the ring, its rest is already pale), Obsidian's cut ring, and the focus ring in the other looks.
- */
-@Composable
-private fun originalActionBorder(shape: androidx.compose.ui.graphics.Shape, filled: Boolean = false) =
-    IconButtonDefaults.border(
-        border = if (com.nuvio.tv.ui.v2.components.arcLook() == com.nuvio.tv.ui.v2.components.ArcLook.PURE_BLACK && !filled) {
-            Border(BorderStroke(1.dp, com.nuvio.tv.ui.v2.components.arcControlLine(Color.Transparent)), shape = shape)
-        } else Border.None,
-        focusedBorder = if (com.nuvio.tv.ui.v2.components.ObsidianGlass.originalCutRing() ||
-            (com.nuvio.tv.ui.v2.components.arcShowsPill(true) && !filled)) Border.None
-        else Border(border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs), shape = shape)
-    )

@@ -7,7 +7,6 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import com.google.gson.Gson
 import com.nuvio.tv.core.debrid.DebridProviders
 import com.nuvio.tv.core.debrid.DebridStreamFormatterDefaults
-import com.nuvio.tv.core.debrid.TrashReleaseGroups
 import com.nuvio.tv.core.profile.ProfileManager
 import com.nuvio.tv.domain.model.DebridSettings
 import com.nuvio.tv.domain.model.DebridStreamCodecFilter
@@ -48,7 +47,6 @@ class DebridSettingsDataStore @Inject constructor(
     private val torboxApiKeyKey = stringPreferencesKey("torbox_api_key")
     private val premiumizeApiKeyKey = stringPreferencesKey("premiumize_api_key")
     private val realDebridApiKeyKey = stringPreferencesKey("real_debrid_api_key")
-    private val allDebridApiKeyKey = stringPreferencesKey("all_debrid_api_key")
     private val preferredResolverProviderIdKey = stringPreferencesKey("preferred_resolver_provider_id")
     private val instantPlaybackPreparationLimitKey = intPreferencesKey("instant_playback_preparation_limit")
     private val streamMaxResultsKey = intPreferencesKey("stream_max_results")
@@ -84,10 +82,11 @@ class DebridSettingsDataStore @Inject constructor(
                 torboxApiKey = prefs[torboxApiKeyKey] ?: "",
                 premiumizeApiKey = prefs[premiumizeApiKeyKey] ?: "",
                 realDebridApiKey = prefs[realDebridApiKeyKey] ?: "",
-                allDebridApiKey = prefs[allDebridApiKeyKey] ?: "",
                 preferredResolverProviderId = preferredResolverProviderId(
                     stored = prefs[preferredResolverProviderIdKey],
-                    prefs = prefs
+                    torboxApiKey = prefs[torboxApiKeyKey] ?: "",
+                    premiumizeApiKey = prefs[premiumizeApiKeyKey] ?: "",
+                    realDebridApiKey = prefs[realDebridApiKeyKey] ?: ""
                 ),
                 instantPlaybackPreparationLimit = normalizeDebridInstantPlaybackPreparationLimit(
                     prefs[instantPlaybackPreparationLimitKey] ?: 0
@@ -143,7 +142,9 @@ class DebridSettingsDataStore @Inject constructor(
             }
             val preferred = preferredResolverProviderId(
                 stored = prefs[preferredResolverProviderIdKey],
-                prefs = prefs
+                torboxApiKey = prefs[torboxApiKeyKey] ?: "",
+                premiumizeApiKey = prefs[premiumizeApiKeyKey] ?: "",
+                realDebridApiKey = prefs[realDebridApiKeyKey] ?: ""
             )
             prefs[preferredResolverProviderIdKey] = preferred
         }
@@ -259,7 +260,6 @@ class DebridSettingsDataStore @Inject constructor(
     suspend fun setStreamPreferences(preferences: DebridStreamPreferences) {
         store().edit {
             val normalized = preferences.normalized()
-                .copy(trashDefaultsVersion = TrashReleaseGroups.DEFAULTS_VERSION)
             it[streamPreferencesKey] = gson.toJson(normalized)
             it[streamMaxResultsKey] = normalizeDebridStreamMaxResults(normalized.maxResults)
             it[streamSortModeKey] = legacyModeForSortCriteria(normalized.sortCriteria).name
@@ -292,7 +292,6 @@ class DebridSettingsDataStore @Inject constructor(
         DebridProviders.TORBOX_ID -> torboxApiKeyKey
         DebridProviders.PREMIUMIZE_ID -> premiumizeApiKeyKey
         DebridProviders.REAL_DEBRID_ID -> realDebridApiKeyKey
-        DebridProviders.ALL_DEBRID_ID -> allDebridApiKeyKey
         else -> null
     }
 
@@ -308,11 +307,18 @@ class DebridSettingsDataStore @Inject constructor(
 
     private fun preferredResolverProviderId(
         stored: String?,
-        prefs: androidx.datastore.preferences.core.Preferences
+        torboxApiKey: String,
+        premiumizeApiKey: String,
+        realDebridApiKey: String
     ): String {
-        val connected = DebridProviders.visible().mapNotNull { provider ->
-            val key = providerKey(provider.id) ?: return@mapNotNull null
-            provider.id.takeIf { !prefs[key].isNullOrBlank() }
+        val connected = listOf(
+            DebridProviders.TORBOX_ID to torboxApiKey,
+            DebridProviders.PREMIUMIZE_ID to premiumizeApiKey,
+            DebridProviders.REAL_DEBRID_ID to realDebridApiKey
+        ).mapNotNull { (id, key) ->
+            DebridProviders.byId(id)
+                ?.takeIf { provider -> provider.visibleInUi && key.isNotBlank() }
+                ?.id
         }
         val normalizedStored = DebridProviders.byId(stored)?.id
         return connected.firstOrNull { it == normalizedStored } ?: connected.firstOrNull().orEmpty()
@@ -320,7 +326,7 @@ class DebridSettingsDataStore @Inject constructor(
 
     private fun parseStreamPreferences(value: String?): DebridStreamPreferences? {
         return runCatching {
-            gson.fromJson(value, DebridStreamPreferences::class.java)?.normalized()?.migratedToTrashDefaults()
+            gson.fromJson(value, DebridStreamPreferences::class.java)?.normalized()
         }.getOrNull()
     }
 
@@ -337,21 +343,9 @@ class DebridSettingsDataStore @Inject constructor(
         codecFilter: DebridStreamCodecFilter
     ): DebridStreamPreferences {
         var preferences = DebridStreamPreferences(
-            maxResults = if (maxResults == 0) {
-                DebridStreamPreferences().maxResults
-            } else {
-                normalizeDebridStreamMaxResults(maxResults)
-            },
-            sortCriteria = if (sortMode == DebridStreamSortMode.DEFAULT) {
-                DebridStreamSortCriterion.defaultOrder
-            } else {
-                sortCriteriaForLegacyMode(sortMode)
-            },
-            requiredResolutions = if (minimumQuality == DebridStreamMinimumQuality.ANY) {
-                DebridStreamPreferences().requiredResolutions
-            } else {
-                resolutionsForMinimumQuality(minimumQuality)
-            }
+            maxResults = normalizeDebridStreamMaxResults(maxResults),
+            sortCriteria = sortCriteriaForLegacyMode(sortMode),
+            requiredResolutions = resolutionsForMinimumQuality(minimumQuality)
         )
         preferences = when (dolbyVisionFilter) {
             DebridStreamFeatureFilter.ANY -> preferences
@@ -427,13 +421,11 @@ class DebridSettingsDataStore @Inject constructor(
         val excludedLanguagesValue: List<com.nuvio.tv.domain.model.DebridStreamLanguage>? = excludedLanguages
         val requiredReleaseGroupsValue: List<String>? = requiredReleaseGroups
         val excludedReleaseGroupsValue: List<String>? = excludedReleaseGroups
-        val preferredReleaseGroupsValue: List<String>? = preferredReleaseGroups
         val sortCriteriaValue: List<DebridStreamSortCriterion>? = sortCriteria
         return copy(
             maxResults = normalizeDebridStreamMaxResults(maxResults),
             maxPerResolution = maxPerResolution.coerceIn(0, 100),
             maxPerQuality = maxPerQuality.coerceIn(0, 100),
-            maxPerResolutionQuality = maxPerResolutionQuality.coerceIn(0, 100),
             sizeMinGb = sizeMinGb.coerceIn(0, 100),
             sizeMaxGb = sizeMaxGb.coerceIn(0, 100),
             preferredResolutions = preferredResolutionsValue?.ifEmpty { DebridStreamResolution.defaultOrder } ?: DebridStreamResolution.defaultOrder,
@@ -457,27 +449,9 @@ class DebridSettingsDataStore @Inject constructor(
             preferredLanguages = preferredLanguagesValue.orEmpty(),
             requiredLanguages = requiredLanguagesValue.orEmpty(),
             excludedLanguages = excludedLanguagesValue.orEmpty(),
-            preferredReleaseGroups = (preferredReleaseGroupsValue ?: TrashReleaseGroups.PREFERRED_LADDER)
-                .map { it.trim() }.filter { it.isNotBlank() }.distinctBy { it.lowercase() },
             requiredReleaseGroups = requiredReleaseGroupsValue.orEmpty().map { it.trim() }.filter { it.isNotBlank() }.distinct(),
             excludedReleaseGroups = excludedReleaseGroupsValue.orEmpty().map { it.trim() }.filter { it.isNotBlank() }.distinct(),
-            sortCriteria = sortCriteriaValue ?: DebridStreamSortCriterion.defaultOrder,
-            trashDefaultsVersion = trashDefaultsVersion.coerceAtLeast(0)
+            sortCriteria = sortCriteriaValue ?: DebridStreamSortCriterion.originalOrder
         )
-    }
-
-    /**
-     * One-time re-baseline of Filters & Sorting to the shipped TRaSH-aligned
-     * defaults (DEFAULTS_VERSION 2). Version 1 used an additive union, and
-     * stored state from it can differ in ways a merge cannot repair (manual
-     * edits, plus a web-editor save path that skipped normalisation before
-     * writes were version-stamped), so v2 deliberately replaces the whole
-     * preferences object once. Every write through setStreamPreferences
-     * stamps the current version, so later
-     * user edits are never reset again.
-     */
-    private fun DebridStreamPreferences.migratedToTrashDefaults(): DebridStreamPreferences {
-        if (trashDefaultsVersion >= TrashReleaseGroups.DEFAULTS_VERSION) return this
-        return DebridStreamPreferences()
     }
 }

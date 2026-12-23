@@ -1,12 +1,12 @@
 package com.nuvio.tv.core.deeplink
 
+import com.nuvio.tv.core.party.PARTY_CODE_LENGTH
+import com.nuvio.tv.core.party.normalizePartyCode
 import com.nuvio.tv.domain.deeplink.AppDeepLink
 import java.net.URI
 import java.net.URLDecoder
 
 object DeepLinkParser {
-    private const val MAX_SEARCH_QUERY_LENGTH = 200
-
     fun parse(url: String): AppDeepLink? {
         val parsedUrl = runCatching { URI(url.trim()) }.getOrNull() ?: return null
         val scheme = parsedUrl.scheme?.lowercase().orEmpty()
@@ -27,14 +27,6 @@ object DeepLinkParser {
             .mapNotNull { segment -> decode(segment).trim().takeIf(String::isNotBlank) }
 
         return when (host) {
-            "scout-ask" -> AppDeepLink.ScoutAsk.takeIf { com.nuvio.tv.core.scout.ask.ScoutAskFeature.available }
-            "ai-keys" -> AppDeepLink.AiKeys
-            "search" -> AppDeepLink.Search(
-                firstParameter(queryParameters(parsedUrl), "q", "query")
-                    ?.take(MAX_SEARCH_QUERY_LENGTH)
-                    ?.trim()
-                    ?.takeIf(String::isNotBlank)
-            )
             "meta" -> parseMetaFromParameters(parsedUrl) ?: parseMetaFromPath(pathSegments)
             "detail", "details", "open", "watch" -> parseMetaFromPath(pathSegments)
             "movie", "movies", "series", "show", "shows", "tv" -> {
@@ -43,6 +35,10 @@ object DeepLinkParser {
                 if (type.isBlank() || id.isBlank()) null else AppDeepLink.Meta(type = type, id = id)
             }
             "imdb", "tmdb" -> parseProviderMetaDeepLink(host, pathSegments, parsedUrl)
+            "party" -> (pathSegments.firstOrNull() ?: firstParameter(queryParameters(parsedUrl), "code"))
+                ?.let(::normalizePartyCode)
+                ?.takeIf { it.length == PARTY_CODE_LENGTH }
+                ?.let(AppDeepLink::Party)
             "auth" -> null
             else -> {
                 if (looksLikeAddonHost(host)) {

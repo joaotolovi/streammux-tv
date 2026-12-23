@@ -38,9 +38,7 @@ class AndroidTvChannelSyncServiceProfileTest {
             coEvery { getNextUpSnapshot() } coAnswers { nextUp.getValue(activeProfile.value) }
             coEvery { getNextUpSnapshot(any()) } coAnswers { nextUp.getValue(firstArg()) }
         }
-        val manager = mockk<AndroidTvChannelManager>(relaxed = true) {
-            every { isSupported() } returns true
-        }
+        val manager = mockk<AndroidTvChannelManager>(relaxed = true)
         val service = AndroidTvChannelSyncService(
             mockk(relaxed = true), manager, cache,
             mockk<LayoutPreferenceDataStore> {
@@ -53,7 +51,6 @@ class AndroidTvChannelSyncServiceProfileTest {
                 every { dismissedNextUpKeys } returns activeProfile.map { if (it == 1) setOf("tt_p3_show") else emptySet() }
             },
             mockk(relaxed = true),
-            mockk(relaxed = true),
             profileManagerMock(activeProfile, ready)
         )
 
@@ -63,18 +60,18 @@ class AndroidTvChannelSyncServiceProfileTest {
         reconcile.join()
 
         val reconciled = slot<List<WatchProgress>>()
-        coVerify(exactly = 1) { manager.reconcile(capture(reconciled), any()) }
+        coVerify(exactly = 1) { manager.reconcile(capture(reconciled)) }
         assertEquals(setOf("tt_p3_movie", "tt_p3_show"), reconciled.captured.map { it.contentId }.toSet())
         assertEquals("backdrop", reconciled.captured.single { it.contentId == "tt_p3_movie" }.backdrop)
 
         activeProfile.value = 1; ready.value = false
         val withSettings = launch(start = CoroutineStart.UNDISPATCHED) {
-            service.reconcileFromCache(ChannelSettingsSnapshot(all, emptySet(), useEpisodeThumbnails = false))
+            service.reconcileFromCache(AndroidTvChannelSyncService.ChannelSettingsSnapshot(all, emptySet(), useEpisodeThumbnails = false))
         }
         activeProfile.value = 3; ready.value = true
         withSettings.join()
         val reconciledAgain = mutableListOf<List<WatchProgress>>()
-        coVerify(exactly = 2) { manager.reconcile(capture(reconciledAgain), any()) }
+        coVerify(exactly = 2) { manager.reconcile(capture(reconciledAgain)) }
         coVerify(exactly = 0) { cache.getInProgressSnapshot() }
         assertEquals(setOf("tt_p3_movie", "tt_p3_show"), reconciledAgain.last().map { it.contentId }.toSet())
     }

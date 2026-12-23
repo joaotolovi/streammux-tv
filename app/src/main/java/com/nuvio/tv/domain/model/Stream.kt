@@ -42,26 +42,16 @@ data class Stream(
     val usenetSeason: Int? = null,
     val usenetEpisode: Int? = null,
     val serverTarget: ServerPlaybackTarget? = null,
-    /** The file's length when the source states it (a media server's version), else null. */
-    val durationMs: Long? = null,
     val pluginSourceName: String? = null,
     /** True when [url] was produced by Nuvio's own debrid resolver, not returned by the add-on. */
     val debridResolved: Boolean = false,
     val declaredType: String? = null,
-    /** A media server's channel layout for the default audio track ("5.1"); badges follow it over the file name. */
-    val serverAudioChannels: String? = null,
     val builtInUsenetRank: Int? = null,
     val addonGroupNameOverride: String? = null
 ) {
     val addonGroupName: String get() = addonGroupNameOverride ?: addonName
 
     fun isUsenet(): Boolean = !nzbUrl.isNullOrBlank() && url.isNullOrBlank()
-
-    /** Without the on-device Usenet engine an add-on's NZB fields cannot be played, so the entry stays as it was before them. */
-    fun withoutEngineOnlyFields(engineAvailable: Boolean): Stream =
-        if (engineAvailable || (nzbUrl == null && servers == null && fileMustInclude == null)) this
-        else copy(nzbUrl = null, servers = null, fileMustInclude = null)
-
     /**
      * Returns the primary stream source URL
      */
@@ -367,9 +357,7 @@ data class ProxyHeaders(
 data class AddonStreams(
     val addonName: String,
     val addonLogo: String?,
-    val streams: List<Stream>,
-    /** App debrid streams the resolution rules keep out of [streams]: thumbnail copies only. */
-    val thumbnailCopyStreams: List<Stream> = emptyList()
+    val streams: List<Stream>
 )
 
 /** Restore the search order across indexer groups when presenting a flat list of results. */

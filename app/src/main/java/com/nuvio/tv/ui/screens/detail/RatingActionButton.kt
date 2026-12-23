@@ -71,28 +71,6 @@ internal fun RatingActionButton(
         ?: stringResource(R.string.rating_rate)
     val description = "${stringResource(R.string.rating_your_rating)}, $label"
 
-    if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) {
-        val pillLabel = rating?.let { stringResource(R.string.rating_rated, formatRating(it)) }
-            ?: stringResource(R.string.rating_rate)
-        com.nuvio.tv.ui.v2.components.NuvioActionPill(
-            onClick = onClick,
-            modifier = Modifier
-                .onFocusChanged { if (it.isFocused) onFocused() }
-                .focusProperties { up = FocusRequester.Cancel }
-                .semantics { contentDescription = description },
-            stationary = true
-        ) {
-            Icon(
-                imageVector = if (rated) Icons.Rounded.Star else Icons.Rounded.StarOutline,
-                contentDescription = null,
-                modifier = Modifier.size(17.dp)
-            )
-            androidx.compose.foundation.layout.Spacer(Modifier.size(8.dp))
-            Text(pillLabel, style = MaterialTheme.typography.labelMedium, maxLines = 1)
-        }
-        return
-    }
-
     LaunchedEffect(rating) {
         if (rating == shown) return@LaunchedEffect
         shown = rating
@@ -108,36 +86,30 @@ internal fun RatingActionButton(
                 focused = state.isFocused
                 if (state.isFocused) onFocused()
             }
-            .focusProperties { up = FocusRequester.Cancel }
+            .focusProperties { if (!com.nuvio.tv.BuildConfig.STREAMMUX) up = FocusRequester.Cancel }
             .semantics {
                 role = Role.Button
                 contentDescription = description
-            }
-            .then(with(com.nuvio.tv.ui.v2.components.ObsidianGlass) { Modifier.originalButtonRing(shape) }),
+            },
         shape = ClickableSurfaceDefaults.shape(shape = shape),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = com.nuvio.tv.ui.v2.components.arcSurfaceColor(NuvioTheme.colors.BackgroundCard),
-            focusedContainerColor = com.nuvio.tv.ui.v2.components.arcControlFocusFill(NuvioTheme.colors.Secondary),
+            containerColor = if (com.nuvio.tv.BuildConfig.STREAMMUX) stream.streammux.tv.look.Tone.Glass else NuvioTheme.colors.BackgroundCard,
+            focusedContainerColor = NuvioTheme.colors.Secondary,
             contentColor = NuvioTheme.colors.TextPrimary,
-            focusedContentColor = com.nuvio.tv.ui.v2.components.arcControlFocusContent(NuvioTheme.colors.OnSecondary)
+            focusedContentColor = NuvioTheme.colors.OnSecondary
         ),
-        border = ClickableSurfaceDefaults.border(
-            border = if (com.nuvio.tv.ui.v2.components.arcLook() == com.nuvio.tv.ui.v2.components.ArcLook.PURE_BLACK) {
-                Border(androidx.compose.foundation.BorderStroke(1.dp, com.nuvio.tv.ui.v2.components.arcControlLine(androidx.compose.ui.graphics.Color.Transparent)), shape = shape)
-            } else Border.None,
-            focusedBorder = if (com.nuvio.tv.ui.v2.components.ObsidianGlass.originalCutRing() ||
-                com.nuvio.tv.ui.v2.components.arcShowsPill(true)) Border.None
-            else Border(
+        border = if (com.nuvio.tv.BuildConfig.STREAMMUX) ClickableSurfaceDefaults.border(focusedBorder = Border.None) else ClickableSurfaceDefaults.border(
+            focusedBorder = Border(
                 border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
                 shape = shape
             )
         ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.1f)
+        scale = ClickableSurfaceDefaults.scale(focusedScale = if (com.nuvio.tv.BuildConfig.STREAMMUX) 1f else 1.1f)
     ) {
         Row(
             modifier = Modifier
-                .height(NuvioTheme.spacing.xxxl)
-                .defaultMinSize(minWidth = NuvioTheme.spacing.xxxl)
+                .height(if (com.nuvio.tv.BuildConfig.STREAMMUX) stream.streammux.tv.look.Gauge.Control else NuvioTheme.spacing.xxxl)
+                .defaultMinSize(minWidth = if (com.nuvio.tv.BuildConfig.STREAMMUX) stream.streammux.tv.look.Gauge.Control else NuvioTheme.spacing.xxxl)
                 .animateContentSize(
                     animationSpec = tween(
                         durationMillis = NuvioMotion.tokens.durations.fast,
@@ -153,7 +125,7 @@ internal fun RatingActionButton(
                 contentDescription = null,
                 tint = if (rated && !focused) NuvioTheme.colors.Secondary else LocalContentColor.current,
                 modifier = Modifier
-                    .size(NuvioTheme.spacing.xl)
+                    .size(if (com.nuvio.tv.BuildConfig.STREAMMUX) 18.dp else NuvioTheme.spacing.xl)
                     .graphicsLayer {
                         val progress = twirl.value
                         val pop = 1f + 0.3f * sin(PI * progress.coerceIn(0f, 1f)).toFloat()

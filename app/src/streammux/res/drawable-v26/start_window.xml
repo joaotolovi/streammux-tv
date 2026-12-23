@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item><color android:color="#FF050506" /></item>
-    <item android:drawable="@drawable/arc_launcher_foreground" android:width="180dp" android:height="180dp" android:gravity="center" />
-</layer-list>

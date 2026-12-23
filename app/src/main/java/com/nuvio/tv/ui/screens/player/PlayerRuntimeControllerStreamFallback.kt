@@ -9,29 +9,21 @@ import com.nuvio.tv.core.usenet.UsenetSidecar
 import com.nuvio.tv.domain.model.Stream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 
-internal fun PlayerRuntimeController.beginStreamFallbackSession(stream: Stream, streams: List<Stream>, manual: Boolean = true) {
+internal fun PlayerRuntimeController.beginStreamFallbackSession(stream: Stream, streams: List<Stream>) {
     cancelStreamFallback()
-    streamFallbackSession = if (com.nuvio.tv.core.usenet.BuiltInUsenet.available && stream.isUsenet()) {
+    streamFallbackSession = if (stream.isUsenet()) {
         val unplayable = UnplayableReleases.get(context)
         StreamFallbackSession(
             stream, streams,
             maxAttempts = UsenetSettings.read(context).fallbackMaxAttempts,
             isEnabled = { UsenetSettings.read(context).fallbackEnabled },
             isUnplayable = { unplayable.contains(it) },
-            messages = com.nuvio.tv.core.player.streamFallbackMessages(context),
-            isInstant = { copy, season, episode ->
-                com.nuvio.tv.core.player.StreamQualityRank.startsAtOnce(copy) &&
-                    SourceFailoverSelection.isAutoFailoverPlayable(copy, season, episode)
-            },
-            manual = manual,
-            season = currentSeason,
-            episode = currentEpisode
+            messages = com.nuvio.tv.core.player.streamFallbackMessages(context)
         )
     } else null
     streamFallbackResumePosition = null
@@ -56,11 +48,6 @@ internal suspend fun PlayerRuntimeController.resolveSelectedStreamWithFallback(
     stream: Stream, season: Int?, episode: Int?
 ): Stream? {
     require(stream.isUsenet()) { "Fallback only supports Usenet sources" }
-    streamFallbackSession?.let { session ->
-        session.season = season
-        session.episode = episode
-        session.preferences = runCatching { debridSettingsDataStore.settings.first().streamPreferences }.getOrNull()
-    }
     val resolved = try {
         streamFallbackSession?.prepareCandidate(stream) { resolveFallbackCandidate(stream, season, episode) }
             ?: withTimeoutOrNull(120_000L) { resolveFallbackCandidate(stream, season, episode) }
@@ -68,12 +55,8 @@ internal suspend fun PlayerRuntimeController.resolveSelectedStreamWithFallback(
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (error: Exception) {
-        val session = streamFallbackSession ?: throw error
-        session.instantInstead()?.let { copy ->
-            session.resolved(copy)
-            return copy
-        }
-        if (!session.canAdvance) throw error
+        val session = streamFallbackSession
+        if (session == null || !session.canAdvance) throw error
         session.resolveNext { candidate, attempt ->
             setLoadingStatus(
                 "stream_fallback",
@@ -118,10 +101,6 @@ internal fun PlayerRuntimeController.tryNextStream(detailedError: String): Boole
         // Avoid re-entering a player listener while it is still reporting the failure.
         yield()
         try {
-            session.manual = false
-            session.season = currentSeason
-            session.episode = currentEpisode
-            session.preferences = runCatching { debridSettingsDataStore.settings.first().streamPreferences }.getOrNull()
             showRecoveryOverlay()
             setLoadingStatus("stream_fallback", context.getString(R.string.player_finding_next_stream), showOverlay = true)
             val resolved = session.resolveNext { candidate, attempt ->

@@ -16,26 +16,22 @@ data class TrackingProgressRefreshFailure(
 class TrackingProgressRefreshCoordinator @Inject constructor(
     private val providers: TrackingProgressProviderRegistry
 ) {
-    /** [oneAtATime] runs the trackers one after another, for refreshes nobody is waiting on. */
-    suspend fun refreshConnected(
-        intent: TrackingRefreshIntent,
-        oneAtATime: Boolean = false
-    ): List<TrackingProgressRefreshFailure> =
+    suspend fun refreshConnected(intent: TrackingRefreshIntent): List<TrackingProgressRefreshFailure> =
         supervisorScope {
-            val connected = providers.providers().filter { provider -> provider.isAuthenticated.first() }
-            suspend fun refresh(provider: TrackingProgressProvider): TrackingProgressRefreshFailure? =
-                try {
-                    provider.refresh(intent)
-                    null
-                } catch (error: CancellationException) {
-                    throw error
-                } catch (error: Throwable) {
-                    TrackingProgressRefreshFailure(provider.providerId, error)
+            providers.providers()
+                .filter { provider -> provider.isAuthenticated.first() }
+                .map { provider ->
+                    async {
+                        try {
+                            provider.refresh(intent)
+                            null
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (error: Throwable) {
+                            TrackingProgressRefreshFailure(provider.providerId, error)
+                        }
+                    }
                 }
-            if (oneAtATime) {
-                connected.mapNotNull { refresh(it) }
-            } else {
-                connected.map { provider -> async { refresh(provider) } }.mapNotNull { operation -> operation.await() }
-            }
+                .mapNotNull { operation -> operation.await() }
         }
 }

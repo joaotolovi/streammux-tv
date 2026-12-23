@@ -7,16 +7,11 @@ import com.nuvio.tv.domain.model.PosterShape
 import com.nuvio.tv.domain.model.Video
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
 
 internal class FakeServerProvider(
     private val movieCount: Int = 120,
     private val transcodes: Boolean = false,
-    private val offersTranscode: Boolean = false,
-    private val transcodeFailure: ServerFailure? = null,
-    override val id: String = "fake",
-    homeRows: Boolean = false
+    override val id: String = "fake"
 ) : ServerProvider {
     override val displayName: String = "Fake"
     override val minimumVersion: String = "1.0"
@@ -25,111 +20,33 @@ internal class FakeServerProvider(
         ServerCapability.EXTERNAL_ID_LOOKUP,
         ServerCapability.USER_STATE_READ,
         ServerCapability.USER_STATE_WRITE
-    ) + listOfNotNull(ServerCapability.HOME_ROWS.takeIf { homeRows })
+    )
 
     val indexedIds = mutableMapOf<String, TrackingExternalIds>()
     val episodes = mutableMapOf<Pair<Int, Int>, ServerEpisode>()
-    val seriesEpisodes = mutableMapOf<String, Map<Pair<Int, Int>, ServerEpisode>>()
-    val goneItems = mutableSetOf<String>()
     val reported = mutableListOf<ServerPlaybackEventType>()
-    val reportedPositions = mutableListOf<Long>()
     val playbackRequests = mutableListOf<ServerPlaybackRequest>()
+    val searches = mutableListOf<Pair<ServerMediaKind, List<String>>>()
     val playedChanges = mutableListOf<Pair<String, Boolean>>()
     val failingPlayed = mutableSetOf<String>()
     val failingLibraries = mutableSetOf<String>()
     val userStates = mutableMapOf<String, List<ServerUserState>>()
-    val seriesStates = mutableMapOf<String, List<ServerUserState>>()
-    var failingSeriesStates = false
-    val segmentRequests = mutableListOf<Pair<String, String?>>()
-    var segments: List<ServerSegment> = emptyList()
-    val itemCandidates = mutableMapOf<String, List<ServerCandidate>>()
-    var detailsDelayMs = 0L
-    var failingDetails = false
-    var detailsRequests = 0
-    var homeRowsToReturn: List<ServerHomeRow> = emptyList()
-    @Volatile var homeRowReads = 0
-
-    var storedHomeRows: List<ServerHomeRow>? = null
-
-    override suspend fun homeRows(session: ServerSession): List<ServerHomeRow> {
-        homeRowReads++
-        return homeRowsToReturn
-    }
-
-    override fun homeRowsFor(connection: ServerConnection): List<ServerHomeRow>? = storedHomeRows
-
-    var offersToReturn: Boolean? = null
-
-    override suspend fun offersHomeRows(session: ServerSession): Boolean? = offersToReturn
-
-    val downAddresses = mutableSetOf<String>()
-    var streamLimit: Int? = null
-    var streamsElsewhere = 0
-    var playbackFailure: ServerFailure? = null
-    var stopReportDelayMs = 0L
-    val playing = mutableSetOf<String>()
-    val failingWithStatus = mutableSetOf<String>()
-    val locations = mutableMapOf<String, ServerLocation>()
-    val libraryCallAddresses = mutableListOf<String>()
-    val libraryConnectLimits = mutableListOf<Long?>()
-    val playbackAddresses = mutableListOf<String>()
-    val reportAddresses = mutableListOf<String>()
     var titleLookup: (suspend (ServerLibrary, ServerTitleQuery) -> List<ServerIndexEntry>?)? = null
     val titleQueries = mutableListOf<ServerTitleQuery>()
-    val signIns = mutableListOf<Pair<String, String>>()
     var indexRequests = 0
-    val libraryRequests = mutableListOf<LibraryRequest>()
-    val genres = mutableMapOf<String, List<ServerGenre>>()
-    var failingGenres = false
-    private val genreReadCount = java.util.concurrent.atomic.AtomicInteger()
-    val genreReads: Int get() = genreReadCount.get()
 
-    var listed: ServerAddresses? = null
-    var listedRequests = 0
-
-    override suspend fun listedAddresses(session: ServerSession): ServerAddresses? {
-        listedRequests++
-        return listed
-    }
-
-    override suspend fun locate(address: String): ServerLocation? = locations[address]?.takeIf { address !in downAddresses }
-
-    override suspend fun libraries(session: ServerSession): List<ServerLibrary> {
-        libraryCallAddresses += session.address
-        libraryConnectLimits += currentCoroutineContext()[ServerConnectTimeout]?.millis
-        if (session.address in downAddresses) throw ServerException(ServerFailure.UNREACHABLE, network = true)
-        if (session.address in failingWithStatus) throw ServerException(ServerFailure.UNREACHABLE, "HTTP 502")
-        return listOf(MOVIE_LIBRARY, SERIES_LIBRARY)
-    }
+    override suspend fun libraries(session: ServerSession): List<ServerLibrary> = listOf(MOVIE_LIBRARY, SERIES_LIBRARY)
 
     override suspend fun libraryPage(
         session: ServerSession,
         library: ServerLibrary,
         start: Int,
-        limit: Int,
-        sort: ServerSort,
-        genreId: String?,
-        filter: ServerLibraryFilter
+        limit: Int
     ): ServerPage<ServerTitle> {
         if (library.id in failingLibraries) throw ServerException(ServerFailure.UNREACHABLE)
-        libraryRequests += LibraryRequest(library.id, sort, genreId)
-        libraryFilters += filter
-        val count = if (genreId == null) movieCount else GENRE_ITEMS
-        val ids = (start until minOf(start + limit, count)).map { it.toString() }
-        return ServerPage(ids.map { title(session, it) }, count)
+        val ids = (start until minOf(start + limit, movieCount)).map { it.toString() }
+        return ServerPage(ids.map { title(session, it) }, movieCount)
     }
-
-    override suspend fun libraryGenres(session: ServerSession, library: ServerLibrary): List<ServerGenre> {
-        genreReadCount.incrementAndGet()
-        if (failingGenres) throw ServerException(ServerFailure.UNREACHABLE)
-        return genres[library.id].orEmpty()
-    }
-
-    var artworkBase: String? = null
-
-    val libraryFilters = mutableListOf<ServerLibraryFilter>()
-
-    data class LibraryRequest(val libraryId: String, val sort: ServerSort, val genreId: String?)
 
     override suspend fun collectionPage(
         session: ServerSession,
@@ -141,15 +58,6 @@ internal class FakeServerProvider(
         2
     )
 
-    var searchDelayMs = 0L
-    val searchQueries: MutableList<String> = java.util.Collections.synchronizedList(mutableListOf())
-    val searchEvents: MutableList<String> = java.util.Collections.synchronizedList(mutableListOf())
-    private val searchesRunning = java.util.concurrent.atomic.AtomicInteger()
-    private val mostSearches = java.util.concurrent.atomic.AtomicInteger()
-    val mostSearchesAtOnce: Int get() = mostSearches.get()
-    val searches: MutableList<Pair<ServerMediaKind, List<Pair<String, ServerMediaKind>>>> =
-        java.util.Collections.synchronizedList(mutableListOf())
-
     override suspend fun search(
         session: ServerSession,
         kind: ServerMediaKind,
@@ -157,63 +65,13 @@ internal class FakeServerProvider(
         query: String,
         limit: Int
     ): List<ServerTitle> {
-        searches += kind to libraries.map { it.id to it.kind }
-        searchQueries += query
-        searchEvents += "start $query"
-        mostSearches.accumulateAndGet(searchesRunning.incrementAndGet(), ::maxOf)
-        try {
-            delay(searchDelayMs)
-            searchEvents += "end $query"
-        } catch (error: kotlinx.coroutines.CancellationException) {
-            searchEvents += "dropped $query"
-            throw error
-        } finally {
-            searchesRunning.decrementAndGet()
-        }
+        searches += kind to libraries.map { it.id }
         return listOf(title(session, "7"))
     }
 
-    val resumeEntries = mutableListOf<ServerResumeEntry>()
-    var resumeRequests = 0
-
-    override suspend fun resumeItems(session: ServerSession, limit: Int): List<ServerResumeEntry> {
-        resumeRequests++
-        return resumeEntries.toList()
-    }
-
-    override suspend fun externalIds(session: ServerSession, itemId: String): TrackingExternalIds =
-        indexedIds[itemId] ?: TrackingExternalIds()
-
-    fun resumeMovie(connection: ServerConnection, itemId: String, positionMs: Long, lastPlayed: Long?) = ServerResumeEntry(
-        title = title(ServerSession(connection, "token"), itemId),
-        state = ServerUserState(
-            videoId = ServerItemRef(connection.id, itemId).encode(),
-            positionMs = positionMs,
-            durationMs = 6_000_000L,
-            played = false,
-            lastPlayedEpochMs = lastPlayed
-        )
-    )
-
-    fun resumeEpisode(connection: ServerConnection, episodeItemId: String, season: Int?, episode: Int?, positionMs: Long, lastPlayed: Long?) =
-        ServerResumeEntry(
-            title = ServerTitle(title(ServerSession(connection, "token"), SHOW_ID, ServerMediaKind.SERIES).preview),
-            state = ServerUserState(
-                videoId = ServerItemRef(connection.id, episodeItemId).encode(),
-                positionMs = positionMs,
-                durationMs = 2_400_000L,
-                played = false,
-                lastPlayedEpochMs = lastPlayed,
-                season = season,
-                episode = episode,
-                title = "Episode $episode"
-            )
-        )
+    override suspend fun resumeItems(session: ServerSession, limit: Int): List<ServerTitle> = listOf(title(session, "3"))
 
     override suspend fun details(session: ServerSession, itemId: String): ServerItemDetails {
-        detailsRequests++
-        if (detailsDelayMs > 0L) delay(detailsDelayMs)
-        if (failingDetails) throw ServerException(ServerFailure.UNREACHABLE, network = true)
         val kind = if (itemId == SHOW_ID) ServerMediaKind.SERIES else ServerMediaKind.MOVIE
         return ServerItemDetails(
             meta = meta(
@@ -231,10 +89,11 @@ internal class FakeServerProvider(
         )
     }
 
-    override suspend fun candidates(session: ServerSession, itemId: String): List<ServerCandidate> = itemCandidates[itemId] ?: listOf(
+    override suspend fun candidates(session: ServerSession, itemId: String): List<ServerCandidate> = listOf(
         ServerCandidate(
             target = ServerPlaybackTarget(ServerItemRef(session.connection.id, itemId), mediaSourceId = "src-$itemId"),
             title = "Original",
+            description = null,
             filename = "item-$itemId.mkv",
             sizeBytes = null
         )
@@ -242,12 +101,6 @@ internal class FakeServerProvider(
 
     override suspend fun preparePlayback(session: ServerSession, request: ServerPlaybackRequest): ServerPlaybackSession {
         playbackRequests += request
-        playbackAddresses += session.address
-        if (session.address in downAddresses) throw ServerException(ServerFailure.UNREACHABLE, network = true)
-        playbackFailure?.let { throw ServerException(it) }
-        streamLimit?.let { limit ->
-            if (synchronized(playing) { playing.size } + streamsElsewhere >= limit) throw ServerException(ServerFailure.STREAM_LIMIT)
-        }
         if (transcodes) {
             val audio = request.audioStreamIndex ?: 1
             val subtitle = request.subtitleStreamIndex
@@ -268,20 +121,7 @@ internal class FakeServerProvider(
                 )
             )
         }
-        if (!request.capabilities.allowDirectPlay) {
-            if (!offersTranscode || transcodeFailure != null) {
-                throw ServerException(transcodeFailure ?: ServerFailure.UNSUPPORTED)
-            }
-            return ServerPlaybackSession(
-                target = request.target,
-                mediaSourceId = request.target.mediaSourceId ?: "default",
-                url = "https://fake.example/${request.target.item.itemId}/master.m3u8",
-                headers = emptyMap(),
-                subtitles = emptyList(),
-                playSessionId = "transcode",
-                playMethod = ServerPlayMethod.TRANSCODE
-            )
-        }
+        if (!request.capabilities.allowDirectPlay) throw ServerException(ServerFailure.UNSUPPORTED)
         return ServerPlaybackSession(
             target = request.target,
             mediaSourceId = request.target.mediaSourceId ?: "default",
@@ -289,8 +129,7 @@ internal class FakeServerProvider(
             headers = emptyMap(),
             subtitles = emptyList(),
             playSessionId = null,
-            playMethod = ServerPlayMethod.DIRECT_PLAY,
-            transcodeOffered = offersTranscode
+            playMethod = ServerPlayMethod.DIRECT_PLAY
         )
     }
 
@@ -300,19 +139,7 @@ internal class FakeServerProvider(
     }
 
     override suspend fun report(session: ServerSession, playback: ServerPlaybackSession, event: ServerPlaybackEvent) {
-        if (event.type == ServerPlaybackEventType.STOP && stopReportDelayMs > 0L) kotlinx.coroutines.delay(stopReportDelayMs)
-        synchronized(reported) {
-            reported += event.type
-            reportedPositions += event.positionMs
-            reportAddresses += session.address
-        }
-        synchronized(playing) {
-            when (event.type) {
-                ServerPlaybackEventType.START -> playing += playback.url
-                ServerPlaybackEventType.STOP -> playing -= playback.url
-                else -> Unit
-            }
-        }
+        synchronized(reported) { reported += event.type }
     }
 
     override suspend fun externalIdIndex(
@@ -338,46 +165,8 @@ internal class FakeServerProvider(
         return lookup(library, query)
     }
 
-    override suspend fun findEpisode(session: ServerSession, seriesItemId: String, season: Int, episode: Int): ServerEpisode? {
-        if (seriesItemId in goneItems) throw ServerException(ServerFailure.NOT_FOUND)
-        seriesEpisodes[seriesItemId]?.let { return it[season to episode] }
-        return episodes[season to episode]
-    }
-
-    override fun authHeaders(session: ServerSession): Map<String, String> = mapOf("X-Test-Token" to session.token)
-
-    override suspend fun signIn(address: String, username: String, password: String): ServerSignIn = run {
-        signIns += username to password
-        signInResult(address, username)
-    }
-
-    private fun signInResult(address: String, username: String) = ServerSignIn(
-        address = address,
-        serverName = "Box",
-        serverId = "server-1",
-        userId = "user-1",
-        userName = username,
-        token = "password-token"
-    )
-
-    override suspend fun quickConnectSignIn(ticket: ServerQuickConnect): ServerSignIn = ServerSignIn(
-        address = ticket.address,
-        serverName = ticket.serverName,
-        serverId = ticket.serverId ?: "server-1",
-        userId = "user-1",
-        userName = "viewer",
-        token = "code-token"
-    )
-
-    override suspend fun segments(session: ServerSession, itemId: String, mediaSourceId: String?): List<ServerSegment> {
-        segmentRequests += itemId to mediaSourceId
-        return segments
-    }
-
-    override suspend fun episodeStates(session: ServerSession, seriesItemId: String): List<ServerUserState> {
-        if (failingSeriesStates) throw ServerException(ServerFailure.UNREACHABLE)
-        return seriesStates[seriesItemId].orEmpty()
-    }
+    override suspend fun findEpisode(session: ServerSession, seriesItemId: String, season: Int, episode: Int): ServerEpisode? =
+        episodes[season to episode]
 
     private fun title(session: ServerSession, itemId: String, kind: ServerMediaKind = ServerMediaKind.MOVIE) = ServerTitle(
         preview = MetaPreview(
@@ -385,9 +174,9 @@ internal class FakeServerProvider(
             type = kind.domainType(),
             rawType = kind.contentType,
             name = "Item $itemId",
-            poster = artworkBase?.let { "$it/poster/$itemId.jpg" },
+            poster = null,
             posterShape = PosterShape.POSTER,
-            background = artworkBase?.let { "$it/backdrop/$itemId.jpg" },
+            background = null,
             logo = null,
             description = null,
             releaseInfo = null,
@@ -400,7 +189,6 @@ internal class FakeServerProvider(
     companion object {
         const val SHOW_ID = "500"
         const val EPISODE_ID = "901"
-        const val GENRE_ITEMS = 3
         val MOVIE_LIBRARY = ServerLibrary(id = "10", name = "Movies", kind = ServerMediaKind.MOVIE)
         val SERIES_LIBRARY = ServerLibrary(id = "20", name = "Shows", kind = ServerMediaKind.SERIES)
         val COLLECTION_LIBRARY = ServerLibrary(id = "30", name = "Featured", kind = ServerMediaKind.COLLECTION)
@@ -409,10 +197,7 @@ internal class FakeServerProvider(
 
 internal class MemoryServerPersistence : ServerPersistence {
     val values = mutableMapOf<Int, String>()
-    /** Profiles whose saved value exists but cannot be opened, as after a keystore hiccup. */
-    val unreadable = mutableSetOf<Int>()
-    override fun read(profileId: Int): String? = values[profileId]?.takeUnless { profileId in unreadable }
-    override fun stored(profileId: Int): Boolean = profileId in values
+    override fun read(profileId: Int): String? = values[profileId]
     override fun write(profileId: Int, value: String?) {
         if (value == null) values.remove(profileId) else values[profileId] = value
     }

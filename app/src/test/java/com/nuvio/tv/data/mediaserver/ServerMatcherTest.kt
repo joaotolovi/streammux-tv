@@ -28,18 +28,14 @@ class ServerMatcherTest {
     private val tmdbService = mockk<TmdbService> {
         coEvery { ensureTmdbId(any(), any(), any()) } returns null
         coEvery { tmdbToImdb(any(), any()) } returns null
-        coEvery { tmdbToTvdb(any()) } returns null
     }
     private val metaRepository = mockk<MetaRepository> {
         every { getCachedMeta(any(), any()) } returns null
         every { getMetaFromAllAddons(any(), any(), any()) } returns flowOf(NetworkResult.Error("no addon"))
     }
 
-    private fun matcher(
-        provider: FakeServerProvider = FakeServerProvider(),
-        libraries: List<ServerLibrary> = listOf(FakeServerProvider.MOVIE_LIBRARY, FakeServerProvider.SERIES_LIBRARY)
-    ): Triple<ServerMatcher, ServerRepository, ServerConnection> {
-        val (repository, connection) = fakeServerRepository(provider, libraries = libraries)
+    private fun matcher(provider: FakeServerProvider = FakeServerProvider()): Triple<ServerMatcher, ServerRepository, ServerConnection> {
+        val (repository, connection) = fakeServerRepository(provider)
         return Triple(ServerMatcher(repository, tmdbService, metaRepository), repository, connection)
     }
 
@@ -113,68 +109,6 @@ class ServerMatcherTest {
     }
 
     @Test
-    fun aLibraryOfMoviesAndShowsMatchesEachKindOnItsOwn() = runBlocking {
-        val provider = FakeServerProvider().apply {
-            indexedIds["42"] = TrackingExternalIds(tmdb = 100)
-            indexedIds[FakeServerProvider.SHOW_ID] = TrackingExternalIds(tmdb = 100)
-            episodes[1 to 1] = ServerEpisode(FakeServerProvider.EPISODE_ID, "2011-04-17")
-        }
-        val mixed = ServerLibrary("90", "Everything", ServerMediaKind.MIXED)
-        val (matcher, _, connection) = matcher(provider, libraries = listOf(mixed))
-
-        assertTrue(matcher.supports(connection, ServerMediaKind.MOVIE))
-        assertTrue(matcher.supports(connection, ServerMediaKind.SERIES))
-        val movie = matcher.request("movie", "tmdb:100", null, null)!!
-        assertEquals(listOf(ServerItemRef(connection.id, "42")), matcher.match(connection, movie, forceRefresh = false))
-        val episode = matcher.request("series", "tmdb:100:1:1", 1, 1)!!
-        assertEquals(
-            listOf(ServerItemRef(connection.id, FakeServerProvider.EPISODE_ID)),
-            matcher.match(connection, episode, forceRefresh = false)
-        )
-    }
-
-    @Test
-    fun untickedLibrariesStillMatchMoviesAndEpisodes() = runBlocking {
-        val provider = FakeServerProvider().apply {
-            indexedIds["42"] = TrackingExternalIds(imdb = "tt0111161")
-            indexedIds[FakeServerProvider.SHOW_ID] = TrackingExternalIds(imdb = "tt0944947")
-            episodes[1 to 1] = ServerEpisode(FakeServerProvider.EPISODE_ID, "2011-04-17")
-        }
-        val (matcher, repository, connection) = matcher(
-            provider,
-            libraries = listOf(
-                FakeServerProvider.MOVIE_LIBRARY.copy(selected = false),
-                FakeServerProvider.SERIES_LIBRARY.copy(selected = false)
-            )
-        )
-        val streams = ServerStreams(repository, matcher)
-
-        assertTrue(matcher.supports(connection, ServerMediaKind.MOVIE))
-        assertTrue(matcher.supports(connection, ServerMediaKind.SERIES))
-        assertTrue(streams.canServe("movie", "tt0111161"))
-        assertTrue(streams.canServe("series", "tt0944947:1:1"))
-        val movie = matcher.request("movie", "tt0111161", null, null)!!
-        assertEquals(listOf(ServerItemRef(connection.id, "42")), matcher.match(connection, movie, forceRefresh = false))
-        val episode = matcher.request("series", "tt0944947:1:1", 1, 1)!!
-        assertEquals(
-            listOf(ServerItemRef(connection.id, FakeServerProvider.EPISODE_ID)),
-            matcher.match(connection, episode, forceRefresh = false)
-        )
-        assertEquals(1, streams.sources("series", "tt0944947:1:1", 1, 1).size)
-    }
-
-    @Test
-    fun aTurnedOffServerIsNotAskedEvenWithItsLibrariesTicked() = runBlocking {
-        val provider = FakeServerProvider().apply { indexedIds["42"] = TrackingExternalIds(imdb = "tt0111161") }
-        val (matcher, repository, connection) = matcher(provider)
-        repository.setEnabled(connection.id, false)
-        val streams = ServerStreams(repository, matcher)
-
-        assertFalse(streams.canServe("movie", "tt0111161"))
-        assertTrue(streams.sources("movie", "tt0111161", null, null).isEmpty())
-    }
-
-    @Test
     fun matchesEpisodesThroughTheMatchedSeries() = runBlocking {
         val provider = FakeServerProvider().apply {
             indexedIds[FakeServerProvider.SHOW_ID] = TrackingExternalIds(imdb = "tt0944947")
@@ -190,24 +124,6 @@ class ServerMatcherTest {
 
         val miss = matcher.request("series", "tt0944947:1:2", 1, 2)!!
         assertTrue(matcher.match(connection, miss, forceRefresh = false).isEmpty())
-    }
-
-    @Test
-    fun aShowTheServerKnowsOnlyByItsTvdbIdIsMatched() = runBlocking {
-        val provider = FakeServerProvider().apply {
-            indexedIds[FakeServerProvider.SHOW_ID] = TrackingExternalIds(tvdb = "360261")
-            episodes[1 to 2] = ServerEpisode(FakeServerProvider.EPISODE_ID, "2019-06-23")
-        }
-        coEvery { tmdbService.ensureTmdbId("tt8772296", "series", any()) } returns "85552"
-        coEvery { tmdbService.tmdbToTvdb(85552) } returns 360261
-        val (matcher, _, connection) = matcher(provider)
-
-        val request = matcher.request("series", "tt8772296:1:2", 1, 2)!!
-
-        assertEquals(
-            listOf(ServerItemRef(connection.id, FakeServerProvider.EPISODE_ID)),
-            matcher.match(connection, request, forceRefresh = false)
-        )
     }
 
     @Test
@@ -242,7 +158,7 @@ class ServerMatcherTest {
             streamDescriptionTemplate = "{stream.filename}")
 
         val off = streams.sources("movie", "tt0111161", null, null, debridSettings = templates).single().load().single()
-        assertEquals("Fake · Original", off.name)
+        assertEquals("Original", off.name)
 
         val on = streams.sources("movie", "tt0111161", null, null, debridSettings = templates.copy(formatServerResults = true))
             .single().load().single()
@@ -252,7 +168,7 @@ class ServerMatcherTest {
         val blank = streams.sources("movie", "tt0111161", null, null,
             debridSettings = DebridSettings(streamNameTemplate = "", streamDescriptionTemplate = "", formatServerResults = true))
             .single().load().single()
-        assertEquals("Fake · Original", blank.name)
+        assertEquals("Original", blank.name)
     }
 
     @Test
@@ -541,73 +457,5 @@ class ServerMatcherTest {
         assertEquals(1, provider.titleQueries.size)
         assertEquals(0, provider.indexRequests)
         verify(exactly = 0) { metaRepository.getMetaFromAllAddons(any(), any(), any()) }
-    }
-
-    @Test
-    fun aTitleSeenInAServerRowKeepsThatItemEvenWhenTheLookupMissesIt() = runBlocking {
-        val (repository, connection) = fakeServerRepository(FakeServerProvider(), libraries = listOf(FakeServerProvider.MOVIE_LIBRARY))
-        val origins = ServerOrigins.inMemory()
-        origins.remember(connection.id, "movie", listOf("m9" to listOf("tt0000009")))
-        val matcher = ServerMatcher(repository, tmdbService, metaRepository, origins = origins)
-        val request = matcher.titleRequest("movie", "tt0000009")!!
-        assertEquals(listOf(ServerItemRef(connection.id, "m9")), matcher.matchTitle(connection, request))
-        assertTrue(matcher.forgetOrigin(connection, request))
-        assertFalse(matcher.forgetOrigin(connection, request))
-    }
-
-    @Test
-    fun aRememberedRowItemDoesNotHideOtherCopies() = runBlocking {
-        val provider = FakeServerProvider().apply {
-            indexedIds["42"] = TrackingExternalIds(imdb = "tt0000009")
-            indexedIds["43"] = TrackingExternalIds(imdb = "tt0000009")
-        }
-        val (repository, connection) = fakeServerRepository(provider, libraries = listOf(FakeServerProvider.MOVIE_LIBRARY))
-        val origins = ServerOrigins.inMemory()
-        origins.remember(connection.id, "movie", listOf("42" to listOf("tt0000009")))
-        val matcher = ServerMatcher(repository, tmdbService, metaRepository, origins = origins)
-        val request = matcher.request("movie", "tt0000009", null, null)!!
-
-        assertEquals(
-            listOf("42", "43").map { ServerItemRef(connection.id, it) },
-            matcher.match(connection, request, forceRefresh = false)
-        )
-    }
-
-    @Test
-    fun anotherSeasonItemStillMatchesAfterOneSeasonWasShownInARow() = runBlocking {
-        val provider = FakeServerProvider().apply {
-            indexedIds[FakeServerProvider.SHOW_ID] = TrackingExternalIds(kitsu = 77)
-            seriesEpisodes["season-1"] = mapOf((1 to 1) to ServerEpisode("s1e1", null))
-            seriesEpisodes[FakeServerProvider.SHOW_ID] = mapOf((2 to 1) to ServerEpisode("s2e1", null))
-        }
-        val (repository, connection) = fakeServerRepository(provider, libraries = listOf(FakeServerProvider.SERIES_LIBRARY))
-        val origins = ServerOrigins.inMemory()
-        origins.remember(connection.id, "series", listOf("season-1" to listOf("kitsu:77")))
-        val matcher = ServerMatcher(repository, tmdbService, metaRepository, origins = origins)
-
-        val second = matcher.request("series", "kitsu:77:2:1", 2, 1)!!
-        assertEquals(listOf(ServerItemRef(connection.id, "s2e1")), matcher.match(connection, second, forceRefresh = false))
-        val first = matcher.request("series", "kitsu:77:1:1", 1, 1)!!
-        assertEquals(listOf(ServerItemRef(connection.id, "s1e1")), matcher.match(connection, first, forceRefresh = false))
-    }
-
-    @Test
-    fun aRememberedSeriesThatIsGoneIsForgottenAndTheNewOneUsed() = runBlocking {
-        val provider = FakeServerProvider().apply {
-            indexedIds[FakeServerProvider.SHOW_ID] = TrackingExternalIds(tmdb = 100)
-            episodes[1 to 1] = ServerEpisode(FakeServerProvider.EPISODE_ID, null)
-            goneItems += "old-show"
-        }
-        val (repository, connection) = fakeServerRepository(provider, libraries = listOf(FakeServerProvider.SERIES_LIBRARY))
-        val origins = ServerOrigins.inMemory()
-        origins.remember(connection.id, "series", listOf("old-show" to listOf("tmdb:100")))
-        val matcher = ServerMatcher(repository, tmdbService, metaRepository, origins = origins)
-        val request = matcher.request("series", "tmdb:100:1:1", 1, 1)!!
-
-        assertEquals(
-            listOf(ServerItemRef(connection.id, FakeServerProvider.EPISODE_ID)),
-            matcher.match(connection, request, forceRefresh = false)
-        )
-        assertNull(origins.itemId(connection.id, "series", listOf("tmdb:100")))
     }
 }

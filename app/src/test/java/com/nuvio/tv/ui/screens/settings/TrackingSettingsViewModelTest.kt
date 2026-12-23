@@ -75,11 +75,7 @@ class TrackingSettingsViewModelTest {
             every { source } returns MutableStateFlow(null)
             every { availableSources(any()) } returns emptyList()
         }
-        val viewModel = TrackingSettingsViewModel(
-            controller, settings, mockk(), ratings, trakt, simkl, harness.store,
-            com.nuvio.tv.data.wetrakr.WeTrakrAuthStore(com.nuvio.tv.data.wetrakr.InMemoryWeTrakrAuthPersistence()),
-            profiles
-        )
+        val viewModel = TrackingSettingsViewModel(controller, settings, mockk(), ratings, trakt, simkl, harness.store, profiles)
         runCurrent()
         assertEquals(setOf(TrackingProviderId.MDBLIST), viewModel.uiState.value.connectedProviderIds)
         val previousCount = reconciliations.size

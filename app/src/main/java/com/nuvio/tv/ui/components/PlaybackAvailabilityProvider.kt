@@ -31,42 +31,31 @@ import javax.inject.Inject
 internal val LocalPlaybackAvailability = compositionLocalOf { PlaybackAvailability() }
 
 @HiltViewModel
-internal class PlaybackAvailabilityViewModel(
+internal class PlaybackAvailabilityViewModel @Inject constructor(
     addonRepository: AddonRepository,
     pluginDataStore: PluginDataStore,
     metaRepository: MetaRepository,
     usenetSettings: UsenetSourceSettings,
     serverRepository: ServerRepository,
-    serverStreams: ServerStreams,
-    builtInUsenet: Boolean
+    serverStreams: ServerStreams
 ) : ViewModel() {
-    @Inject constructor(
-        addonRepository: AddonRepository,
-        pluginDataStore: PluginDataStore,
-        metaRepository: MetaRepository,
-        usenetSettings: UsenetSourceSettings,
-        serverRepository: ServerRepository,
-        serverStreams: ServerStreams
-    ) : this(
-        addonRepository, pluginDataStore, metaRepository, usenetSettings, serverRepository, serverStreams,
-        com.nuvio.tv.core.usenet.BuiltInUsenet.available
-    )
-
     private val enabledScrapers = if (AppFeaturePolicy.pluginsEnabled) {
-        combine(pluginDataStore.scrapers, pluginDataStore.pluginsEnabled) { scrapers, enabled ->
-            if (enabled) scrapers.filter { it.enabled } else emptyList()
+        combine(
+            pluginDataStore.scrapers,
+            pluginDataStore.repositories,
+            pluginDataStore.pluginsEnabled
+        ) { scrapers, repos, enabled ->
+            if (!enabled) return@combine emptyList()
+            val repoIds = repos.mapTo(HashSet(repos.size)) { it.id }
+            scrapers.filter { it.enabled && it.repositoryId in repoIds }
         }
     } else {
         flowOf(emptyList())
     }
 
     // Reading the settings decrypts them: keep it off the main thread, and only pass on changes.
-    private val usenetReady = if (builtInUsenet) {
-        usenetSettings.snapshots.map { (_, result) -> result.getOrNull()?.ready == true }
-            .distinctUntilChanged().flowOn(Dispatchers.IO)
-    } else {
-        flowOf(false)
-    }
+    private val usenetReady = usenetSettings.snapshots.map { (_, result) -> result.getOrNull()?.ready == true }
+        .distinctUntilChanged().flowOn(Dispatchers.IO)
 
     val availability = combine(
         addonRepository.getInstalledAddons(),

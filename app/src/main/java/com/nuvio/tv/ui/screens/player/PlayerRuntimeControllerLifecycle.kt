@@ -12,37 +12,22 @@ internal fun PlayerRuntimeController.releasePlayer() {
 // engine's local url, which stops serving once the torrent stream is stopped.
 internal fun PlayerRuntimeController.releasePlayer(
     flushPlaybackState: Boolean,
-    preserveRecovery: Boolean = false,
-    keepTorrentStream: Boolean = false,
-    trimBufferInBackground: Boolean = false,
-    leavingApp: Boolean = false
+    keepTorrentStream: Boolean = false
 ) {
-    val exitTiming = teardownTiming
-    val timing = exitTiming ?: com.nuvio.tv.core.player.PlayerTeardownTiming(
-        if (leavingApp) com.nuvio.tv.core.player.PlayerTeardownTiming.SITE_BACKGROUND
-        else if (trimBufferInBackground) com.nuvio.tv.core.player.PlayerTeardownTiming.SITE_EXIT
-        else com.nuvio.tv.core.player.PlayerTeardownTiming.SITE_SWITCH
-    )
-    if (!preserveRecovery) {
-        playbackRecoveryJob?.cancel()
-        playbackRecoveryJob = null
-        playbackRecoveryGate.cancel(resetIdentity = flushPlaybackState)
-    }
     if (flushPlaybackState) cancelStreamFallback()
-    passthroughReturnCheckJob?.cancel()
-    passthroughReturnCheckJob = null
     logScrobbleDiagnostic("release_player", "flushPlaybackState=$flushPlaybackState")
 
     // Preserve current subtitle selection across any rebuild. When the user explicitly
     // selected a track, persistedTrackPreference was nulled and the choice lives only
     // in the UI state. Capture it so applyPersistedTrackPreference restores it.
-    if (persistedTrackPreference == null) {
+    if (persistedTrackPreference?.subtitle == null) {
+        val basePreference = persistedTrackPreference ?: PlayerRuntimeController.TrackPreference()
         val currentSubIdx = _uiState.value.selectedSubtitleTrackIndex
         val currentAddon = _uiState.value.selectedAddonSubtitle
         val currentTracks = _uiState.value.subtitleTracks
         val currentSubTrack = currentTracks.getOrNull(currentSubIdx)
         if (currentSubTrack != null) {
-            persistedTrackPreference = PlayerRuntimeController.TrackPreference(
+            persistedTrackPreference = basePreference.copy(
                 subtitle = PlayerRuntimeController.RememberedSubtitleSelection.Internal(
                     track = PlayerRuntimeController.RememberedTrackSelection(
                         language = currentSubTrack.language,
@@ -53,7 +38,7 @@ internal fun PlayerRuntimeController.releasePlayer(
                 )
             )
         } else if (currentAddon != null) {
-            persistedTrackPreference = PlayerRuntimeController.TrackPreference(
+            persistedTrackPreference = basePreference.copy(
                 subtitle = PlayerRuntimeController.RememberedSubtitleSelection.Addon(
                     id = currentAddon.id,
                     url = currentAddon.url,
@@ -65,53 +50,43 @@ internal fun PlayerRuntimeController.releasePlayer(
     }
 
     isReleasingPlayer = true
-    PlaybackByteCounter.reset()
-    PlaybackLanes.clear()
     com.nuvio.tv.core.recommendations.TvRecommendationManager.isPlaybackActive.value = false
     if (flushPlaybackState) {
-        if (!keepTorrentStream) timing.measure("torrent") { stopTorrentStream() }
-        flushPlaybackSnapshotForSwitchOrExit(timing, offMain = trimBufferInBackground)
+        if (!keepTorrentStream) stopTorrentStream()
+        flushPlaybackSnapshotForSwitchOrExit()
     }
-    timing.mark("flush")
 
-    timing.measure("audiofx") { notifyAudioSessionUpdate(false, offMain = trimBufferInBackground) }
-    timing.measure("route") { unregisterAudioDelayRouteCallback(offMain = trimBufferInBackground) }
+    notifyAudioSessionUpdate(false)
+    unregisterAudioDelayRouteCallback()
     audioRouteChangeJob?.cancel()
     audioRouteChangeJob = null
-    audioRouteChangeFromRoute = null
-    hdmiOutputNoteJob?.cancel()
-    hdmiOutputNoteJob = null
-    timing.measure("recorder") { com.nuvio.tv.core.report.PlaybackRecorder.end(offMain = trimBufferInBackground) }
 
-    timing.measure("mediasession") { releaseMediaSession() }
-    timing.mark("session")
+    releaseMediaSession()
     progressJob?.cancel()
+    exoChapterLoadJob?.cancel()
+    exoChapterLoadJob = null
     mpvChaptersStreamUrl = null
     mpvTrackRefreshJob?.cancel()
     mpvTrackRefreshJob = null
     mpvTrackRefreshInProgress = false
-    mpvAddonSubtitleSelectionJob?.cancel()
-    mpvAddonSubtitleSelectionJob = null
     hideControlsJob?.cancel()
     watchProgressSaveJob?.cancel()
     seekProgressSyncJob?.cancel()
     seekSourceLogJob?.cancel()
     seekSourceLogJob = null
     frameRateProbeJob?.cancel()
-    timing.measure("afr") { cancelAfrPreflight() }
+    cancelAfrPreflight()
     hideStreamSourceIndicatorJob?.cancel()
     hideStreamSourceIndicatorJob = null
-    timing.measure("ui") {
-        _uiState.update {
-            it.copy(showStreamSourceIndicator = false, isExoBufferingWithPlayIntent = false)
-        }
+    _uiState.update {
+        it.copy(showStreamSourceIndicator = false, isExoBufferingWithPlayIntent = false)
     }
     hidePlayerEngineSwitchInfoJob?.cancel()
     hideSubtitleDelayOverlayJob?.cancel()
     subtitleAutoSyncLoadJob?.cancel()
-    timing.measure("autosync") { invalidateAutomaticSubtitleSyncPlayback() } // AutoSync hook
-    timing.measure("audiosync") { com.nuvio.tv.ui.screens.player.audiosync.AudioSyncFallback.release(this) }
-    timing.measure("sidecar") { stopSidecarAddonSubtitle(clearView = true) }
+    invalidateAutomaticSubtitleSyncPlayback() // AutoSync hook
+    com.nuvio.tv.ui.screens.player.audiosync.AudioSyncFallback.release(this)
+    stopSidecarAddonSubtitle(clearView = true)
     subtitleTimingRefreshJob?.cancel()
     subtitleTimingRefreshJob = null
     playbackPreparationJob?.cancel()
@@ -122,7 +97,7 @@ internal fun PlayerRuntimeController.releasePlayer(
     mpvMediaLoadPrepared = false
     nextEpisodeAutoPlayJob?.cancel()
     nextEpisodeAutoPlayJob = null
-    timing.measure("nextpreload") { cancelNextEpisodePreload() }
+    cancelNextEpisodePreload()
     debridResolveJob?.cancel()
     debridResolveJob = null
     stillWatchingPromptJob?.cancel()
@@ -133,88 +108,29 @@ internal fun PlayerRuntimeController.releasePlayer(
     stableProgressResetJob = null
     mpvStableProgressResetJob?.cancel()
     mpvStableProgressResetJob = null
-    timing.measure("mpv") { releaseMpvPlayer() }
-    timing.mark("jobs")
-    // Ordering: notifyAudioSessionUpdate(false) above
-    // reads _exoPlayer.audioSessionId and MUST run before _exoPlayer is nulled
-    // below, or the audio-effect close broadcast silently no-ops and the
-    // session leaks. Keep that call ahead of this block in any refactor.
-    // Leaving the player: the playback thread would free the whole buffer while release() waits for it on Main,
-    // so that is done on a background thread once the player is gone.
-    val deferredTrim = if (trimBufferInBackground) {
-        currentVideoCodecClose?.leaving = true
-        (_loadControl as? com.nuvio.tv.core.player.BufferBudgetControl)?.stopTrim?.also { it.holdForRelease() }
-    } else {
-        null
-    }
+    releaseMpvPlayer()
     _exoPlayer?.let { player ->
-        // No pause()/clearMediaItems(): they are redundant pre-release round
-        // trips (see disposeExoPlayerBeforeRebuild). release() itself must stay
-        // on Main (the engine enforces application-thread access), so the
-        // Main-thread block is instead capped by
-        // PLAYER_RELEASE_TIMEOUT_MS and measured here.
-        timing.hadEngine = true
-        if (trimBufferInBackground) {
-            com.nuvio.tv.data.repository.ArcBreadcrumbs.note(timing.line(finished = false))
-        }
-        com.nuvio.tv.core.player.PlayerTeardownOrder.run(
-            com.nuvio.tv.core.player.PlayerTeardownOrder.beforeRelease(leavingScreen = trimBufferInBackground),
-            timing
-        ) { step ->
-            when (step) {
-                com.nuvio.tv.core.player.TeardownStep.PAUSE -> { player.playWhenReady = false }
-                com.nuvio.tv.core.player.TeardownStep.STOP -> { player.stop() }
-                com.nuvio.tv.core.player.TeardownStep.DETACH_SURFACE -> { player.clearVideoSurface() }
-            }
-        }
+        runCatching { player.playWhenReady = false }
+        runCatching { player.pause() }
+        runCatching { player.stop() }
+        runCatching { player.clearMediaItems() }
+        runCatching { player.clearVideoSurface() }
         runCatching { player.releaseAssHandlerCompat() }
-        val releaseStartMs = android.os.SystemClock.elapsedRealtime()
         runCatching { player.release() }
-        val releaseMs = android.os.SystemClock.elapsedRealtime() - releaseStartMs
-        android.util.Log.i(
-            PlayerRuntimeController.TAG,
-            "PLAYER_RELEASE: site=teardown exoReleaseMs=$releaseMs"
-        )
-        com.nuvio.tv.core.player.PlayerStrays.noteRelease(
-            releaseMs, PLAYER_RELEASE_TIMEOUT_MS, android.os.SystemClock.elapsedRealtime()
-        )
-        com.nuvio.tv.core.player.AllocationRecorder.stop()
     }
-    // Leaving the app: the app in front needs the memory, so it is freed as it comes back.
-    if (leavingApp) deferredTrim?.trimUntilEmpty() else deferredTrim?.trimInBackground()
-    timing.mark("release")
     _exoPlayer = null
-    audioReselectPendingFor = null
-    currentVideoCodecClose = null
-    nativeVideoSelection.clear()
-    attachBufferMemoryKeeper(null)
-    PlayerMemoryRules.onPlayerGone()
-    com.nuvio.tv.core.player.PlaybackMemoryFacts.clear()
     activeAssVideoEffect = null
     _loadControl = null
     currentBitrateAwareLoadControl = null
+    currentParallelChunkOverheadMb = 0
     ffmpegAudioRenderer = null
-    // No player, no bypass.
-    isAudioOutputBypassing = false
     updateAudioControlAvailability()
     playbackSpeedAwareAudioSink = null
-    audioSinkStreamUrl = null
-    currentExoPlayerListener = null
-    currentExoAnalyticsListener = null
     resetPlaybackTimeline()
     isReleasingPlayer = false
-    timing.mark("tail")
-    if (exitTiming == null) noteTeardownTiming(timing)
 }
 
-internal fun PlayerRuntimeController.noteTeardownTiming(timing: com.nuvio.tv.core.player.PlayerTeardownTiming) {
-    if (!timing.worthKeeping()) return
-    val line = timing.line(finished = true)
-    android.util.Log.i(PlayerRuntimeController.TAG, line)
-    com.nuvio.tv.data.repository.ArcBreadcrumbs.note(line)
-}
-
-internal fun PlayerRuntimeController.notifyAudioSessionUpdate(active: Boolean, offMain: Boolean = false) {
+internal fun PlayerRuntimeController.notifyAudioSessionUpdate(active: Boolean) {
     _exoPlayer?.let { player ->
         try {
             val intent = Intent(
@@ -226,12 +142,7 @@ internal fun PlayerRuntimeController.notifyAudioSessionUpdate(active: Boolean, o
             if (active) {
                 intent.putExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MOVIE)
             }
-            if (offMain) {
-                com.nuvio.tv.core.player.ExitSideWork.post("audio effect close") { context.sendBroadcast(intent) }
-            } else {
-                context.sendBroadcast(intent)
-            }
-            effectControlSessionId = if (active) player.audioSessionId else null
+            context.sendBroadcast(intent)
         } catch (e: SecurityException) {
             e.printStackTrace()
         }

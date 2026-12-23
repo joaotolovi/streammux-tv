@@ -35,12 +35,6 @@ import org.junit.Test
 class MdbListSyncRepositoryStorageTest {
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
-    private val historyFolder: java.io.File = java.nio.file.Files.createTempDirectory("mdblist-history").toFile()
-
-    @org.junit.After
-    fun removeHistoryFolder() {
-        historyFolder.deleteRecursively()
-    }
 
     @Test
     fun `scrobble pause updates only playback storage and skips full snapshot serialization`() = runTest {
@@ -202,7 +196,7 @@ class MdbListSyncRepositoryStorageTest {
             every { get(1, "mdblist_playback") } returns playbackStore
             every { isProfileDeleted(1) } returns false
         }
-        val storage = AndroidMdbListSyncStorage(factory, historyFolder)
+        val storage = AndroidMdbListSyncStorage(factory)
 
         syncStore.failEdits = true
         expectStorageFailure { storage.save(1, """{"accountId":1,"watched":[]}""") {} }
@@ -235,7 +229,7 @@ class MdbListSyncRepositoryStorageTest {
             every { get(1, "mdblist_playback") } returns playbackStore
             every { isProfileDeleted(1) } returns false
         }
-        val storage = AndroidMdbListSyncStorage(factory, historyFolder)
+        val storage = AndroidMdbListSyncStorage(factory)
 
         // 1. Before migration, loadPlayback falls back to legacy key in mdblist_sync
         assertEquals("""[{"id":7,"progress":33.0}]""", storage.loadPlayback(1))
@@ -249,8 +243,7 @@ class MdbListSyncRepositoryStorageTest {
         assertEquals(listOf("sync:edit", "playback:edit"), opLog)
         assertEquals("", playbackStore.value[playbackKey])
         assertNull(syncStore.value[playbackKey])
-        assertNull(syncStore.value[snapshotKey])
-        assertEquals("""{"accountId":1,"watched":[]}""", storage.load(1))
+        assertEquals("""{"accountId":1,"watched":[]}""", syncStore.value[snapshotKey])
 
         // 3. Subsequent loadPlayback sees "" tombstone in mdblist_playback and returns null WITHOUT reading mdblist_sync
         syncStore.resetReadCount()
@@ -264,7 +257,6 @@ class MdbListSyncRepositoryStorageTest {
         assertEquals(listOf("sync:edit", "playback:edit"), opLog)
         assertEquals("", playbackStore.value[playbackKey])
         assertNull(syncStore.value[snapshotKey])
-        assertNull(storage.load(1))
     }
 
     private class RecordingPreferencesDataStore(
@@ -304,68 +296,5 @@ class MdbListSyncRepositoryStorageTest {
         } catch (_: IOException) {
             Unit
         }
-    }
-
-    @Test
-    fun `a check that finds nothing new keeps the saved history and remembers the check`() = runTest {
-        val harness = MdbListSyncTestHarness(backgroundScope)
-        harness.seed(harness.snapshot().copy(watched = (1..200).map { mdbListTestMovie(it.toLong()) }))
-        harness.repository.ensureLoaded()
-        val history = harness.storage.profiles[1]
-        val saves = harness.storage.saveCalls
-        harness.http.now += MdbListSyncRepository.AUTOMATIC_INTERVAL_MS
-        harness.repository.refresh(com.nuvio.tv.core.tracking.TrackingRefreshIntent.AUTOMATIC)
-
-        assertEquals(saves, harness.storage.saveCalls)
-        assertEquals(history, harness.storage.profiles[1])
-        val checkedAt = harness.repository.currentSnapshot()?.checkedAtEpochMs
-        assertEquals(harness.http.now, checkedAt)
-
-        val restarted = MdbListSyncTestHarness(backgroundScope)
-        restarted.storage.profiles.putAll(harness.storage.profiles)
-        restarted.storage.playbacks.putAll(harness.storage.playbacks)
-        restarted.http.now = harness.http.now
-        restarted.repository.ensureLoaded()
-        assertEquals(checkedAt, restarted.repository.currentSnapshot()?.checkedAtEpochMs)
-        assertEquals(200, restarted.repository.currentSnapshot()?.watched?.size)
-        restarted.repository.refresh(com.nuvio.tv.core.tracking.TrackingRefreshIntent.AUTOMATIC)
-        assertTrue(restarted.remote.calls.isEmpty())
-    }
-
-    @Test
-    fun `a newly watched title still saves the whole history`() = runTest {
-        val harness = MdbListSyncTestHarness(backgroundScope)
-        harness.seed()
-        harness.repository.ensureLoaded()
-        val saves = harness.storage.saveCalls
-        harness.repository.mutate(harness.http.store.scope()) { snapshot ->
-            snapshot.copy(watched = snapshot.watched + mdbListTestMovie(2)) to Unit
-        }
-        assertEquals(saves + 1, harness.storage.saveCalls)
-        val restarted = MdbListSyncTestHarness(backgroundScope)
-        restarted.storage.profiles.putAll(harness.storage.profiles)
-        restarted.storage.playbacks.putAll(harness.storage.playbacks)
-        restarted.repository.ensureLoaded()
-        assertEquals(2, restarted.repository.currentSnapshot()?.watched?.size)
-    }
-
-    @Test
-    fun `a changed rating saves the whole history`() = runTest {
-        val harness = MdbListSyncTestHarness(backgroundScope)
-        harness.seed(harness.snapshot().copy(ratings = emptyList()))
-        harness.repository.ensureLoaded()
-        val saves = harness.storage.saveCalls
-        val rating = MdbListRatingRecord(
-            MdbListItemType.MOVIE, MdbListMedia(MdbListIds(tmdb = 7)), 8.0, "2026-09-06T00:00:00Z"
-        )
-        harness.repository.mutate(harness.http.store.scope()) { snapshot ->
-            snapshot.copy(ratings = listOf(rating)) to Unit
-        }
-        assertEquals(saves + 1, harness.storage.saveCalls)
-        val restarted = MdbListSyncTestHarness(backgroundScope)
-        restarted.storage.profiles.putAll(harness.storage.profiles)
-        restarted.storage.playbacks.putAll(harness.storage.playbacks)
-        restarted.repository.ensureLoaded()
-        assertEquals(listOf(rating), restarted.repository.currentSnapshot()?.ratings)
     }
 }

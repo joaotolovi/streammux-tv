@@ -1,7 +1,5 @@
 package com.nuvio.tv.ui.screens.home
 
-import com.nuvio.tv.ui.v2.components.sidebarPageContent
-
 import com.nuvio.tv.ui.theme.NuvioTheme
 
 import androidx.activity.compose.BackHandler
@@ -40,6 +38,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusDirection
@@ -76,6 +75,14 @@ import com.nuvio.tv.ui.components.PosterCardStyle
 import androidx.compose.ui.res.stringResource
 import androidx.tv.material3.MaterialTheme
 import com.nuvio.tv.R
+import com.nuvio.tv.ui.util.restoreListFocus
+import stream.streammux.tv.look.BesideMenu
+import stream.streammux.tv.look.RowHeading
+import stream.streammux.tv.look.RowsTop
+import stream.streammux.tv.look.Told
+import stream.streammux.tv.look.told
+import stream.streammux.tv.look.underMenu
+import stream.streammux.tv.look.underWords
 
 private class FocusSnapshot(
     var rowIndex: Int,
@@ -85,8 +92,8 @@ private class FocusSnapshot(
 
 private const val CLASSIC_CATALOG_POSTER_SCALE = 1.35f
 private const val CLASSIC_SECONDARY_ROW_POSTER_SCALE = 1.2f
-private val CLASSIC_ROW_HEADER_FOCUS_INSET = 85.dp
-private val CLASSIC_IMMERSIVE_FADE_DISTANCE = 180.dp
+private val CLASSIC_ROW_HEADER_FOCUS_INSET = if (com.nuvio.tv.BuildConfig.STREAMMUX) RowsTop + RowHeading else 85.dp
+private val CLASSIC_IMMERSIVE_FADE_DISTANCE = if (com.nuvio.tv.BuildConfig.STREAMMUX) 150.dp else 180.dp
 
 @OptIn(ExperimentalTvMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -102,8 +109,6 @@ fun ClassicHomeContent(
     onContinueWatchingStartFromBeginning: (ContinueWatchingItem) -> Unit = {},
     onContinueWatchingPlayManually: (ContinueWatchingItem) -> Unit = {},
     showContinueWatchingManualPlayOption: Boolean = false,
-    /** CW card focus, indexed into uiState.continueWatchingItems. */
-    onContinueWatchingItemFocused: (Int) -> Unit = {},
     onNavigateToCatalogSeeAll: (String, String, String) -> Unit,
     onNavigateToFolderDetail: (String, String) -> Unit = { _, _ -> },
     onRemoveContinueWatching: (String, Int?, Int?, Boolean) -> Unit,
@@ -116,17 +121,20 @@ fun ClassicHomeContent(
     onSaveFocusState: (Int, Int, String?, Map<String, String>, Map<String, Int>, Map<String, String>, Int, Int) -> Unit,
     onFocusedRowKeyChanged: (String?) -> Unit = {},
     scrollToTopTrigger: Int = 0,
-    onRequestLazyCatalogLoad: (String) -> Unit = {}
+    onRequestLazyCatalogLoad: (String) -> Unit = {},
+    stageActions: stream.streammux.tv.look.StageActions? = null
 ) {
     val defaultBringIntoViewSpec = LocalBringIntoViewSpec.current
     val density = LocalDensity.current
     val classicCatalogPosterCardStyle = remember(posterCardStyle) {
+        if (stageActions != null) return@remember stream.streammux.tv.look.Gauge.poster(posterCardStyle)
         posterCardStyle.copy(
             width = posterCardStyle.width * CLASSIC_CATALOG_POSTER_SCALE,
             height = posterCardStyle.height * CLASSIC_CATALOG_POSTER_SCALE
         )
     }
     val classicSecondaryPosterCardStyle = remember(posterCardStyle) {
+        if (stageActions != null) return@remember stream.streammux.tv.look.Gauge.poster(posterCardStyle)
         posterCardStyle.copy(
             width = posterCardStyle.width * CLASSIC_SECONDARY_ROW_POSTER_SCALE,
             height = posterCardStyle.height * CLASSIC_SECONDARY_ROW_POSTER_SCALE
@@ -136,14 +144,16 @@ fun ClassicHomeContent(
     val classicLandscapeCatalogHeight = classicLandscapeCatalogWidth / (16f / 9f)
     val globalLandscape = LocalLandscapePosterMode.current
     val classicContinueWatchingCardWidth = remember(classicCatalogPosterCardStyle, classicSecondaryPosterCardStyle, uiState.continueWatchingCardStyle, globalLandscape) {
-        when (uiState.continueWatchingCardStyle) {
+        if (stageActions != null && uiState.continueWatchingCardStyle == ContinueWatchingCardStyle.CARD) stream.streammux.tv.look.Gauge.StillWidth
+        else when (uiState.continueWatchingCardStyle) {
             ContinueWatchingCardStyle.POSTER -> if (globalLandscape) classicLandscapeCatalogWidth else classicCatalogPosterCardStyle.width
             ContinueWatchingCardStyle.WIDE -> if (globalLandscape) classicLandscapeCatalogWidth else classicSecondaryPosterCardStyle.width * 2.5f
             ContinueWatchingCardStyle.CARD -> if (globalLandscape) classicLandscapeCatalogWidth else classicSecondaryPosterCardStyle.width * (16f / 9f)
         }
     }
     val classicContinueWatchingImageHeight = remember(classicCatalogPosterCardStyle, classicSecondaryPosterCardStyle, uiState.continueWatchingCardStyle, globalLandscape) {
-        when (uiState.continueWatchingCardStyle) {
+        if (stageActions != null && uiState.continueWatchingCardStyle == ContinueWatchingCardStyle.CARD) stream.streammux.tv.look.Gauge.StillHeight
+        else when (uiState.continueWatchingCardStyle) {
             ContinueWatchingCardStyle.POSTER -> if (globalLandscape) classicLandscapeCatalogHeight else classicCatalogPosterCardStyle.height
             ContinueWatchingCardStyle.WIDE -> if (globalLandscape) classicLandscapeCatalogHeight else classicSecondaryPosterCardStyle.width * 2.5f * 0.4f
             ContinueWatchingCardStyle.CARD -> if (globalLandscape) classicLandscapeCatalogHeight else classicSecondaryPosterCardStyle.width
@@ -167,7 +177,9 @@ fun ClassicHomeContent(
         initialFirstVisibleItemScrollOffset = focusState.verticalScrollOffset,
         prefetchStrategy = nestedPrefetchStrategy
     )
+    val stageHasFocus = remember { mutableStateOf(false) }
     val verticalBringIntoViewSpec = remember(density, defaultBringIntoViewSpec, columnListState) {
+        val stageTopPx = with(density) { stream.streammux.tv.look.StageButtonsTop.toPx() }
         val topInsetPx = with(density) { CLASSIC_ROW_HEADER_FOCUS_INSET.toPx() }
         @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
         object : BringIntoViewSpec {
@@ -179,7 +191,7 @@ fun ClassicHomeContent(
                 size: Float,
                 containerSize: Float
             ): Float {
-                val distance = offset - topInsetPx
+                val distance = offset - if (stageHasFocus.value) stageTopPx else topInsetPx
                 if (kotlin.math.abs(distance) < 1f) return 0f
                 if (distance < 0f && !columnListState.canScrollBackward) return 0f
                 return distance
@@ -236,10 +248,6 @@ fun ClassicHomeContent(
     val upcomingListState = rememberLazyListState()
     val lastFocusedCwIndex = rememberSaveable { mutableIntStateOf(-1) }
     val lastFocusedUpcomingIndex = rememberSaveable { mutableIntStateOf(-1) }
-    val comingUpItemFocusRequesters = remember { mutableMapOf<Int, FocusRequester>() }
-    val comingUpRowFocusRequester = remember { FocusRequester() }
-    val comingUpListState = rememberLazyListState()
-    val lastFocusedComingUpIndex = rememberSaveable { mutableIntStateOf(-1) }
 
     // Improved Back navigation: when focused item is not the first in a row,
     // scroll the row to the start and focus the first item instead of opening the sidebar.
@@ -252,12 +260,11 @@ fun ClassicHomeContent(
     val activeRowItemIndexState = remember { mutableIntStateOf(0) }
     val cwPendingScrollToStart = remember { mutableIntStateOf(0) }
     val upcomingPendingScrollToStart = remember { mutableIntStateOf(0) }
-    val comingUpPendingScrollToStart = remember { mutableIntStateOf(0) }
     val backToRowStartEnabled by remember {
         derivedStateOf {
             if (!contentHasFocus.value) return@derivedStateOf false
             val rowKey = activeRowKeyState.value ?: return@derivedStateOf false
-            val isCwRow = rowKey == "continue_watching" || rowKey == "upcoming_section" || rowKey == MODERN_COMING_UP_ROW_KEY
+            val isCwRow = rowKey == "continue_watching" || rowKey == "upcoming_section"
             val itemIndex = if (isCwRow) cwFocusedIndex.intValue else activeRowItemIndexState.intValue
             itemIndex > 0
         }
@@ -266,15 +273,10 @@ fun ClassicHomeContent(
         val rowKey = activeRowKeyState.value ?: return@BackHandler
         val isCw = rowKey == "continue_watching"
         val isUpcoming = rowKey == "upcoming_section"
-        val isComingUp = rowKey == MODERN_COMING_UP_ROW_KEY
-        if (isCw || isUpcoming || isComingUp) {
+        if (isCw || isUpcoming) {
             cwFocusedIndex.intValue = 0
             currentFocusSnapshot.itemIndex = 0
-            when {
-                isCw -> cwPendingScrollToStart.intValue++
-                isUpcoming -> upcomingPendingScrollToStart.intValue++
-                else -> comingUpPendingScrollToStart.intValue++
-            }
+            if (isCw) cwPendingScrollToStart.intValue++ else upcomingPendingScrollToStart.intValue++
         } else {
             val listState = rowStates[rowKey]
             rowFocusedItemIndex[rowKey] = 0
@@ -300,6 +302,11 @@ fun ClassicHomeContent(
         } else {
             uiState.catalogRows.filter { it.items.isNotEmpty() }.map { HomeRow.Catalog(it) }
         }
+    }
+    // "Popular" twice says nothing: rows of one name tell films from series.
+    val sharedNames = remember(visibleHomeRows) {
+        if (stageActions == null) emptySet()
+        else visibleHomeRows.filterIsInstance<HomeRow.Catalog>().groupingBy { it.row.catalogName }.eachCount().filterValues { it > 1 }.keys
     }
     val visibleRowKeys = remember(visibleHomeRows) {
         visibleHomeRows.mapTo(mutableSetOf()) { row ->
@@ -371,6 +378,8 @@ fun ClassicHomeContent(
     }
 
     val contentFocusRequester = LocalContentFocusRequester.current
+    val besideMenu = remember { BesideMenu() }
+    besideMenu.Watch()
 
     // Surfaced from [Modifier.dpadVerticalFastScroll] so cards inside the
     // LazyColumn can hide their focus chrome while the list is being dragged
@@ -386,6 +395,15 @@ fun ClassicHomeContent(
     var focusedArtwork by remember { mutableStateOf<ClassicFocusArtwork?>(null) }
     var activeHeroItem by remember(uiState.heroItems.firstOrNull()?.id) {
         mutableStateOf(uiState.heroItems.firstOrNull())
+    }
+    // The title of the card under the focus and, once it is up, its picture; none while the first title has the focus.
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val spotlight = remember { mutableStateOf<Told?>(null) }
+    var spotlightPicture by remember { mutableStateOf<String?>(null) }
+    val beside = remember { mutableStateOf(emptyList<String>()) }
+    fun <T> standBeside(cards: List<T>, index: Int, of: (T) -> Told) {
+        if (stageActions != null) beside.value = listOf(index + 1, index + 2, index - 1)
+            .mapNotNull { cards.getOrNull(it)?.let(of)?.picture?.takeIf(String::isNotEmpty) }
     }
     val savedHeroIndex = rememberSaveable { mutableIntStateOf(0) }
     val latestOnItemFocus by rememberUpdatedState(onItemFocus)
@@ -406,6 +424,7 @@ fun ClassicHomeContent(
 
     val handleMetaFocus: (MetaPreview) -> Unit = remember(uiState.classicFocusGradientEnabled, uiState.focusedPosterBackdropExpandEnabled, uiState.focusedPosterBackdropTrailerEnabled, globalLandscape) {
         { item ->
+            if (stageActions != null) spotlight.value = item.told(context)
             if (uiState.classicFocusGradientEnabled) {
                 focusedArtwork = item.toClassicFocusArtwork(uiState.focusedPosterBackdropExpandEnabled, useLandscape = globalLandscape)
             }
@@ -422,6 +441,8 @@ fun ClassicHomeContent(
             currentFocusSnapshot.itemIndex = 0
             currentFocusSnapshot.rowKey = "hero_carousel"
             activeRowKeyState.value = null
+            spotlight.value = null
+            spotlightPicture = null
             if (uiState.classicFocusGradientEnabled) {
                 focusedArtwork = null
             }
@@ -488,6 +509,8 @@ fun ClassicHomeContent(
     val immersiveFadeDistancePx = remember(density) {
         with(density) { CLASSIC_IMMERSIVE_FADE_DISTANCE.toPx() }
     }
+    // The rows rest under the words, not at the top of the page, so that is where a held key lands.
+    val landingLinePx = with(density) { if (stageActions != null) (RowsTop / 2).roundToPx() else 0 }
     val immersiveBackdropAlpha = remember(columnListState, immersiveFadeDistancePx) {
         derivedStateOf {
             if (columnListState.firstVisibleItemIndex > 0) {
@@ -515,7 +538,15 @@ fun ClassicHomeContent(
             .fillMaxSize()
             .background(backgroundColor)
     ) {
-    if (heroVisible) {
+    if (stageActions != null) {
+        val open = { if (heroVisible) immersiveBackdropAlpha.value else 0f }
+        stream.streammux.tv.look.Backdrop(spotlightPicture ?: activeHeroItem?.backdropUrl, open, Modifier.underMenu())
+        stream.streammux.tv.look.Spotlight(
+            { spotlight.value }, { stageActions.meta(it.id, it.type, it.source) }, { spotlightPicture = it }, { beside.value },
+            // The first title's words are half gone before these come.
+            { ((1f - open()) * 1.6f - .6f).coerceIn(0f, 1f) * besideMenu.words }
+        )
+    } else if (heroVisible) {
         ClassicImmersiveHeroBackdrop(
             activeHeroItemProvider = { activeHeroItem },
             immersiveBackdropVisible = immersiveBackdropVisible
@@ -525,6 +556,7 @@ fun ClassicHomeContent(
         modifier = Modifier
             .fillMaxSize()
             .drawBehind {
+                if (stageActions != null) return@drawBehind
                 val coverAlpha = 1f - immersiveBackdropAlpha.value
                 if (coverAlpha > 0f && coverAlpha < 1f) {
                     drawRect(color = backgroundColor, alpha = coverAlpha)
@@ -533,7 +565,7 @@ fun ClassicHomeContent(
     )
     ClassicFocusGradientBackdrop(
         artworkProvider = { focusedArtwork },
-        enabled = uiState.classicFocusGradientEnabled,
+        enabled = uiState.classicFocusGradientEnabled && stageActions == null,
         visibleProvider = { catalogFocusBackdropVisible.value },
         updatesPausedProvider = { isVerticalScrollingState.value },
         modifier = Modifier.fillMaxSize()
@@ -541,11 +573,20 @@ fun ClassicHomeContent(
     LazyColumn(
         state = columnListState,
         modifier = Modifier
-            .sidebarPageContent()
             .fillMaxSize()
             .onFocusChanged { contentHasFocus.value = it.hasFocus }
             .focusRequester(contentFocusRequester)
-            .focusRestorer()
+            .then(
+                if (stageActions == null) Modifier.focusRestorer()
+                else Modifier.restoreListFocus {
+                    if (!besideMenu.takeReturn()) null else when (val row = activeRowKeyState.value) {
+                        null -> null
+                        "continue_watching" -> cwRowFocusRequester
+                        "upcoming_section" -> upcomingRowFocusRequester
+                        else -> rowFocusRequesters[row]
+                    }
+                }
+            )
             .dpadVerticalFastScroll(
                 scrollableState = columnListState,
                 onFastScrollingChanged = { isFastScrolling = it },
@@ -568,14 +609,14 @@ fun ClassicHomeContent(
                         } == true
                     val upwardTopItem = if (sign < 0) {
                         visibleItems.firstOrNull()?.takeIf {
-                            it.offset > -it.size / 2
+                            it.offset > -it.size / 2 && (stageActions == null || it.index == 0)
                         }
                     } else null
                     val target = when {
                         lastItemAtBottom -> visibleItems.lastOrNull { it.index == lastIdx }
                         upwardTopItem != null -> upwardTopItem
                         else ->
-                            visibleItems.firstOrNull { it.offset >= 0 }
+                            visibleItems.firstOrNull { it.offset >= landingLinePx }
                                 ?: visibleItems.firstOrNull()
                     }
                     fun requesterForKey(k: String?): FocusRequester? = when {
@@ -604,11 +645,24 @@ fun ClassicHomeContent(
                     null // Classic uses imperative requestFocus
                 },
             ),
-        contentPadding = PaddingValues(top = if (heroVisible) NuvioTheme.spacing.none else NuvioTheme.spacing.xl, bottom = NuvioTheme.spacing.xl),
+        contentPadding = PaddingValues(top = if (heroVisible) NuvioTheme.spacing.none else if (stageActions != null) RowsTop else NuvioTheme.spacing.xl, bottom = if (stageActions != null) 45.dp else NuvioTheme.spacing.xl),
         verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.xxl)
     ) {
         if (heroVisible) {
             item(key = "hero_carousel", contentType = "hero") {
+                if (stageActions != null) {
+                    stream.streammux.tv.look.Stage(
+                        uiState.heroItems, savedHeroIndex.intValue, stageActions,
+                        if (shouldRequestInitialFocus || shouldRestoreHeroFocus) heroFocusRequester else null,
+                        onShown = { item ->
+                            activeHeroItem = item
+                            savedHeroIndex.intValue = uiState.heroItems.indexOfFirst { it.id == item.id }.coerceAtLeast(0)
+                        },
+                        onFocus = handleHeroFocus, visible = { immersiveBackdropAlpha.value > 0f },
+                        modifier = Modifier.onFocusChanged { stageHasFocus.value = it.hasFocus }.graphicsLayer { alpha = (immersiveBackdropAlpha.value * 1.6f - .6f).coerceIn(0f, 1f) * besideMenu.words }
+                    )
+                    return@item
+                }
                 HeroCarousel(
                     items = uiState.heroItems.asStable(),
                     focusRequester = if (shouldRequestInitialFocus || shouldRestoreHeroFocus) heroFocusRequester else null,
@@ -679,8 +733,7 @@ fun ClassicHomeContent(
                         onRemoveContinueWatching(contentId, season, episode, isNextUp)
                     },
                     focusedItemIndex = when {
-                        classicSavedCardRowIndex(focusState, "continue_watching") >= 0 ->
-                            classicSavedCardRowIndex(focusState, "continue_watching")
+                        focusState.hasSavedFocus && focusState.focusedRowIndex == -1 -> focusState.focusedItemIndex
                         shouldRequestInitialFocus && !heroVisible -> 0
                         else -> -1
                     },
@@ -688,10 +741,11 @@ fun ClassicHomeContent(
                         currentFocusSnapshot.rowIndex = -1
                         currentFocusSnapshot.itemIndex = itemIndex
                         currentFocusSnapshot.rowKey = "continue_watching"
-                        onContinueWatchingItemFocused(itemIndex)
                         activeRowKeyState.value = "continue_watching"
                         cwFocusedIndex.intValue = itemIndex
                         onFocusedRowKeyChanged(null)
+                        standBeside(uiState.continueWatchingItems, itemIndex) { it.told(context) }
+                        if (stageActions != null) uiState.continueWatchingItems.getOrNull(itemIndex)?.let { spotlight.value = it.told(context) }
                         if (uiState.classicFocusGradientEnabled) {
                             focusedArtwork = uiState.continueWatchingItems.getOrNull(itemIndex)
                                 ?.toClassicFocusArtwork(uiState.focusedPosterBackdropExpandEnabled)
@@ -707,12 +761,13 @@ fun ClassicHomeContent(
                     cardStyle = uiState.continueWatchingCardStyle,
                     cornerRadius = posterCardStyle.cornerRadius,
                     posterTitleOverride = classicPosterTitleStyle,
-                    listState = cwListState
+                    listState = cwListState,
+                    modifier = if (stageActions != null) Modifier.underWords(columnListState, "continue_watching") else Modifier
                 )
             }
         }
 
-        if (uiState.continueWatchingEnabled && uiState.shownUpcomingItems.isNotEmpty()) {
+        if (uiState.continueWatchingEnabled && uiState.upcomingItems.isNotEmpty()) {
             item(key = "upcoming_section", contentType = "upcoming_section") {
                 LaunchedEffect(upcomingPendingScrollToStart.intValue) {
                     if (upcomingPendingScrollToStart.intValue > 0) {
@@ -768,6 +823,8 @@ fun ClassicHomeContent(
                         activeRowKeyState.value = "upcoming_section"
                         cwFocusedIndex.intValue = itemIndex
                         onFocusedRowKeyChanged(null)
+                        standBeside(uiState.upcomingItems, itemIndex) { it.told(context) }
+                        if (stageActions != null) uiState.upcomingItems.getOrNull(itemIndex)?.let { spotlight.value = it.told(context) }
                         if (uiState.classicFocusGradientEnabled) {
                             focusedArtwork = uiState.upcomingItems.getOrNull(itemIndex)
                                 ?.toClassicFocusArtwork(uiState.focusedPosterBackdropExpandEnabled)
@@ -778,53 +835,8 @@ fun ClassicHomeContent(
                     cardStyle = uiState.continueWatchingCardStyle,
                     cornerRadius = posterCardStyle.cornerRadius,
                     posterTitleOverride = classicPosterTitleStyle,
-                    listState = upcomingListState
-                )
-            }
-        }
-
-        if (uiState.comingUpItems.isNotEmpty()) {
-            item(key = MODERN_COMING_UP_ROW_KEY, contentType = "upcoming_section") {
-                LaunchedEffect(comingUpPendingScrollToStart.intValue) {
-                    if (comingUpPendingScrollToStart.intValue > 0) {
-                        comingUpListState.scrollToItem(0, 0)
-                        runCatching { comingUpRowFocusRequester.requestFocus() }
-                        comingUpPendingScrollToStart.intValue = 0
-                    }
-                }
-                val openComingUp: (ContinueWatchingItem) -> Unit = { item ->
-                    (item as? ContinueWatchingItem.NextUp)?.info?.let { onNavigateToDetail(it.contentId, it.contentType, "") }
-                }
-                ContinueWatchingSection(
-                    items = uiState.comingUpItems,
-                    title = stringResource(R.string.calendar_coming_up_title),
-                    onItemClick = openComingUp,
-                    onLongPress = openComingUp,
-                    onRemoveItem = {},
-                    focusedItemIndex = classicSavedCardRowIndex(focusState, MODERN_COMING_UP_ROW_KEY),
-                    blurUnwatchedEpisodes = false,
-                    useEpisodeThumbnails = false,
-                    focusRequesters = comingUpItemFocusRequesters,
-                    rowFocusRequester = comingUpRowFocusRequester,
-                    lastFocusedIndexState = lastFocusedComingUpIndex,
-                    onItemFocused = { itemIndex ->
-                        currentFocusSnapshot.rowIndex = -1
-                        currentFocusSnapshot.itemIndex = itemIndex
-                        currentFocusSnapshot.rowKey = MODERN_COMING_UP_ROW_KEY
-                        activeRowKeyState.value = MODERN_COMING_UP_ROW_KEY
-                        cwFocusedIndex.intValue = itemIndex
-                        onFocusedRowKeyChanged(null)
-                        if (uiState.classicFocusGradientEnabled) {
-                            focusedArtwork = uiState.comingUpItems.getOrNull(itemIndex)
-                                ?.toClassicFocusArtwork(uiState.focusedPosterBackdropExpandEnabled)
-                        }
-                    },
-                    cardWidth = classicContinueWatchingCardWidth,
-                    imageHeight = classicContinueWatchingImageHeight,
-                    cardStyle = uiState.continueWatchingCardStyle,
-                    cornerRadius = posterCardStyle.cornerRadius,
-                    posterTitleOverride = classicPosterTitleStyle,
-                    listState = comingUpListState
+                    listState = upcomingListState,
+                    modifier = if (stageActions != null) Modifier.underWords(columnListState, "upcoming_section") else Modifier
                 )
             }
         }
@@ -879,7 +891,7 @@ fun ClassicHomeContent(
                             (!uiState.continueWatchingEnabled || uiState.continueWatchingItems.isEmpty()) &&
                             index == 0
                     val focusedItemIndex = when {
-                        shouldRestoreFocus -> classicRestoredItemIndex(focusState.focusedItemIndex, catalogRow.items.size)
+                        shouldRestoreFocus -> focusState.focusedItemIndex
                         shouldInitialFocusFirstCatalogRow -> 0
                         else -> -1
                     }
@@ -893,11 +905,12 @@ fun ClassicHomeContent(
 
                     CatalogRowSection(
                         catalogRow = catalogRow,
+                        modifier = if (stageActions != null) Modifier.underWords(columnListState, "${catalogKey}_$index") else Modifier,
                         posterCardStyle = classicCatalogPosterCardStyle,
                         showPosterLabels = uiState.posterLabelsEnabled,
                         showImdbRatings = uiState.homeImdbRatingsVisibility.showRatings,
                         showAddonName = uiState.catalogAddonNameEnabled,
-                        showCatalogTypeSuffix = uiState.catalogTypeSuffixEnabled,
+                        showCatalogTypeSuffix = uiState.catalogTypeSuffixEnabled || catalogRow.catalogName in sharedNames,
                         focusedPosterBackdropExpandEnabled = uiState.focusedPosterBackdropExpandEnabled,
                         focusedPosterBackdropExpandDelaySeconds = uiState.focusedPosterBackdropExpandDelaySeconds,
                         focusedPosterBackdropTrailerEnabled = uiState.focusedPosterBackdropTrailerEnabled,
@@ -935,6 +948,7 @@ fun ClassicHomeContent(
                                 activeRowItemIndexState.intValue = itemIndex
                                 onFocusedRowKeyChanged(catalogKey)
                                 rowFocusedItemIndex[catalogKey] = itemIndex
+                                standBeside(catalogRow.items, itemIndex) { it.told(context) }
                             }
                         }
                     )
@@ -958,6 +972,7 @@ fun ClassicHomeContent(
 
                     CollectionRowSection(
                         collection = homeRow.collection,
+                        modifier = if (stageActions != null) Modifier.underWords(columnListState, collectionKey) else Modifier,
                         onFolderClick = onNavigateToFolderDetail,
                         listState = listState,
                         posterCardStyle = classicSecondaryPosterCardStyle,
@@ -972,6 +987,8 @@ fun ClassicHomeContent(
                             activeRowItemIndexState.intValue = itemIndex
                             onFocusedRowKeyChanged(null)
                             rowFocusedItemIndex[collectionKey] = itemIndex
+                            standBeside(homeRow.collection.folders, itemIndex) { it.told() }
+                            if (stageActions != null) homeRow.collection.folders.getOrNull(itemIndex)?.let { spotlight.value = it.told() }
                             if (uiState.classicFocusGradientEnabled) {
                                 focusedArtwork = homeRow.collection.folders.getOrNull(itemIndex)
                                     ?.toClassicFocusArtwork(uiState.focusedPosterBackdropExpandEnabled)
@@ -1054,16 +1071,4 @@ private fun CollectionFolder.toClassicFocusArtwork(useBackdrop: Boolean): Classi
         },
         seed = "$id|$title"
     )
-}
-
-/** A saved position past the end of a row that got shorter while Home was away lands on its last title. */
-internal fun classicRestoredItemIndex(savedIndex: Int, itemCount: Int): Int =
-    savedIndex.coerceAtMost(itemCount - 1)
-
-/** The card to focus again in a Continue Watching style row, or -1 when the saved focus was in another row. */
-internal fun classicSavedCardRowIndex(state: HomeScreenFocusState, rowKey: String): Int {
-    if (!state.hasSavedFocus || state.focusedRowIndex != -1) return -1
-    val savedKey = state.focusedRowKey
-    val matches = savedKey == rowKey || (savedKey == null && rowKey == "continue_watching")
-    return if (matches) state.focusedItemIndex else -1
 }

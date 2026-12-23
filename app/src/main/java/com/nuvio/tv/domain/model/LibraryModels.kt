@@ -61,8 +61,7 @@ enum class LibrarySourceMode {
     LOCAL,
     TRAKT,
     SIMKL,
-    MDBLIST,
-    WETRAKR
+    MDBLIST
 }
 
 enum class LibraryListPrivacy(val apiValue: String) {

@@ -6,21 +6,6 @@ import org.junit.Test
 
 class PlayerStallWatchdogPolicyTest {
 
-    private fun evaluate(
-        bufferedMs: Long,
-        playheadMs: Long,
-        stalledForMs: Long,
-        durationMs: Long = 3_600_000L,
-    ) = PlayerStallWatchdogPolicy.evaluate(
-        PlayerStallWatchdogPolicy.Input(
-            bufferedPositionMs = bufferedMs,
-            playheadMs = playheadMs,
-            durationMs = durationMs,
-            stalledForMs = stalledForMs,
-            thresholdMs = 15_000L,
-        )
-    )
-
     @Test
     fun `resets timer while backgrounded even past stall threshold`() {
         val decision = PlayerStallWatchdogPolicy.evaluate(
@@ -36,66 +21,137 @@ class PlayerStallWatchdogPolicyTest {
     }
 
     @Test
-    fun `waits before the threshold`() {
+    fun `keeps waiting below stall threshold in foreground`() {
+        val decision = PlayerStallWatchdogPolicy.evaluate(
+            PlayerStallWatchdogPolicy.Input(
+                bufferedPositionMs = 45_000L,
+                playheadMs = 5_000L,
+                durationMs = 120_000L,
+                stalledForMs = PlayerRuntimeController.STALL_WATCHDOG_THRESHOLD_MS - 1L,
+                isInBackground = false,
+            ),
+        )
+        assertEquals(PlayerStallWatchdogPolicy.Decision.KeepWaiting, decision)
+    }
+
+    @Test
+    fun `seeks past buffered edge when stalled in foreground`() {
+        val decision = PlayerStallWatchdogPolicy.evaluate(
+            PlayerStallWatchdogPolicy.Input(
+                bufferedPositionMs = 45_000L,
+                playheadMs = 5_000L,
+                durationMs = 120_000L,
+                stalledForMs = PlayerRuntimeController.STALL_WATCHDOG_THRESHOLD_MS,
+                isInBackground = false,
+            ),
+        )
         assertEquals(
-            PlayerStallWatchdogPolicy.Decision.KeepWaiting,
-            evaluate(bufferedMs = 100_500L, playheadMs = 100_000L, stalledForMs = 14_999L)
+            PlayerStallWatchdogPolicy.Decision.SeekPastBufferedEdge(45_250L),
+            decision,
         )
     }
 
     @Test
-    fun `keeps waiting while seconds of film are buffered ahead`() {
+    fun `clamps seek target to duration minus one and skips invalid durations or non-ahead buffers`() {
         assertEquals(
-            PlayerStallWatchdogPolicy.Decision.KeepWaiting,
-            evaluate(bufferedMs = 1_005_070L, playheadMs = 1_000_000L, stalledForMs = 15_000L)
+            PlayerStallWatchdogPolicy.Decision.SeekPastBufferedEdge(119_999L),
+            PlayerStallWatchdogPolicy.evaluate(
+                PlayerStallWatchdogPolicy.Input(
+                    bufferedPositionMs = 119_900L,
+                    playheadMs = 5_000L,
+                    durationMs = 120_000L,
+                    stalledForMs = 20_000L,
+                    isInBackground = false,
+                ),
+            ),
         )
-        assertEquals(
-            PlayerStallWatchdogPolicy.Decision.KeepWaiting,
-            evaluate(bufferedMs = 1_001_500L, playheadMs = 1_000_000L, stalledForMs = 40_000L)
-        )
-    }
-
-    @Test
-    fun `skips past the buffered edge once the long wait runs out`() {
-        assertEquals(
-            PlayerStallWatchdogPolicy.Decision.SeekPastBufferedEdge(1_005_320L),
-            evaluate(bufferedMs = 1_005_070L, playheadMs = 1_000_000L, stalledForMs = 60_000L)
-        )
-    }
-
-    @Test
-    fun `stuck request with almost nothing ahead still skips past the edge`() {
-        assertEquals(
-            PlayerStallWatchdogPolicy.Decision.SeekPastBufferedEdge(1_001_449L),
-            evaluate(bufferedMs = 1_001_199L, playheadMs = 1_000_000L, stalledForMs = 15_000L)
-        )
-        assertEquals(
-            PlayerStallWatchdogPolicy.Decision.SeekPastBufferedEdge(1_000_250L + 40L),
-            evaluate(bufferedMs = 1_000_040L, playheadMs = 1_000_000L, stalledForMs = 15_000L)
-        )
-    }
-
-    @Test
-    fun `buffered not ahead of the playhead gives up`() {
-        assertEquals(
-            PlayerStallWatchdogPolicy.Decision.SkipBufferedNotAhead,
-            evaluate(bufferedMs = 1_000_000L, playheadMs = 1_000_000L, stalledForMs = 15_000L)
-        )
-    }
-
-    @Test
-    fun `unknown duration gives up`() {
         assertEquals(
             PlayerStallWatchdogPolicy.Decision.SkipUnknownDuration,
-            evaluate(bufferedMs = 1_000_500L, playheadMs = 1_000_000L, stalledForMs = 15_000L, durationMs = C.TIME_UNSET)
+            PlayerStallWatchdogPolicy.evaluate(
+                PlayerStallWatchdogPolicy.Input(
+                    bufferedPositionMs = 45_000L,
+                    playheadMs = 5_000L,
+                    durationMs = C.TIME_UNSET,
+                    stalledForMs = 20_000L,
+                    isInBackground = false,
+                ),
+            ),
+        )
+        assertEquals(
+            PlayerStallWatchdogPolicy.Decision.SkipBufferedNotAhead,
+            PlayerStallWatchdogPolicy.evaluate(
+                PlayerStallWatchdogPolicy.Input(
+                    bufferedPositionMs = 5_000L,
+                    playheadMs = 5_000L,
+                    durationMs = 120_000L,
+                    stalledForMs = 20_000L,
+                    isInBackground = false,
+                ),
+            ),
+        )
+    }
+
+    private fun fullBufferStall(
+        playheadMs: Long = 255_630L,
+        isInitialLoad: Boolean = false,
+        lastRebuildPositionMs: Long? = null,
+        isInBackground: Boolean = false,
+        stalledForMs: Long = PlayerRuntimeController.STALL_WATCHDOG_THRESHOLD_MS,
+    ) = PlayerStallWatchdogPolicy.evaluate(
+        PlayerStallWatchdogPolicy.Input(
+            bufferedPositionMs = playheadMs + 26_110L,
+            playheadMs = playheadMs,
+            durationMs = 6_509_408L,
+            stalledForMs = stalledForMs,
+            isInBackground = isInBackground,
+            isLoading = false,
+            isInitialLoad = isInitialLoad,
+            lastRebuildPositionMs = lastRebuildPositionMs,
+        ),
+    )
+
+    @Test
+    fun `rebuilds in place instead of skipping ahead when the buffer is full`() {
+        assertEquals(PlayerStallWatchdogPolicy.Decision.RebuildPlayer(255_630L), fullBufferStall())
+        assertEquals(
+            PlayerStallWatchdogPolicy.Decision.RebuildPlayer(255_630L),
+            fullBufferStall(isInitialLoad = true),
         )
     }
 
     @Test
-    fun `skip target is capped just before the end`() {
+    fun `full buffer waits for the threshold and for the foreground`() {
+        assertEquals(PlayerStallWatchdogPolicy.Decision.KeepWaiting, fullBufferStall(stalledForMs = 14_999L))
+        assertEquals(PlayerStallWatchdogPolicy.Decision.ResetTimer, fullBufferStall(isInBackground = true))
+    }
+
+    @Test
+    fun `rebuilds once per position`() {
         assertEquals(
-            PlayerStallWatchdogPolicy.Decision.SeekPastBufferedEdge(3_599_999L),
-            evaluate(bufferedMs = 3_599_900L, playheadMs = 3_599_000L, stalledForMs = 15_000L)
+            PlayerStallWatchdogPolicy.Decision.SkipAlreadyRebuilt,
+            fullBufferStall(lastRebuildPositionMs = 254_000L),
         )
+        assertEquals(
+            PlayerStallWatchdogPolicy.Decision.RebuildPlayer(255_630L),
+            fullBufferStall(lastRebuildPositionMs = 60_000L),
+        )
+    }
+
+    @Test
+    fun `a slow initial load keeps waiting and never skips ahead`() {
+        listOf(C.TIME_UNSET to 0L, 120_000L to 0L, 120_000L to 45_000L).forEach { (durationMs, bufferedMs) ->
+            assertEquals(
+                PlayerStallWatchdogPolicy.Decision.KeepWaiting,
+                PlayerStallWatchdogPolicy.evaluate(
+                    PlayerStallWatchdogPolicy.Input(
+                        bufferedPositionMs = bufferedMs,
+                        playheadMs = 0L,
+                        durationMs = durationMs,
+                        stalledForMs = 60_000L,
+                        isInitialLoad = true,
+                    ),
+                ),
+            )
+        }
     }
 }

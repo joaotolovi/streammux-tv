@@ -3,7 +3,6 @@ package com.nuvio.tv.ui.screens.player
 import android.util.Log
 import android.widget.Toast
 import com.nuvio.tv.R
-import com.nuvio.tv.data.local.InternalPlayerEngine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -49,10 +48,6 @@ internal fun PlayerRuntimeController.isPlayingDiscExtra(): Boolean =
 internal val PlayerUiState.isPlayingDiscExtra: Boolean
     get() = currentDiscTitle != null && discTitles.any { it.name == currentDiscTitle && !it.isFeature }
 
-/** The disc titles are ExoPlayer's: MPV plays only the one clip. */
-internal val PlayerUiState.offersDiscTitles: Boolean
-    get() = discTitles.size > 1 && internalPlayerEngine != InternalPlayerEngine.MVP_PLAYER
-
 /** Each title's languages, from its first clip's CLPI, once the titles are first shown. */
 internal fun PlayerRuntimeController.loadDiscTitleLanguages() {
     if (discTitleLanguagesJob != null) return
@@ -96,7 +91,7 @@ internal fun PlayerRuntimeController.returnToFeatureAfterExtraFailure(error: Str
     if (!isPlayingDiscExtra()) return false
     val feature = discFeatureTitle?.takeIf { it in discTitlePlaylists } ?: return false
     Log.w(PlayerRuntimeController.TAG, "Disc title ${_uiState.value.currentDiscTitle} failed, returning to $feature: $error")
-    com.nuvio.tv.ui.components.ArcNotice.makeText(context, context.getString(R.string.player_disc_title_failed), Toast.LENGTH_SHORT).show()
+    Toast.makeText(context, context.getString(R.string.player_disc_title_failed), Toast.LENGTH_SHORT).show()
     selectDiscTitle(feature)
     return true
 }
@@ -130,9 +125,7 @@ internal fun PlayerRuntimeController.selectDiscTitle(name: String) {
     val startMs = if (name == discFeatureTitle) discFeaturePositionMs else 0L
     Log.i(PlayerRuntimeController.TAG, "Playing disc title $name: ${playlist.segmentUrls.size} clips from ${startMs}ms")
     cancelFirstFrameWatchdog()
-    cancelTunnelAvSyncWatchdog()
     cancelStallWatchdog()
-    cancelStartupWatchdog()
     pendingResumeProgress = null
     scope.launch {
         // The title switches only once the player is released: the release must not save the

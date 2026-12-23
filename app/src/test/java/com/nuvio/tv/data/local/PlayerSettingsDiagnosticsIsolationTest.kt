@@ -22,7 +22,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -112,7 +111,7 @@ class PlayerSettingsDiagnosticsIsolationTest {
             harness.dataStore.useLibass.collect { enabled ->
                 useLibassEmissions.add(enabled)
                 if (useLibassEmissions.size == 1) initialLibassReady.complete(Unit)
-                if (enabled) sentinelLibassReady.complete(Unit)
+                if (!enabled) sentinelLibassReady.complete(Unit)
             }
         }
 
@@ -147,10 +146,10 @@ class PlayerSettingsDiagnosticsIsolationTest {
             assertEquals(100, playerSettingsEmissions[0].subtitleStyle.size)
             assertEquals(135, playerSettingsEmissions[1].subtitleStyle.size)
 
-            // Now flip useLibass (off by default in this app) and verify only initial + subtitleSize + useLibass
-            harness.dataStore.setUseLibass(true)
+            // Now flip useLibass and verify only initial + subtitleSize + useLibass (no diagnostics writes)
+            harness.dataStore.setUseLibass(false)
             withTimeout(5_000) { sentinelLibassReady.await() }
-            assertEquals(listOf(false, false, true), useLibassEmissions)
+            assertEquals(listOf(true, true, false), useLibassEmissions)
         } finally {
             settingsJob.cancel()
             libassJob.cancel()
@@ -248,63 +247,17 @@ class PlayerSettingsDiagnosticsIsolationTest {
 
             factory.clearProfile(2)
 
-            // A deleted profile's stores stay closed until the profile is created again.
-            assertTrue(factory.isProfileDeleted(2))
-            assertFalse("Expected profile 2 diagnostics file to be deleted", p2File.exists())
             val p1Stored = factory.get(1, PlayerSettingsDataStore.DIAGNOSTICS_FEATURE).data.first()[diagnosticsKey]
-            assertEquals(p1Diag, LastPlaybackDiagnostics.fromJson(p1Stored!!))
-
-            factory.markProfileCreated(2)
             val p2Stored = factory.get(2, PlayerSettingsDataStore.DIAGNOSTICS_FEATURE).data.first()[diagnosticsKey]
+            assertEquals(p1Diag, LastPlaybackDiagnostics.fromJson(p1Stored!!))
             assertNull(p2Stored)
         } finally {
             tempDir.deleteRecursively()
         }
     }
 
-    @Test
-    fun `diagnostics saved in the settings store by an older build move to the diagnostics store once`() = runBlocking {
-        val legacy = LastPlaybackDiagnostics(timestampMs = 1_700_000_000_000L, host = "old.example.com", result = "Played")
-        val harness = createHarness(
-            mapOf((1 to "player_settings") to emptyPreferences().toMutablePreferences().apply {
-                this[diagnosticsKey] = legacy.toJson()
-            })
-        )
-
-        assertEquals(legacy, harness.dataStore.lastPlaybackDiagnostics.first())
-        assertEquals(legacy, harness.dataStore.assessmentInputValuesForProfile(1).first().second)
-        withTimeout(5_000) { harness.playerSettingsStore(1).data.first { it[diagnosticsKey] == null } }
-        assertEquals(legacy.toJson(), harness.diagnosticsStore(1).value[diagnosticsKey])
-
-        harness.dataStore.migrateLegacyDiagnostics(1)
-        assertEquals(legacy.toJson(), harness.diagnosticsStore(1).value[diagnosticsKey])
-        assertNull(harness.playerSettingsStore(1).value[diagnosticsKey])
-    }
-
-    @Test
-    fun `a newer diagnostics entry is not replaced by the old one`() = runBlocking {
-        val legacy = LastPlaybackDiagnostics(timestampMs = 1L, host = "old.example.com")
-        val current = LastPlaybackDiagnostics(timestampMs = 2L, host = "new.example.com")
-        val harness = createHarness(
-            mapOf(
-                (1 to "player_settings") to emptyPreferences().toMutablePreferences().apply {
-                    this[diagnosticsKey] = legacy.toJson()
-                },
-                (1 to PlayerSettingsDataStore.DIAGNOSTICS_FEATURE) to emptyPreferences().toMutablePreferences().apply {
-                    this[diagnosticsKey] = current.toJson()
-                }
-            )
-        )
-
-        harness.dataStore.migrateLegacyDiagnostics(1)
-
-        assertEquals(current, harness.dataStore.lastPlaybackDiagnostics.first())
-        assertNull(harness.playerSettingsStore(1).value[diagnosticsKey])
-    }
-
-    private fun createHarness(seed: Map<Pair<Int, String>, Preferences> = emptyMap()): Harness {
+    private fun createHarness(): Harness {
         val stores = ConcurrentHashMap<Pair<Int, String>, TestPreferencesDataStore>()
-        seed.forEach { (key, prefs) -> stores[key] = TestPreferencesDataStore(prefs) }
         val factory = mockk<ProfileDataStoreFactory>()
         every { factory.get(any(), any()) } answers {
             val profileId = firstArg<Int>()

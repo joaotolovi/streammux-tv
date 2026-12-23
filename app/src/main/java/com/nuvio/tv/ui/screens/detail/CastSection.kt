@@ -5,6 +5,7 @@ import com.nuvio.tv.domain.model.CardDepthSurface
 import com.nuvio.tv.ui.components.LocalCardDepthStyle
 import com.nuvio.tv.ui.components.nuvioCardDepth
 import com.nuvio.tv.ui.util.contentTextDirection
+import com.nuvio.tv.ui.util.toAbsoluteAlignment
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -63,7 +64,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import coil3.compose.AsyncImage
-import coil3.imageLoader
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import androidx.tv.material3.Border
@@ -74,20 +74,6 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.nuvio.tv.domain.model.MetaCastMember
 import com.nuvio.tv.core.util.firstGraphemeOrNull
-import com.nuvio.tv.ui.v2.components.arcControlLine
-
-internal val CastCardSize = 100.dp
-
-private const val CAST_PHOTOS_PRELOADED = 8
-
-/** Fetches the first photos as the cast arrives, also when the row is still below the screen. */
-internal fun preloadCastPhotos(context: android.content.Context, members: List<MetaCastMember>, sizePx: Int) {
-    members.asSequence().mapNotNull { it.photo?.takeIf(String::isNotBlank) }.distinct().take(CAST_PHOTOS_PRELOADED).forEach { url ->
-        context.imageLoader.enqueue(
-            ImageRequest.Builder(context).data(url).size(width = sizePx, height = sizePx).build()
-        )
-    }
-}
 
 @OptIn(ExperimentalTvMaterial3Api::class, ExperimentalComposeUiApi::class, ExperimentalFoundationApi::class)
 @Composable
@@ -103,7 +89,7 @@ fun CastSection(
     restorePersonId: Int? = null,
     restoreFocusToken: Int = 0,
     blockDefaultRestore: Boolean = false,
-    lastFocusedPersonKey: String? = null,
+    lastFocusedPersonKey: () -> String? = { null },
     onLastFocusedPersonKeyChange: (String) -> Unit = {},
     onRestoreFocusHandled: () -> Unit = {},
     onCastMemberFocused: (MetaCastMember) -> Unit = {},
@@ -122,15 +108,14 @@ fun CastSection(
     val firstItemFocusRequester = remember { FocusRequester() }
     val itemFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
     var restoreTargetRequester by remember { mutableStateOf(firstItemFocusRequester) }
-    val lastFocusedRequester = remember(lastFocusedPersonKey, leadingCast, cast) {
+    fun lastFocusedRequester(): FocusRequester =
         resolveCastFocusRequester(
-            key = lastFocusedPersonKey,
+            key = lastFocusedPersonKey(),
             leadingCast = leadingCast,
             cast = cast,
             firstItemFocusRequester = firstItemFocusRequester,
             itemFocusRequesters = itemFocusRequesters
         )
-    }
 
     LaunchedEffect(cast, leadingCast) {
         val validKeys = buildSet {
@@ -214,7 +199,7 @@ fun CastSection(
     }
 
     val itemWidth = 150.dp
-    val cardSize = CastCardSize
+    val cardSize = 100.dp
     val hasTitle = title.isNotBlank()
     val currentUpFocusRequester by rememberUpdatedState(upFocusRequester)
     val currentDownFocusRequester by rememberUpdatedState(downFocusRequester)
@@ -247,7 +232,7 @@ fun CastSection(
                 text = title,
                 style = MaterialTheme.typography.titleLarge,
                 color = NuvioTheme.colors.TextPrimary,
-                modifier = Modifier.padding(start = detailStartInset, end = NuvioTheme.spacing.xxxl)
+                modifier = Modifier.padding(horizontal = NuvioTheme.spacing.xxxl)
             )
             Spacer(modifier = Modifier.height(NuvioTheme.spacing.md))
         }
@@ -268,12 +253,12 @@ fun CastSection(
                     when {
                         restorePending -> restoreTargetRequester
                         blockDefaultRestore -> FocusRequester.Cancel
-                        else -> lastFocusedRequester
+                        else -> lastFocusedRequester()
                     }
                 }
                 .focusGroup(),
             state = listState,
-            contentPadding = PaddingValues(start = detailStartInset, end = NuvioTheme.spacing.xxxl, top = 6.dp, bottom = 6.dp),
+            contentPadding = PaddingValues(horizontal = NuvioTheme.spacing.xxxl, vertical = 6.dp),
             horizontalArrangement = Arrangement.Start
         ) {
             val standardGap = NuvioTheme.spacing.sm
@@ -327,7 +312,7 @@ fun CastSection(
                                 .width(NuvioTheme.spacing.hairline)
                                 .height(72.dp)
                                 .offset(x = -deadSpace / 2)
-                                .background(arcControlLine(NuvioTheme.colors.SurfaceVariant.copy(alpha = 0.9f)))
+                                .background(NuvioTheme.colors.SurfaceVariant.copy(alpha = 0.9f))
                         )
                     }
                 }
@@ -445,7 +430,7 @@ private fun CastMemberItem(
     member: MetaCastMember,
     modifier: Modifier = Modifier,
     itemWidth: Dp = 150.dp,
-    cardSize: Dp = CastCardSize,
+    cardSize: Dp = 100.dp,
     onFocused: () -> Unit = {},
     onClick: () -> Unit = {}
 ) {
@@ -566,7 +551,8 @@ private fun CastMemberItem(
         ) {
             Text(
                 text = member.name,
-                style = nameStyle,
+                modifier = Modifier.align(member.name.contentTextDirection().toAbsoluteAlignment()),
+                style = nameStyle.copy(textDirection = member.name.contentTextDirection()),
                 color = NuvioTheme.colors.TextSecondary,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
@@ -583,6 +569,7 @@ private fun CastMemberItem(
                 Spacer(modifier = Modifier.height(NuvioTheme.spacing.xs))
                 Text(
                     text = displayCharacter,
+                    modifier = Modifier.align(displayCharacter.contentTextDirection().toAbsoluteAlignment()),
                     style = characterStyle.copy(
                         textDirection = displayCharacter.contentTextDirection()
                     ),

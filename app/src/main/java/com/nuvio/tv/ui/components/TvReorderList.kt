@@ -136,10 +136,9 @@ fun <T> TvReorderList(
     }
 
     fun slotTopsFor(orderKeys: List<String>): FloatArray {
-        val unmeasuredHeightPx = defaultRowHeightPx()
         return computeSlotTops(
             slotCount = orderKeys.size,
-            heightAt = { index -> measuredRowHeights[orderKeys[index]] ?: unmeasuredHeightPx },
+            heightAt = { index -> heightForItemKey(orderKeys[index]) },
             spacingPx = rowSpacingPx,
         )
     }
@@ -282,7 +281,7 @@ fun <T> TvReorderList(
             val validKeys = itemKeys.toSet()
             measuredRowHeights.keys.retainAll(validKeys)
             rowContentCache.retainKeys(validKeys)
-        } else if (itemsChanged && itemKeys != slotOrderKeys) {
+        } else if (itemsChanged) {
             val validKeys = itemKeys.toSet()
             val kept = slotOrderKeys.filter { it in validKeys }
             val keptSet = kept.toSet()
@@ -339,22 +338,22 @@ fun <T> TvReorderList(
 
     fun animateMove(movedKey: String, oldIndex: Int, newIndex: Int) {
         val oldOrderKeys = slotOrderKeys
-        val currentSlot = oldOrderKeys.indexOf(movedKey)
-        if (currentSlot < 0) return
+        if (oldOrderKeys.isEmpty() || movedKey !in oldOrderKeys) return
         val clampedOld = oldIndex.coerceIn(0, oldOrderKeys.lastIndex)
         val clampedNew = newIndex.coerceIn(0, oldOrderKeys.lastIndex)
         if (clampedOld == clampedNew) return
         val newOrderKeys = oldOrderKeys.toMutableList().apply {
-            removeAt(currentSlot)
+            remove(movedKey)
             add(clampedNew, movedKey)
         }
         val oldTops = slotTopsFor(oldOrderKeys)
         val newTops = slotTopsFor(newOrderKeys)
+        val newSlotByKey = newOrderKeys.mapIndexed { index, itemKey -> itemKey to index }.toMap()
 
-        val changedKeys = ArrayList<String>()
-        for (newSlot in movedSlotRange(currentSlot, clampedNew)) {
-            val itemKey = newOrderKeys[newSlot]
-            val oldSlot = animatedIndices[itemKey] ?: continue
+        val entries = animatedIndices.entries.toList()
+        val changedKeys = ArrayList<String>(entries.size)
+        for ((itemKey, oldSlot) in entries) {
+            val newSlot = newSlotByKey[itemKey] ?: continue
             if (newSlot == oldSlot) continue
             offsetJobs[itemKey]?.cancel()
             dragOffsets[itemKey] =
@@ -957,10 +956,6 @@ internal fun computeCancelScrollTargetPx(
         .roundToInt()
         .coerceIn(0, safeMax)
 }
-
-/** Moving one row only changes the slots between where it was and where it lands. */
-internal fun movedSlotRange(fromSlot: Int, toSlot: Int): IntRange =
-    minOf(fromSlot, toSlot)..maxOf(fromSlot, toSlot)
 
 internal fun computeSlotTops(
     slotCount: Int,

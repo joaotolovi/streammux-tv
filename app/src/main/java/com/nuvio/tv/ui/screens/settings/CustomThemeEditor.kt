@@ -1,14 +1,5 @@
 package com.nuvio.tv.ui.screens.settings
 
-import androidx.tv.material3.CardBorder
-import androidx.tv.material3.CardColors
-import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.focus.onFocusChanged
-import com.nuvio.tv.ui.v2.components.arcControlFocusContent
-import com.nuvio.tv.ui.v2.components.arcControlFocusFill
-import com.nuvio.tv.ui.v2.components.arcControlSurface
-import com.nuvio.tv.ui.v2.components.arcLook
-import com.nuvio.tv.ui.v2.components.ArcLook
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -199,15 +190,17 @@ internal fun CustomThemeEditor(
                     firstSwatchFocusRequester = firstSwatchFocusRequester
                 )
 
-                var hexFocused by remember { mutableStateOf(false) }
                 Card(
                     onClick = { restoreHexFocus = true; showHexEditor = true },
-                    modifier = Modifier.fillMaxWidth().focusRequester(hexFocusRequester)
-                        .onFocusChanged { hexFocused = it.isFocused }
-                        .themeEditorControl(hexFocused, RoundedCornerShape(10.dp)),
-                    colors = themeEditorColors(),
+                    modifier = Modifier.fillMaxWidth().focusRequester(hexFocusRequester),
+                    colors = CardDefaults.colors(
+                        containerColor = NuvioTheme.colors.Background,
+                        focusedContainerColor = NuvioTheme.colors.Background
+                    ),
                     shape = CardDefaults.shape(RoundedCornerShape(10.dp)),
-                    border = themeEditorBorder(RoundedCornerShape(10.dp)),
+                    border = CardDefaults.border(
+                        focusedBorder = Border(BorderStroke(2.dp, Color.White), shape = RoundedCornerShape(10.dp))
+                    ),
                     scale = CardDefaults.scale(focusedScale = 1f, pressedScale = 1f)
                 ) {
                     Row(
@@ -243,39 +236,25 @@ internal fun CustomThemeEditor(
                 color = NuvioTheme.colors.TextSecondary,
                 modifier = Modifier.weight(1f)
             )
-            val cancelModifier = Modifier
-                .focusRequester(cancelFocusRequester)
-                .focusProperties { up = hexFocusRequester }
-            val saveModifier = Modifier.focusProperties { up = hexFocusRequester }
-            if (arcLook() == ArcLook.STANDARD) {
-                Button(onClick = onDismiss, modifier = cancelModifier.height(36.dp)) {
-                    Text(stringResource(R.string.action_cancel))
-                }
-                val white = StandardThemeEdge
-                val ink = Color.Black
-                Button(
-                    onClick = { onSave(colors) },
-                    modifier = saveModifier.height(36.dp),
-                    colors = ButtonDefaults.colors(
-                        containerColor = white,
-                        contentColor = ink,
-                        focusedContainerColor = white,
-                        focusedContentColor = ink
-                    )
-                ) { Text(stringResource(R.string.custom_theme_save)) }
-            } else {
-                SettingsDialogActionButton(
-                    text = stringResource(R.string.action_cancel),
-                    onClick = onDismiss,
-                    modifier = cancelModifier
-                )
-                SettingsDialogActionButton(
-                    text = stringResource(R.string.custom_theme_save),
-                    onClick = { onSave(colors) },
-                    primary = true,
-                    modifier = saveModifier
-                )
+            Button(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .height(36.dp)
+                    .focusRequester(cancelFocusRequester)
+                    .focusProperties { up = hexFocusRequester }
+            ) {
+                Text(stringResource(R.string.action_cancel))
             }
+            Button(
+                onClick = { onSave(colors) },
+                modifier = Modifier.height(36.dp).focusProperties { up = hexFocusRequester },
+                colors = ButtonDefaults.colors(
+                    containerColor = Color.White,
+                    contentColor = Color.Black,
+                    focusedContainerColor = Color.White,
+                    focusedContentColor = Color.Black
+                )
+            ) { Text(stringResource(R.string.custom_theme_save)) }
         }
     }
 
@@ -291,41 +270,6 @@ internal fun CustomThemeEditor(
     }
 }
 
-/** The Standard Look's white focus edge in the theme editor. */
-private val StandardThemeEdge = Color.White
-
-/** A theme editor row, slot or slider: the Standard Look keeps its white ring, the other looks draw their own control. */
-@Composable
-internal fun Modifier.themeEditorControl(focused: Boolean, shape: Shape): Modifier =
-    if (arcLook() == ArcLook.STANDARD) this
-    else arcControlSurface(
-        focused = focused,
-        shape = shape,
-        fallback = if (focused) arcControlFocusFill(NuvioTheme.colors.Background) else NuvioTheme.colors.Background
-    )
-
-@Composable
-internal fun themeEditorColors(): CardColors {
-    val body = NuvioTheme.colors.Background
-    return if (arcLook() == ArcLook.STANDARD) {
-        CardDefaults.colors(containerColor = body, focusedContainerColor = body)
-    } else {
-        CardDefaults.colors(
-            containerColor = Color.Transparent,
-            focusedContainerColor = Color.Transparent,
-            focusedContentColor = arcControlFocusContent(NuvioTheme.colors.TextPrimary)
-        )
-    }
-}
-
-@Composable
-internal fun themeEditorBorder(shape: Shape, rest: Border = Border.None): CardBorder =
-    if (arcLook() == ArcLook.STANDARD) {
-        CardDefaults.border(border = rest, focusedBorder = Border(BorderStroke(2.dp, StandardThemeEdge), shape = shape))
-    } else {
-        CardDefaults.border(border = rest, focusedBorder = Border.None)
-    }
-
 @Composable
 private fun ThemeColorSlot(
     index: Int,
@@ -336,19 +280,22 @@ private fun ThemeColorSlot(
 ) {
     val shape = RoundedCornerShape(12.dp)
     val label = stringResource(R.string.custom_theme_color_number, index + 1)
-    var focused by remember { mutableStateOf(false) }
-    val selectedEdge = if (arcLook() == ArcLook.STANDARD) BorderStroke(1.dp, StandardThemeEdge.copy(alpha = 0.5f))
-        else NuvioTheme.focusRing.border(1.dp)
     Card(
         onClick = onClick,
-        modifier = modifier.onFocusChanged { focused = it.isFocused }.themeEditorControl(focused, shape).semantics {
+        modifier = modifier.semantics {
             role = Role.RadioButton
             this.selected = selected
             contentDescription = "$label, ${formatHexColor(color)}"
         },
         shape = CardDefaults.shape(shape),
-        colors = themeEditorColors(),
-        border = themeEditorBorder(shape, if (selected) Border(selectedEdge, shape = shape) else Border.None),
+        colors = CardDefaults.colors(
+            containerColor = NuvioTheme.colors.Background,
+            focusedContainerColor = NuvioTheme.colors.Background
+        ),
+        border = CardDefaults.border(
+            border = if (selected) Border(BorderStroke(1.dp, Color.White.copy(alpha = 0.5f)), shape = shape) else Border.None,
+            focusedBorder = Border(BorderStroke(2.dp, Color.White), shape = shape)
+        ),
         scale = CardDefaults.scale(focusedScale = 1f, pressedScale = 1f)
     ) {
         Row(
@@ -360,7 +307,7 @@ private fun ThemeColorSlot(
             Text(
                 label,
                 style = MaterialTheme.typography.labelMedium,
-                color = if (focused) arcControlFocusContent(NuvioTheme.colors.TextPrimary) else NuvioTheme.colors.TextPrimary
+                color = NuvioTheme.colors.TextPrimary
             )
         }
     }

@@ -39,7 +39,7 @@ class TraktEpisodeMappingService @Inject constructor(
     private val mappingCache = mutableMapOf<String, EpisodeMappingEntry>()
     private val traktEpisodesCache = mutableMapOf<String, List<EpisodeMappingEntry>>()
     private val reverseMappingCache = mutableMapOf<String, EpisodeMappingEntry>()
-    private val traktEpisodesInFlight = mutableMapOf<String, CompletableDeferred<List<EpisodeMappingEntry>?>>()
+    private val traktEpisodesInFlight = mutableMapOf<String, CompletableDeferred<List<EpisodeMappingEntry>>>()
 
     internal suspend fun prefetchEpisodeMapping(
         contentId: String?,
@@ -205,33 +205,25 @@ class TraktEpisodeMappingService @Inject constructor(
     ): List<EpisodeMappingEntry> = addonEpisodeListService.episodes(contentId, contentType)
 
     private suspend fun getTraktEpisodes(showLookupId: String): List<EpisodeMappingEntry> {
-        while (true) {
-            val deferred = CompletableDeferred<List<EpisodeMappingEntry>?>()
-            val pending = cacheMutex.withLock {
-                traktEpisodesCache[showLookupId]?.let { return it }
-                traktEpisodesInFlight.getOrPut(showLookupId) { deferred }
-            }
-            if (pending !== deferred) {
-                // Null means the fetching caller failed or was cancelled: fetch again.
-                pending.await()?.let { return it }
-                continue
-            }
+        val deferred = CompletableDeferred<List<EpisodeMappingEntry>>()
+        val pending = cacheMutex.withLock {
+            traktEpisodesCache[showLookupId]?.let { return it }
+            traktEpisodesInFlight.getOrPut(showLookupId) { deferred }
+        }
+        if (pending !== deferred) return pending.await()
 
-            var episodes: List<EpisodeMappingEntry>? = null
-            try {
-                val fetched = fetchTraktEpisodes(showLookupId)
-                episodes = fetched
-                return fetched
-            } finally {
-                withContext(NonCancellable) {
-                    cacheMutex.withLock {
-                        val result = episodes
-                        if (!result.isNullOrEmpty()) {
-                            traktEpisodesCache[showLookupId] = result
-                        }
-                        traktEpisodesInFlight.remove(showLookupId)
-                        deferred.complete(result)
+        var episodes = emptyList<EpisodeMappingEntry>()
+        try {
+            episodes = fetchTraktEpisodes(showLookupId)
+            return episodes
+        } finally {
+            withContext(NonCancellable) {
+                cacheMutex.withLock {
+                    if (episodes.isNotEmpty()) {
+                        traktEpisodesCache[showLookupId] = episodes
                     }
+                    traktEpisodesInFlight.remove(showLookupId)
+                    deferred.complete(episodes)
                 }
             }
         }

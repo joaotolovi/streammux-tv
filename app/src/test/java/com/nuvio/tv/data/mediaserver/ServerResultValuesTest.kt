@@ -14,9 +14,7 @@ class ServerResultValuesTest {
     private fun candidate(filename: String?, media: ServerMediaFacts = ServerMediaFacts()) = ServerCandidate(
         target = ServerPlaybackTarget(ServerItemRef("c1", "i1"), "s1"),
         title = "4K",
-        video = "HEVC",
-        audio = "TrueHD 7.1",
-        container = "MKV",
+        description = "HEVC • TrueHD 7.1 • MKV",
         filename = filename,
         sizeBytes = 60L shl 30,
         media = media
@@ -87,9 +85,6 @@ class ServerResultValuesTest {
         assertEquals("English AC3 Stereo", ServerMediaFacts.withoutTitle("Commentary (English AC3 Stereo)", "Commentary"))
         assertEquals("English (TRUEHD 7.1)", ServerMediaFacts.withoutTitle("English (TRUEHD 7.1)", null))
         assertNull(ServerMediaFacts.withoutTitle("Director's commentary", "Director's commentary"))
-        assertEquals("English - AC3", ServerMediaFacts.withoutTitle("English - AC3", "A"))
-        assertEquals("English - DTS-HD MA 5.1", ServerMediaFacts.withoutTitle("Main - English - DTS-HD MA 5.1", "Main"))
-        assertEquals("Mainstream English - AC3", ServerMediaFacts.withoutTitle("Mainstream English - AC3", "Main"))
         // What is left names no service and no edition.
         val values = values(candidate("Movie Title (2024).mkv", ServerMediaFacts(labels = listOfNotNull(
             ServerMediaFacts.withoutTitle("Extended commentary with Stan Lee - English - AC3", "Extended commentary with Stan Lee")))))

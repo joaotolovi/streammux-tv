@@ -1,5 +1,7 @@
 package com.nuvio.tv.ui.screens.player
 
+import android.graphics.Typeface
+
 /**
  * How far to lift unpositioned subtitles above the player's bottom UI.
  *
@@ -67,8 +69,18 @@ internal data class SubtitleTextMetrics(
     val scaleX: Float,
     val innerPaddingPx: Float,
     val wrapWidthPx: Float,
-    val centerXPx: Float
+    val centerXPx: Float,
+    val typeface: Typeface? = null
 )
+
+internal fun SubtitleTextMetrics.forStyledRenderer(typeface: Typeface?): SubtitleTextMetrics {
+    val paddingPx = styledSubtitlePaddingXPx(textSizePx)
+    return copy(
+        innerPaddingPx = paddingPx,
+        wrapWidthPx = (wrapWidthPx + (innerPaddingPx - paddingPx) * 2f).coerceAtLeast(0f),
+        typeface = typeface
+    )
+}
 
 internal fun subtitleBlockWidthPx(
     text: String,
@@ -82,22 +94,15 @@ internal fun subtitleBlockWidthPx(
     return (minOf(widestLine, metrics.wrapWidthPx) + metrics.innerPaddingPx * 2f) * metrics.scaleX
 }
 
-// The block width is estimated from text metrics; the drawn line can be wider (font fallback, outline, styled spans).
-internal const val SUBTITLE_WIDTH_ALLOWANCE = 1.15f
-
 internal fun subtitleClearsTitle(
     blockWidthPx: Float?,
     centerXPx: Float,
-    titleLeftPx: Float,
     titleRightPx: Float,
-    marginPx: Float,
-    titleHidden: Boolean = false
+    marginPx: Float
 ): Boolean {
-    if (titleHidden) return true
     if (blockWidthPx == null) return false
-    if (titleRightPx <= 0f || titleRightPx <= titleLeftPx) return false
-    val halfWidth = blockWidthPx * SUBTITLE_WIDTH_ALLOWANCE / 2f + marginPx
-    return centerXPx - halfWidth >= titleRightPx || centerXPx + halfWidth <= titleLeftPx
+    if (titleRightPx <= 0f) return true
+    return centerXPx - blockWidthPx / 2f - marginPx >= titleRightPx
 }
 
 internal fun effectiveSubtitleControlsClearancePx(

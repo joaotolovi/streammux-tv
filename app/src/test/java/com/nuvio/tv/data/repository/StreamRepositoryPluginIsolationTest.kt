@@ -18,10 +18,6 @@ import com.nuvio.tv.core.usenet.NewznabProtocol
 import com.nuvio.tv.core.usenet.UsenetRelease
 import com.nuvio.tv.data.mediaserver.ServerStreamSource
 import com.nuvio.tv.data.local.DebridSettingsDataStore
-import com.nuvio.tv.data.local.PlayerSettings
-import com.nuvio.tv.data.mediaserver.ServerItemRef
-import com.nuvio.tv.data.mediaserver.ServerPlaybackTarget
-import com.nuvio.tv.data.mediaserver.ServerStreams
 import com.nuvio.tv.data.remote.api.AddonApi
 import com.nuvio.tv.data.remote.dto.StreamDto
 import com.nuvio.tv.data.remote.dto.StreamResponseDto
@@ -40,25 +36,18 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
-import io.mockk.slot
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.toList
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import retrofit2.Response
@@ -88,54 +77,6 @@ class StreamRepositoryPluginIsolationTest {
         coVerify(exactly = 1) { harness.api.getStreams(any()) }
         tmdbResult.complete(null)
         Unit
-    }
-
-    @Test
-    fun `a paused plugin search still reports the add-ons as answered`() = runBlocking {
-        val harness = newHarness(listOf(compatibleScraper()))
-        coEvery { harness.tmdbService.ensureTmdbId("tt1341338", "movie") } returns "123"
-        harness.repository.setLocalPluginSearchPaused(true)
-
-        val result = withTimeout(2_000) {
-            harness.repository.getStreamsFromAllAddons(
-                type = "movie", videoId = "tt1341338", season = null, episode = null
-            ).first {
-                it is NetworkResult.Success &&
-                    harness.repository.sourcesAnsweredExceptPlugins("movie", "tt1341338", null, null)
-            }
-        }
-
-        assertEquals(listOf("Fast Addon"), (result as NetworkResult.Success).data.map { it.addonName })
-        coVerify(exactly = 0) { harness.pluginManager.executeScrapersStreaming(any(), any(), any(), any(), any(), any(), any()) }
-    }
-
-    @Test
-    fun `a finished search clears the answered mark`() = runTest {
-        val scraper = compatibleScraper()
-        val harness = newHarness(listOf(scraper))
-        coEvery { harness.tmdbService.ensureTmdbId("tt1341338", "movie") } returns "123"
-        every {
-            harness.pluginManager.executeScrapersStreaming("123", "movie", null, null, null, false, any())
-        } returns flowOf(scraper to listOf(LocalScraperResult(title = "Movie", url = "https://stream.example/m.m3u8")))
-
-        val results = harness.repository.getStreamsFromAllAddons(
-            type = "movie", videoId = "tt1341338", season = null, episode = null
-        ).toList()
-
-        val names = (results.last() as NetworkResult.Success).data.map { it.addonName }
-        assertEquals(setOf("Fast Addon", "Plugin"), names.toSet())
-        assertEquals(false, harness.repository.sourcesAnsweredExceptPlugins("movie", "tt1341338", null, null))
-    }
-
-    @Test
-    fun `no answered mark without plugins`() = runTest {
-        val harness = newHarness(emptyList())
-
-        val results = harness.repository.getStreamsFromAllAddons(
-            type = "movie", videoId = "tt1341338", season = null, episode = null
-        ).toList()
-
-        assertEquals(1, results.count { it is NetworkResult.Success })
     }
 
     @Test
@@ -243,34 +184,6 @@ class StreamRepositoryPluginIsolationTest {
         assertEquals(listOf("Fast Addon"), success.data.map { it.addonName })
     }
 
-    @Test fun `an empty built in search is reported answered with one more delivery`() = runBlocking {
-        val source = MutableStateFlow(UsenetSourceConfiguration(enabled = true,
-            providers = listOf(UsenetProvider(name = "News", host = "news.test")),
-            indexers = listOf(UsenetIndexer(name = "Indexer", apiUrl = "https://indexer.test/api"))))
-        val gate = CompletableDeferred<Unit>()
-        val harness = newHarness(emptyList(), source, flow<BuiltInUsenetResult> { gate.await() })
-        val answered = mutableListOf<Boolean>()
-        withTimeout(2_000) {
-            harness.repository.getStreamsFromAllAddons("movie", "tt123", null, null).collect { result ->
-                if (result is NetworkResult.Success) {
-                    answered += harness.repository.builtInUsenetAnswered("movie", "tt123", null, null, 0L)
-                    gate.complete(Unit)
-                }
-            }
-        }
-        assertEquals(false, answered.first())
-        assertEquals(true, answered.last())
-        assertTrue(answered.size >= 2)
-    }
-
-    @Test fun `a title with no built in search yet has not answered`() = runTest {
-        val source = MutableStateFlow(UsenetSourceConfiguration(enabled = true,
-            providers = listOf(UsenetProvider(name = "News", host = "news.test")),
-            indexers = listOf(UsenetIndexer(name = "Indexer", apiUrl = "https://indexer.test/api"))))
-        val harness = newHarness(emptyList(), source, flow<BuiltInUsenetResult> { })
-        assertFalse(harness.repository.builtInUsenetAnswered("movie", "tt123", null, null, 0L))
-    }
-
     @Test fun `changing native ranking preserves addon NZB and media server stream order`() = runTest {
         val custom = StreamRankingProfile(preferredLanguages = listOf("nl"), topPerBucket = 0,
             sort = listOf(StreamRankingSort(StreamRankingKey.LANGUAGE)), rules = listOf(
@@ -325,8 +238,7 @@ class StreamRepositoryPluginIsolationTest {
                 null,
                 null,
                 "local-plugin-plugin",
-                true,
-                any()
+                true
             )
         } returns flowOf(
             scraper to listOf(
@@ -350,44 +262,6 @@ class StreamRepositoryPluginIsolationTest {
         val groups = (results.last() as NetworkResult.Success).data
         assertEquals(listOf("Plugin"), groups.map { it.addonName })
         coVerify(exactly = 0) { harness.api.getStreams(any()) }
-    }
-
-    @Test
-    fun `stopping next-episode plugin searches cancels a running continuation`() = runBlocking {
-        val scraper = compatibleScraper()
-        val harness = newHarness(listOf(scraper))
-        coEvery { harness.tmdbService.ensureTmdbId("tt1341338", "movie") } returns "123"
-        val started = CompletableDeferred<Unit>()
-        val cancelled = CompletableDeferred<Unit>()
-        every {
-            harness.pluginManager.executeScrapersStreaming("123", "movie", null, null, "local-plugin-plugin", true, any())
-        } returns flow {
-            started.complete(Unit)
-            try {
-                CompletableDeferred<Unit>().await()
-            } catch (error: CancellationException) {
-                cancelled.complete(Unit)
-                throw error
-            }
-        }
-
-        val collector = launch(Dispatchers.IO) {
-            harness.repository.getStreamsFromAllAddons(
-                type = "movie",
-                videoId = "tt1341338",
-                season = null,
-                episode = null,
-                priorityBingeGroup = "local-plugin-plugin",
-                preferredPluginOnly = true,
-                continuePluginOnly = true
-            ).collect { }
-        }
-        withTimeout(5_000) { started.await() }
-
-        harness.repository.stopNextEpisodePluginSearches()
-
-        withTimeout(5_000) { cancelled.await() }
-        withTimeout(5_000) { collector.join() }
     }
 
     @Test
@@ -416,7 +290,7 @@ class StreamRepositoryPluginIsolationTest {
         val harness = newHarness(listOf(scraper))
         coEvery { harness.tmdbService.ensureTmdbId("tt1341338", "movie") } returns "123"
         every {
-            harness.pluginManager.executeScrapersStreaming("123", "movie", null, null, "local-plugin-plugin", any(), any())
+            harness.pluginManager.executeScrapersStreaming("123", "movie", null, null, "local-plugin-plugin", any())
         } returns flowOf(
             scraper to listOf(
                 LocalScraperResult(
@@ -449,89 +323,6 @@ class StreamRepositoryPluginIsolationTest {
     }
 
     @Test
-    fun `slow plugins are stopped at the time limit and earlier results stay`() = runTest {
-        val fast = compatibleScraper().copy(id = "fast", name = "Fast provider")
-        val slow = compatibleScraper().copy(id = "slow", name = "Slow provider")
-        val harness = newHarness(listOf(fast, slow))
-        coEvery { harness.tmdbService.ensureTmdbId("tt1341338", "movie") } returns "123"
-        every {
-            harness.pluginManager.executeScrapersStreaming("123", "movie", null, null, null, false, any())
-        } returns flow {
-            emit(fast to listOf(LocalScraperResult(title = "Fast", url = "https://stream.example/fast.m3u8")))
-            delay((PlayerSettings.DEFAULT_PLUGIN_SEARCH_TIMEOUT_SECONDS + 5) * 1_000L)
-            emit(slow to listOf(LocalScraperResult(title = "Slow", url = "https://stream.example/slow.m3u8")))
-        }
-
-        val results = harness.repository.getStreamsFromAllAddons(
-            type = "movie", videoId = "tt1341338", season = null, episode = null
-        ).toList()
-        val names = (results.last() as NetworkResult.Success).data.map { it.addonName }
-        assertEquals(setOf("Fast Addon", "Fast provider"), names.toSet())
-    }
-
-    @Test
-    fun `plugin streams carry the provider logo`() = runTest {
-        assertPluginLogos(groupByRepository = false)
-    }
-
-    @Test
-    fun `grouped plugin streams keep each provider logo on the row`() = runTest {
-        assertPluginLogos(groupByRepository = true)
-    }
-
-    private suspend fun assertPluginLogos(groupByRepository: Boolean) {
-        val scraper = compatibleScraper().copy(logo = PLUGIN_LOGO)
-        val harness = newHarness(listOf(scraper))
-        every { harness.pluginManager.groupStreamsByRepository } returns flowOf(groupByRepository)
-        every { harness.pluginManager.repositories } returns flowOf(
-            listOf(PluginRepository(id = "repo", name = "Repository", url = "https://repo.example"))
-        )
-        coEvery { harness.tmdbService.ensureTmdbId("tt1341338", "movie") } returns "123"
-        every {
-            harness.pluginManager.executeScrapersStreaming("123", "movie", null, null, null, false, any())
-        } returns flowOf(scraper to listOf(LocalScraperResult(title = "Movie", url = "https://stream.example/m.m3u8")))
-
-        val results = harness.repository.getStreamsFromAllAddons(
-            type = "movie", videoId = "tt1341338", season = null, episode = null
-        ).toList()
-        val group = (results.last() as NetworkResult.Success).data.single { it.addonName != "Fast Addon" }
-        assertEquals(if (groupByRepository) null else PLUGIN_LOGO, group.addonLogo)
-        assertEquals(listOf(PLUGIN_LOGO), group.streams.map { it.addonLogo })
-    }
-
-    @Test
-    fun `plugins are told to hand over their links before the search limit`() = runTest {
-        val harness = newHarness(listOf(compatibleScraper()))
-        val limit = slot<Long>()
-        coEvery { harness.tmdbService.ensureTmdbId("tt1341338", "movie") } returns "123"
-        every {
-            harness.pluginManager.executeScrapersStreaming("123", "movie", null, null, null, false, capture(limit))
-        } returns flowOf()
-
-        harness.repository.getStreamsFromAllAddons(
-            type = "movie", videoId = "tt1341338", season = null, episode = null
-        ).toList()
-        assertEquals(PlayerSettings.DEFAULT_PLUGIN_SEARCH_TIMEOUT_SECONDS * 1_000L - 1_500L, limit.captured)
-    }
-
-    @Test
-    fun `the icon size placeholder is filled in`() = runTest {
-        val scraper = compatibleScraper().copy(logo = "https://icons.example/?domain=a&sz=%size%")
-        val harness = newHarness(listOf(scraper))
-        coEvery { harness.tmdbService.ensureTmdbId("tt1341338", "movie") } returns "123"
-        every {
-            harness.pluginManager.executeScrapersStreaming("123", "movie", null, null, null, false, any())
-        } returns flowOf(scraper to listOf(LocalScraperResult(title = "Movie", url = "https://stream.example/m.m3u8")))
-
-        val results = harness.repository.getStreamsFromAllAddons(
-            type = "movie", videoId = "tt1341338", season = null, episode = null
-        ).toList()
-        val group = (results.last() as NetworkResult.Success).data.single { it.addonName != "Fast Addon" }
-        assertEquals("https://icons.example/?domain=a&sz=128", group.addonLogo)
-        assertEquals(listOf("https://icons.example/?domain=a&sz=128"), group.streams.map { it.addonLogo })
-    }
-
-    @Test
     fun `repository grouping preserves each plugin provider name`() = runTest {
         assertPluginProviderNames(groupByRepository = true)
     }
@@ -553,7 +344,7 @@ class StreamRepositoryPluginIsolationTest {
         )
         coEvery { harness.tmdbService.ensureTmdbId("tt1341338", "movie") } returns "123"
         every {
-            harness.pluginManager.executeScrapersStreaming("123", "movie", null, null, null, false, any())
+            harness.pluginManager.executeScrapersStreaming("123", "movie", null, null, null, false)
         } returns
             flowOf(*scrapers.map { scraper ->
                 scraper to listOf(LocalScraperResult(
@@ -582,76 +373,11 @@ class StreamRepositoryPluginIsolationTest {
         assertTrue(groups.single { it.addonName == "Fast Addon" }.streams.all { it.pluginSourceName == null })
     }
 
-    @Test
-    fun `a server title shows the server copy while the add-on id lookup is pending`() = runBlocking {
-        val lookup = CompletableDeferred<String?>()
-        val harness = newHarness(emptyList(), serverStreams = serverTitleStreams { lookup.await() })
-
-        val firstNames = mutableListOf<String>()
-        val all = withTimeout(2_000) {
-            harness.repository.getStreamsFromAllAddons(
-                type = "movie",
-                videoId = SERVER_ID,
-                season = null,
-                episode = null
-            ).first { result ->
-                if (result is NetworkResult.Success && result.data.isNotEmpty() && !lookup.isCompleted) {
-                    firstNames += result.data.map { it.addonName }
-                    coVerify(exactly = 0) { harness.api.getStreams(any()) }
-                    lookup.complete("tt1341338")
-                }
-                result is NetworkResult.Success && result.data.size == 2
-            }
-        }
-        assertEquals(listOf("Box"), firstNames)
-        assertEquals(setOf("Box", "Fast Addon"), (all as NetworkResult.Success).data.map { it.addonName }.toSet())
-        val url = slot<String>()
-        coVerify(exactly = 1) { harness.api.getStreams(capture(url)) }
-        assertTrue(url.captured.contains("/stream/movie/tt1341338.json"))
-    }
-
-    @Test
-    fun `a server title with no add-on id asks only the server`() = runBlocking {
-        val harness = newHarness(emptyList(), serverStreams = serverTitleStreams { null })
-
-        val result = withTimeout(1_000) {
-            harness.repository.getStreamsForPrefetch("movie", SERVER_ID, null, null)
-                .toList()
-                .last { it is NetworkResult.Success }
-        }
-        assertEquals(listOf("Box"), (result as NetworkResult.Success).data.map { it.addonName })
-        coVerify(exactly = 0) { harness.api.getStreams(any()) }
-    }
-
-    private fun serverTitleStreams(lookup: suspend () -> String?): ServerStreams = mockk {
-        every { isNativeRequest(SERVER_ID) } returns true
-        every { revision } returns 0
-        every { sources(any(), any(), any(), any(), any(), any()) } returns listOf(
-            ServerStreamSource("Box", preferred = true) {
-                listOf(
-                    Stream(
-                        name = "Box · 2160p", title = null, description = null, url = null, ytId = null, infoHash = null,
-                        fileIdx = null, externalUrl = null, behaviorHints = null, addonName = "Box", addonLogo = null,
-                        serverTarget = ServerPlaybackTarget(ServerItemRef("c1", "m1"), "ms1")
-                    )
-                )
-            }
-        )
-        every { logSkippedSources(any(), any(), any(), any()) } returns Unit
-        coEvery { addonVideoId("movie", SERVER_ID, null, null) } coAnswers { lookup() }
-    }
-
     private fun newHarness(enabledScrapers: List<ScraperInfo>,
         sources: MutableStateFlow<UsenetSourceConfiguration> = MutableStateFlow(UsenetSourceConfiguration()),
         usenetResults: Flow<BuiltInUsenetResult> = emptyFlow(),
         addons: List<Addon> = listOf(compatibleAddon()),
-        serverSources: List<ServerStreamSource> = emptyList(),
-        serverStreams: ServerStreams = mockk {
-            every { isNativeRequest(any()) } returns false
-            every { revision } returns 0
-            every { sources(any(), any(), any(), any(), any(), any()) } returns serverSources
-            every { logSkippedSources(any(), any(), any(), any()) } returns Unit
-        }
+        serverSources: List<ServerStreamSource> = emptyList()
     ): Harness {
         val addon = compatibleAddon()
         val api = mockk<AddonApi>()
@@ -705,19 +431,16 @@ class StreamRepositoryPluginIsolationTest {
                 tmdbService = tmdbService,
                 debridStreamPresentation = presentation,
                 localDebridAvailabilityService = availability,
-                healthStore = mockk(relaxed = true),
                 usenetSourceSettings = mockk<UsenetSourceSettings> {
-                    every { available } returns true
                     every { read(any()) } answers { sources.value }
                 },
-                builtInUsenetService = dagger.Lazy {
-                    mockk<BuiltInUsenetService> {
-                        every { search(any(), any(), any(), any(), any(), any(), any()) } returns usenetResults
-                    }
+                builtInUsenetService = mockk<BuiltInUsenetService> {
+                    every { search(any(), any(), any(), any(), any(), any(), any()) } returns usenetResults
                 },
-                serverStreams = serverStreams,
-                playerSettingsDataStore = mockk {
-                    every { playerSettings } returns flowOf(com.nuvio.tv.data.local.PlayerSettings())
+                serverStreams = mockk {
+                    every { isNativeRequest(any()) } returns false
+                    every { revision } returns 0
+                    every { sources(any(), any(), any(), any(), any(), any()) } returns serverSources
                 }
             ),
             api = api,
@@ -763,8 +486,6 @@ class StreamRepositoryPluginIsolationTest {
 
     private companion object {
         const val ADDON_LOGO = "https://addon.example/logo.png"
-        const val PLUGIN_LOGO = "https://repo.example/icon.png"
-        const val SERVER_ID = "srv1:c1:m1"
     }
 
     private data class Harness(

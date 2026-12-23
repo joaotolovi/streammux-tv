@@ -10,17 +10,13 @@ import com.nuvio.tv.data.mediaserver.ServerPlaybackTarget
 import com.nuvio.tv.data.mediaserver.ServerTitle
 import com.nuvio.tv.data.mediaserver.ServerUserState
 import com.nuvio.tv.data.mediaserver.domainType
-import com.nuvio.tv.data.mediaserver.serverChannelLayout
 import com.nuvio.tv.domain.model.ContentType
 import com.nuvio.tv.domain.model.Meta
 import com.nuvio.tv.domain.model.MetaCastMember
 import com.nuvio.tv.domain.model.MetaPreview
 import com.nuvio.tv.domain.model.PosterShape
 import com.nuvio.tv.domain.model.Video
-import java.time.LocalDateTime
-import java.time.OffsetDateTime
-import java.time.ZoneOffset
-import java.util.Locale
+import java.time.Instant
 import kotlin.math.roundToInt
 
 internal class MediaBrowserMapper(
@@ -36,7 +32,7 @@ internal class MediaBrowserMapper(
             type = kind.domainType(),
             rawType = kind.contentType,
             name = item.name.orEmpty(),
-            poster = rowPoster(item.id, item.imageTags["Primary"]),
+            poster = item.primaryImage(),
             posterShape = PosterShape.POSTER,
             background = item.backdropImage(),
             logo = item.logoImage(),
@@ -52,18 +48,18 @@ internal class MediaBrowserMapper(
 
     fun resumeTitle(item: BaseItem): ServerTitle? {
         val preview = resumePreview(item) ?: return null
-        val partOfShow = item.type.equals("Episode", ignoreCase = true) || item.type.equals("Season", ignoreCase = true)
-        return ServerTitle(preview, if (partOfShow) TrackingExternalIds() else item.externalIds())
+        val isEpisode = item.type.equals("Episode", ignoreCase = true)
+        return ServerTitle(preview, if (isEpisode) TrackingExternalIds() else item.externalIds())
     }
 
     private fun resumePreview(item: BaseItem): MetaPreview? {
-        if (!item.type.equals("Episode", ignoreCase = true) && !item.type.equals("Season", ignoreCase = true)) return preview(item)
+        if (!item.type.equals("Episode", ignoreCase = true)) return preview(item)
         val seriesId = item.seriesId ?: return null
         return MetaPreview(
             id = ref(seriesId),
             type = ContentType.SERIES,
             name = item.seriesName ?: item.name.orEmpty(),
-            poster = rowPoster(seriesId, item.seriesPrimaryImageTag),
+            poster = item.seriesPrimaryImageTag?.let { image(seriesId, "Primary", it, maxHeight = 600) },
             posterShape = PosterShape.POSTER,
             background = item.backdropImage(),
             logo = item.logoImage(),
@@ -120,7 +116,7 @@ internal class MediaBrowserMapper(
             positionMs = (data.playbackPositionTicks ?: 0L) / TICKS_PER_MS,
             durationMs = (item.runTimeTicks ?: 0L) / TICKS_PER_MS,
             played = data.played,
-            lastPlayedEpochMs = data.lastPlayedDate?.let(::serverDateEpochMs),
+            lastPlayedEpochMs = data.lastPlayedDate?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() },
             season = item.parentIndexNumber,
             episode = item.indexNumber,
             title = item.name
@@ -143,24 +139,23 @@ internal class MediaBrowserMapper(
     fun candidates(item: BaseItem): List<ServerCandidate> {
         if (item.isMissing) return emptyList()
         val itemRef = ServerItemRef(connectionId, item.id)
-        return item.mediaSources.filterNot { it.isPlaceholder }.map { source ->
+        val sources = item.mediaSources.filterNot { it.isPlaceholder }
+        return sources.map { source ->
             val video = source.mediaStreams.firstOrNull { it.type.equals("Video", ignoreCase = true) }
-            val audio = source.defaultAudio()
             val audios = source.mediaStreams.filter { it.type.equals("Audio", ignoreCase = true) }
-            val bitrateBps = sourceBitrate(source, item.runTimeTicks)
-            val filename = source.path?.substringAfterLast('/')?.substringAfterLast('\\')?.takeIf { it.isNotBlank() }
+            val audio = audios.firstOrNull()
             ServerCandidate(
                 target = ServerPlaybackTarget(item = itemRef, mediaSourceId = source.id),
-                title = video?.let(::resolutionLabel) ?: source.name.orEmpty(),
-                filename = filename,
+                title = source.name?.takeIf { it.isNotBlank() && sources.size > 1 }
+                    ?: video?.let(::resolutionLabel)
+                    ?: source.name.orEmpty(),
+                description = listOfNotNull(
+                    video?.displayTitle,
+                    audio?.displayTitle,
+                    source.container?.uppercase()
+                ).joinToString(" • ").ifBlank { null },
+                filename = source.path?.substringAfterLast('/')?.substringAfterLast('\\'),
                 sizeBytes = source.size,
-                bitrateBps = bitrateBps,
-                video = video?.let(::videoLabel),
-                audio = audio?.let(::audioLabel),
-                container = containerLabel(source.container, filename),
-                versionName = source.name?.trim()?.takeIf { it.isNotEmpty() },
-                durationMs = (source.runTimeTicks ?: item.runTimeTicks)?.takeIf { it > 0 }?.let { it / TICKS_PER_MS },
-                audioChannels = audio?.let(::channelLabel),
                 media = ServerMediaFacts(
                     resolution = video?.let { ServerMediaFacts.lines(it.width, it.height) },
                     videoCodec = ServerMediaFacts.codecLabel(video?.codec),
@@ -171,7 +166,7 @@ internal class MediaBrowserMapper(
                             listOfNotNull(ServerMediaFacts.withoutTitle(it.displayTitle, it.title), it.codec, it.profile,
                                 it.channelLayout, it.language)
                         },
-                    bitrateKbps = bitrateBps?.takeIf { it > 0 }?.div(1000)
+                    bitrateKbps = source.bitrate?.takeIf { it > 0 }?.div(1000)
                 )
             )
         }
@@ -188,13 +183,6 @@ internal class MediaBrowserMapper(
                 "quality" to "90"
             )
         )
-
-    /** Row art at the size Home draws it; a title's own page keeps the larger size. */
-    private fun rowPoster(itemId: String, tag: String?): String? {
-        tag ?: return null
-        val width = com.nuvio.tv.data.mediaserver.DrawnArtworkWidths.current?.poster
-        return if (width != null) image(itemId, "Primary", tag, maxWidth = width) else image(itemId, "Primary", tag, maxHeight = 600)
-    }
 
     private fun BaseItem.primaryImage(): String? =
         imageTags["Primary"]?.let { image(id, "Primary", it, maxHeight = 600) }
@@ -214,8 +202,8 @@ internal class MediaBrowserMapper(
         if (kind != ServerMediaKind.SERIES) return start.toString()
         val end = endDate?.take(4)?.toIntOrNull()
         return when {
-            status.equals("Continuing", ignoreCase = true) -> "$start-"
-            end != null && end != start -> "$start-$end"
+            status.equals("Continuing", ignoreCase = true) -> "$start–"
+            end != null && end != start -> "$start–$end"
             else -> start.toString()
         }
     }
@@ -255,157 +243,14 @@ private fun ticksToMinutes(ticks: Long): Int = (ticks / TICKS_PER_MS / 60_000L).
 
 private fun Double.formatRating(): Float = ((this * 10).roundToInt() / 10.0).toFloat()
 
-internal fun sourceBitrate(source: MediaSource, itemRunTimeTicks: Long? = null): Long? {
-    source.bitrate?.takeIf(::isPlausibleBitrate)?.let { return it }
-    val ticks = source.runTimeTicks ?: itemRunTimeTicks
-    val size = source.size
-    if (size != null && size > 0 && ticks != null && ticks > 0) {
-        (size * 8.0 / (ticks / 10_000_000.0)).toLong().takeIf(::isPlausibleBitrate)?.let { return it }
-    }
-    val streams = source.mediaStreams.filter {
-        it.type.equals("Video", ignoreCase = true) || it.type.equals("Audio", ignoreCase = true)
-    }
-    val video = streams.firstOrNull { it.type.equals("Video", ignoreCase = true) }?.bitRate ?: return null
-    if (video <= 0) return null
-    return streams.sumOf { (it.bitRate ?: 0L).coerceAtLeast(0L) }.takeIf(::isPlausibleBitrate)
-}
-
-internal fun formatBitrate(bps: Long): String = when {
-    bps < 1_000_000L -> "${(bps / 1_000.0).roundToInt()} kbps"
-    bps < 10_000_000L -> String.format(Locale.US, "%.1f Mbps", bps / 1_000_000.0)
-    else -> "${(bps / 1_000_000.0).roundToInt()} Mbps"
-}
-
-private fun isPlausibleBitrate(bps: Long): Boolean = bps in MIN_BITRATE..MAX_BITRATE
-
-private const val MIN_BITRATE = 50_000L
-private const val MAX_BITRATE = 400_000_000L
-
-internal fun resolutionLabel(stream: MediaStream): String? {
+private fun resolutionLabel(stream: MediaStream): String? {
     val width = stream.width ?: 0
     val height = stream.height ?: 0
     return when {
-        width >= 3200 || height >= 2000 -> "2160p"
+        width >= 3200 || height >= 2000 -> "4K"
         width >= 1800 || height >= 1000 -> "1080p"
         width >= 1200 || height >= 700 -> "720p"
-        height >= 560 -> "576p"
-        height >= 460 -> "480p"
         height > 0 -> "${height}p"
         else -> null
     }
 }
-
-private fun MediaSource.defaultAudio(): MediaStream? {
-    val audio = mediaStreams.filter { it.type.equals("Audio", ignoreCase = true) }
-    return audio.firstOrNull { defaultAudioStreamIndex != null && it.index == defaultAudioStreamIndex }
-        ?: audio.firstOrNull { it.isDefault }
-        ?: audio.firstOrNull()
-}
-
-internal fun videoLabel(stream: MediaStream): String? =
-    listOfNotNull(videoCodecLabel(stream.codec), dynamicRangeLabel(stream)).joinToString(" • ").ifEmpty { null }
-
-private fun videoCodecLabel(codec: String?): String? = when (val name = codec?.trim()?.lowercase()) {
-    null, "" -> null
-    "hevc", "h265" -> "HEVC"
-    "h264", "avc" -> "AVC"
-    "av1" -> "AV1"
-    "vp9" -> "VP9"
-    "vp8" -> "VP8"
-    "vc1" -> "VC-1"
-    "mpeg2video" -> "MPEG-2"
-    "mpeg4" -> "MPEG-4"
-    else -> name.uppercase()
-}
-
-private fun dynamicRangeLabel(stream: MediaStream): String? {
-    val rangeType = stream.videoRangeType?.trim().orEmpty()
-    val embyType = stream.extendedVideoType?.trim().orEmpty()
-    val embyDv = DOVI_SUBTYPE.find(stream.extendedVideoSubType.orEmpty())
-    val dolbyVision = when {
-        rangeType.equals("DOVIInvalid", ignoreCase = true) -> false
-        rangeType.startsWith("DOVI", ignoreCase = true) -> true
-        embyType.equals("DolbyVision", ignoreCase = true) -> true
-        else -> rangeType.isEmpty() && (stream.dvProfile ?: 0) > 0
-    }
-    if (!dolbyVision) {
-        return rangeName(rangeType) ?: rangeName(embyType) ?: stream.videoRange?.let(::rangeName)
-    }
-    val profile = stream.dvProfile ?: embyDv?.groupValues?.get(1)?.toIntOrNull()
-    val compatibility = stream.dvBlSignalCompatibilityId ?: embyDv?.groupValues?.get(2)?.toIntOrNull()
-    val name = when {
-        profile == null -> "DV"
-        compatibility != null && compatibility > 0 -> "DV P$profile.$compatibility"
-        else -> "DV P$profile"
-    }
-    val baseLayer = rangeName(rangeType.removePrefix("DOVIWith").removePrefix("DOVI").removePrefix("EL"))
-        ?: when (compatibility) {
-            1, 6 -> "HDR10"
-            2 -> "SDR"
-            4 -> "HLG"
-            else -> null
-        }
-    return if (baseLayer != null) "$name ($baseLayer)" else name
-}
-
-private fun rangeName(value: String): String? = when (value.filter { it.isLetterOrDigit() || it == '+' }.lowercase()) {
-    "hdr10plus", "hdr10+" -> "HDR10+"
-    "hdr10" -> "HDR10"
-    "hlg", "hyperloggamma" -> "HLG"
-    "sdr" -> "SDR"
-    "hdr" -> "HDR"
-    else -> null
-}
-
-internal fun audioLabel(stream: MediaStream): String? {
-    val codec = audioCodecLabel(stream)
-    val atmos = listOfNotNull(stream.profile, stream.displayTitle).any { it.contains("Atmos", ignoreCase = true) }
-    val name = when {
-        codec == null -> "Atmos".takeIf { atmos }
-        atmos -> "$codec Atmos"
-        else -> codec
-    }
-    return listOfNotNull(name, channelLabel(stream)).joinToString(" • ").ifEmpty { null }
-}
-
-private fun audioCodecLabel(stream: MediaStream): String? = when (val codec = stream.codec?.trim()?.lowercase()) {
-    null, "" -> null
-    "truehd", "mlp" -> "TrueHD"
-    "dts", "dca" -> dtsLabel(stream.profile.orEmpty())
-    "eac3", "ec3" -> "EAC3"
-    "ac3", "a52" -> "AC3"
-    "aac" -> "AAC"
-    "flac" -> "FLAC"
-    "alac" -> "ALAC"
-    "opus" -> "Opus"
-    "vorbis" -> "Vorbis"
-    "mp3" -> "MP3"
-    "mp2" -> "MP2"
-    else -> if (codec.startsWith("pcm")) "PCM" else codec.uppercase()
-}
-
-private fun dtsLabel(profile: String): String = when {
-    profile.contains("DTS:X", ignoreCase = true) || profile.contains("DTS-X", ignoreCase = true) -> "DTS:X"
-    profile.contains("HD MA", ignoreCase = true) || profile.contains("HD-MA", ignoreCase = true) ||
-        profile.equals("MA", ignoreCase = true) -> "DTS-HD MA"
-    profile.contains("HRA", ignoreCase = true) -> "DTS-HD HRA"
-    profile.contains("Express", ignoreCase = true) -> "DTS Express"
-    else -> "DTS"
-}
-
-private fun channelLabel(stream: MediaStream): String? = serverChannelLayout(stream.channelLayout, stream.channels)
-
-internal fun containerLabel(container: String?, filename: String?): String? {
-    val names = container.orEmpty().split(',').map { it.trim().lowercase() }.filter { it.isNotEmpty() }
-    if (names.isEmpty()) return null
-    val extension = filename?.substringAfterLast('.', "")?.lowercase()
-    return (names.firstOrNull { it == extension } ?: names.first()).uppercase()
-}
-
-private val DOVI_SUBTYPE = Regex("""DoviProfile(\d)(\d)""", RegexOption.IGNORE_CASE)
-
-/** Reads a server date with a zone ("Z" or an offset such as "+00:00") or without one, which counts as UTC. */
-internal fun serverDateEpochMs(value: String): Long? =
-    runCatching { OffsetDateTime.parse(value).toInstant().toEpochMilli() }
-        .recoverCatching { LocalDateTime.parse(value).toInstant(ZoneOffset.UTC).toEpochMilli() }
-        .getOrNull()

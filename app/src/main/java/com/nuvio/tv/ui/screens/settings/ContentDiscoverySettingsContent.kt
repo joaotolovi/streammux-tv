@@ -14,7 +14,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Power
 import androidx.compose.material.icons.filled.Reorder
 import androidx.compose.runtime.Composable
@@ -24,23 +23,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.withFrameNanos
-import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.focusTarget
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import com.nuvio.tv.R
-import com.nuvio.tv.ui.theme.NuvioTheme
 
 @Composable
 internal fun ContentDiscoverySettingsContent(
     onNavigateToAddons: () -> Unit,
     onNavigateToPlugins: () -> Unit,
-    onNavigateToWatchParty: () -> Unit,
     onNavigateToCatalogOrder: () -> Unit,
     onNavigateToCollections: () -> Unit,
     showPlugins: Boolean,
@@ -49,24 +43,15 @@ internal fun ContentDiscoverySettingsContent(
     initialFocusRequester: FocusRequester?
 ) {
     var serverPage by rememberSaveable { mutableStateOf<String?>(null) }
-    var lastOpenedRow by rememberSaveable { mutableStateOf(ContentDiscoveryRow.ADDONS) }
+    var returnFocusRow by rememberSaveable { mutableStateOf(ADDONS_ROW) }
     val hubServersRequester = remember { FocusRequester() }
     val serversRequester = remember { FocusRequester() }
     val serverRequester = remember { FocusRequester() }
     var returningToHub by remember { mutableStateOf(false) }
-    // While one page replaces another, the pane itself holds the focus. Otherwise the focused row
-    // leaves with the old page, the focus falls back to the category rail, and settings keeps it there.
-    val paneRequester = remember { FocusRequester() }
-    var holdingFocus by remember { mutableStateOf(false) }
-    val openPage: (String?) -> Unit = { page ->
-        holdingFocus = true
-        if (!runCatching { paneRequester.requestFocus() }.isSuccess) holdingFocus = false
-        if (page == null) returningToHub = true
-        serverPage = page
-    }
 
     BackHandler(enabled = serverPage != null) {
-        openPage(if (serverPage == SERVERS_PAGE) null else SERVERS_PAGE)
+        serverPage = if (serverPage == SERVERS_PAGE) null else SERVERS_PAGE
+        if (serverPage == null) returningToHub = true
     }
 
     LaunchedEffect(serverPage) {
@@ -74,53 +59,52 @@ internal fun ContentDiscoverySettingsContent(
             null -> hubServersRequester.takeIf { returningToHub }
             SERVERS_PAGE -> serversRequester
             else -> serverRequester
-        }
+        } ?: return@LaunchedEffect
         returningToHub = false
-        if (requester != null) {
-            repeat(FOCUS_ATTEMPTS) {
-                withFrameNanos { }
-                if (runCatching { requester.requestFocus(FocusDirection.Enter) }.getOrDefault(false)) {
-                    holdingFocus = false
-                    return@LaunchedEffect
-                }
-            }
-        }
-        holdingFocus = false
+        runCatching { requester.requestFocus() }
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .focusProperties { canFocus = holdingFocus }
-            .focusRequester(paneRequester)
-            .focusTarget()
-    ) {
-        when (val page = serverPage) {
-            null -> ContentDiscoveryHub(
-                onNavigateToAddons = { lastOpenedRow = ContentDiscoveryRow.ADDONS; onNavigateToAddons() },
-                onNavigateToPlugins = { lastOpenedRow = ContentDiscoveryRow.PLUGINS; onNavigateToPlugins() },
-                onNavigateToCatalogOrder = { lastOpenedRow = ContentDiscoveryRow.CATALOG_ORDER; onNavigateToCatalogOrder() },
-                onNavigateToCollections = { lastOpenedRow = ContentDiscoveryRow.COLLECTIONS; onNavigateToCollections() },
-                onNavigateToServers = { lastOpenedRow = ContentDiscoveryRow.SERVERS; openPage(SERVERS_PAGE) },
-                onNavigateToWatchParty = { lastOpenedRow = ContentDiscoveryRow.WATCH_PARTY; onNavigateToWatchParty() },
-                showPlugins = showPlugins,
-                showCatalogOrder = showCatalogOrder,
-                showCollections = showCollections,
-                initialFocusRequester = initialFocusRequester,
-                initialFocusRow = contentDiscoveryFocusRow(lastOpenedRow, showPlugins, showCatalogOrder, showCollections),
-                serversFocusRequester = hubServersRequester
-            )
-            SERVERS_PAGE -> MediaServersSettingsContent(
-                initialFocusRequester = serversRequester,
-                onOpenServer = { openPage(it) }
-            )
-            else -> MediaServerSettingsContent(
-                connectionId = page,
-                initialFocusRequester = serverRequester,
-                onOpenServer = { openPage(it) },
-                onBack = { openPage(SERVERS_PAGE) }
-            )
-        }
+    when (val page = serverPage) {
+        null -> ContentDiscoveryHub(
+            onNavigateToAddons = {
+                returnFocusRow = ADDONS_ROW
+                onNavigateToAddons()
+            },
+            onNavigateToPlugins = {
+                returnFocusRow = PLUGINS_ROW
+                onNavigateToPlugins()
+            },
+            onNavigateToCatalogOrder = {
+                returnFocusRow = CATALOG_ORDER_ROW
+                onNavigateToCatalogOrder()
+            },
+            onNavigateToCollections = {
+                returnFocusRow = COLLECTIONS_ROW
+                onNavigateToCollections()
+            },
+            onNavigateToServers = { serverPage = SERVERS_PAGE },
+            showPlugins = showPlugins,
+            showCatalogOrder = showCatalogOrder,
+            showCollections = showCollections,
+            initialFocusRequester = initialFocusRequester,
+            returnFocusRow = when (returnFocusRow) {
+                PLUGINS_ROW -> returnFocusRow.takeIf { showPlugins }
+                CATALOG_ORDER_ROW -> returnFocusRow.takeIf { showCatalogOrder }
+                COLLECTIONS_ROW -> returnFocusRow.takeIf { showCollections }
+                else -> null
+            } ?: ADDONS_ROW,
+            serversFocusRequester = hubServersRequester
+        )
+        SERVERS_PAGE -> MediaServersSettingsContent(
+            initialFocusRequester = serversRequester,
+            onOpenServer = { serverPage = it }
+        )
+        else -> MediaServerSettingsContent(
+            connectionId = page,
+            initialFocusRequester = serverRequester,
+            onOpenServer = { serverPage = it },
+            onBack = { serverPage = SERVERS_PAGE }
+        )
     }
 }
 
@@ -131,16 +115,19 @@ private fun ContentDiscoveryHub(
     onNavigateToCatalogOrder: () -> Unit,
     onNavigateToCollections: () -> Unit,
     onNavigateToServers: () -> Unit,
-    onNavigateToWatchParty: () -> Unit,
     showPlugins: Boolean,
     showCatalogOrder: Boolean,
     showCollections: Boolean,
     initialFocusRequester: FocusRequester?,
-    initialFocusRow: ContentDiscoveryRow,
+    returnFocusRow: String,
     serversFocusRequester: FocusRequester
 ) {
-    fun Modifier.initialFocus(row: ContentDiscoveryRow): Modifier =
-        if (initialFocusRequester != null && row == initialFocusRow) focusRequester(initialFocusRequester) else this
+    fun rowModifier(row: String): Modifier =
+        if (initialFocusRequester != null && returnFocusRow == row) {
+            Modifier.focusRequester(initialFocusRequester)
+        } else {
+            Modifier
+        }
 
     val hubScrollState = rememberScrollState()
     Box(modifier = Modifier.fillMaxSize()) {
@@ -148,7 +135,7 @@ private fun ContentDiscoveryHub(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(hubScrollState),
-            verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md)
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             SettingsDetailHeader(
                 title = stringResource(R.string.settings_content_discovery),
@@ -163,14 +150,14 @@ private fun ContentDiscoveryHub(
                     subtitle = stringResource(R.string.settings_content_discovery_addons_list_subtitle),
                     onClick = onNavigateToAddons,
                     leadingIcon = Icons.Default.Extension,
-                    modifier = Modifier.initialFocus(ContentDiscoveryRow.ADDONS)
+                    modifier = rowModifier(ADDONS_ROW)
                 )
                 SettingsActionRow(
                     title = stringResource(R.string.settings_media_servers),
                     subtitle = stringResource(R.string.settings_media_servers_subtitle),
                     onClick = onNavigateToServers,
                     leadingIcon = Icons.Default.Dns,
-                    modifier = Modifier.focusRequester(serversFocusRequester).initialFocus(ContentDiscoveryRow.SERVERS)
+                    modifier = Modifier.focusRequester(serversFocusRequester)
                 )
                 if (showPlugins) {
                     SettingsActionRow(
@@ -178,7 +165,7 @@ private fun ContentDiscoveryHub(
                         subtitle = stringResource(R.string.settings_content_discovery_plugins_subtitle),
                         onClick = onNavigateToPlugins,
                         leadingIcon = Icons.Default.Power,
-                        modifier = Modifier.initialFocus(ContentDiscoveryRow.PLUGINS)
+                        modifier = rowModifier(PLUGINS_ROW)
                     )
                 }
             }
@@ -193,7 +180,7 @@ private fun ContentDiscoveryHub(
                             subtitle = stringResource(R.string.addon_reorder_subtitle),
                             onClick = onNavigateToCatalogOrder,
                             leadingIcon = Icons.Default.Reorder,
-                            modifier = Modifier.initialFocus(ContentDiscoveryRow.CATALOG_ORDER)
+                            modifier = rowModifier(CATALOG_ORDER_ROW)
                         )
                     }
                     if (showCollections) {
@@ -202,39 +189,18 @@ private fun ContentDiscoveryHub(
                             subtitle = stringResource(R.string.collections_card_subtitle),
                             onClick = onNavigateToCollections,
                             leadingIcon = Icons.Default.FolderOpen,
-                            modifier = Modifier.initialFocus(ContentDiscoveryRow.COLLECTIONS)
+                            modifier = rowModifier(COLLECTIONS_ROW)
                         )
                     }
                 }
-            }
-            SettingsGroupCard(modifier = Modifier.fillMaxWidth()) {
-                SettingsActionRow(
-                    title = stringResource(R.string.party_title),
-                    subtitle = stringResource(R.string.party_settings_row_subtitle),
-                    onClick = onNavigateToWatchParty,
-                    leadingIcon = Icons.Default.Groups,
-                    modifier = Modifier.initialFocus(ContentDiscoveryRow.WATCH_PARTY)
-                )
             }
         }
         SettingsVerticalScrollIndicators(state = hubScrollState)
     }
 }
 
-internal enum class ContentDiscoveryRow { ADDONS, SERVERS, PLUGINS, CATALOG_ORDER, COLLECTIONS, WATCH_PARTY }
-
-/** The row that takes focus when the page comes back: the one the user last opened, if it is still shown. */
-internal fun contentDiscoveryFocusRow(
-    lastOpened: ContentDiscoveryRow,
-    showPlugins: Boolean,
-    showCatalogOrder: Boolean = true,
-    showCollections: Boolean = true
-): ContentDiscoveryRow = when {
-    lastOpened == ContentDiscoveryRow.PLUGINS && !showPlugins -> ContentDiscoveryRow.ADDONS
-    lastOpened == ContentDiscoveryRow.CATALOG_ORDER && !showCatalogOrder -> ContentDiscoveryRow.ADDONS
-    lastOpened == ContentDiscoveryRow.COLLECTIONS && !showCollections -> ContentDiscoveryRow.ADDONS
-    else -> lastOpened
-}
-
 private const val SERVERS_PAGE = "servers"
-private const val FOCUS_ATTEMPTS = 10
+private const val ADDONS_ROW = "addons"
+private const val PLUGINS_ROW = "plugins"
+private const val CATALOG_ORDER_ROW = "catalog_order"
+private const val COLLECTIONS_ROW = "collections"

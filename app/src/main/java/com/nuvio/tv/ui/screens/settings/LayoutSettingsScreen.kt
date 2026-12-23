@@ -32,10 +32,6 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nuvio.tv.R
 import com.nuvio.tv.ui.screens.addon.QrCodeOverlay
-import androidx.compose.foundation.focusable
-import androidx.compose.foundation.layout.size
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.runtime.withFrameNanos
 
 @Composable
 fun LayoutSettingsScreen(
@@ -52,8 +48,6 @@ fun LayoutSettingsScreen(
     }
 }
 
-private const val LAYOUT_ENTRY_FOCUS_FRAMES = 10
-
 @Composable
 fun LayoutSettingsContent(
     viewModel: LayoutSettingsViewModel = hiltViewModel(),
@@ -64,10 +58,10 @@ fun LayoutSettingsContent(
     val streamBadgeUiState by viewModel.streamBadgeUiState.collectAsStateWithLifecycle()
     val customPosterQrState by viewModel.customPosterQrState.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    val focusedPosterHasOptions = uiState.focusedPosterHasOptions()
-    val sections = remember(essentialMode, focusedPosterHasOptions) {
-        visibleLayoutSections(essentialMode = essentialMode, focusedPosterHasOptions = focusedPosterHasOptions)
-    }
+    val sections = visibleLayoutSections(
+        essentialMode = essentialMode,
+        focusedPosterHasOptions = uiState.focusedPosterHasOptions()
+    )
     var expandedSections by rememberSaveable(essentialMode) {
         mutableStateOf(if (essentialMode) listOf(LayoutSection.HOME_LAYOUT.name) else emptyList())
     }
@@ -76,7 +70,7 @@ fun LayoutSettingsContent(
 
     LaunchedEffect(streamBadgeUiState.serverError) {
         val error = streamBadgeUiState.serverError ?: return@LaunchedEffect
-        com.nuvio.tv.ui.components.ArcNotice.makeText(context, error, Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, error, Toast.LENGTH_SHORT).show()
     }
 
     Column(
@@ -97,37 +91,13 @@ fun LayoutSettingsContent(
         ) {
             SettingsGroupCard(modifier = Modifier.fillMaxSize()) {
                 val listState = rememberLazyListState()
-                val jumpTarget = LocalSettingsJump.current?.target?.entry?.layout
-                LaunchedEffect(jumpTarget) {
-                    if (jumpTarget != null && jumpTarget.name !in expandedSections) expandedSections = expandedSections + jumpTarget.name
-                }
-                // The section list and Home rows depend on the saved layout, so they wait for it; until then a
-                // holder keeps the entry focus and hands it to the first section.
-                var entryPending by remember { mutableStateOf(false) }
-                LaunchedEffect(uiState.structureLoaded) {
-                    if (!uiState.structureLoaded || !entryPending) return@LaunchedEffect
-                    entryPending = false
-                    repeat(LAYOUT_ENTRY_FOCUS_FRAMES) {
-                        withFrameNanos { }
-                        if (runCatching { initialFocusRequester?.requestFocus() == true }.getOrDefault(false)) return@LaunchedEffect
-                    }
-                }
-                if (uiState.structureLoaded) {
-                    SettingsJumpScroll(listState, SettingsCategory.LAYOUT, sections.indexOf(jumpTarget))
-                }
                 Box(modifier = Modifier.fillMaxSize()) {
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(bottom = 18.dp),
-                        verticalArrangement = Arrangement.spacedBy(if (isV2Settings()) 4.dp else NuvioTheme.spacing.md)
+                        verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md)
                     ) {
-                        if (!uiState.structureLoaded) {
-                            if (initialFocusRequester != null) item(key = "layout_loading") {
-                                SettingsEntryHolder(initialFocusRequester) { entryPending = it }
-                            }
-                            return@LazyColumn
-                        }
                         items(items = sections, key = { it.name }) { section ->
                             val expanded = section.name in expandedSections
                             SettingsCollapsibleSection(
@@ -205,7 +175,6 @@ private fun LayoutSectionContent(
         LayoutSection.HOME_LAYOUT -> LayoutHomeLayoutSection(uiState, onEvent)
         LayoutSection.HOME_CONTENT -> LayoutHomeContentSection(uiState, onEvent)
         LayoutSection.SIDEBAR -> LayoutSidebarSection(uiState, onEvent)
-        LayoutSection.CALENDAR -> LayoutCalendarSection()
         LayoutSection.CONTINUE_WATCHING -> LayoutContinueWatchingSection(uiState, onEvent)
         LayoutSection.FOCUSED_POSTER -> LayoutFocusedPosterSection(uiState, onEvent)
         LayoutSection.POSTER_CARD -> LayoutPosterCardSection(uiState, onEvent)

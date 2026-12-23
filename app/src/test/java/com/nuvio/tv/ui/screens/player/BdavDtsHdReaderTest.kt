@@ -11,7 +11,6 @@ import androidx.media3.extractor.TrackOutput
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import androidx.media3.extractor.ts.TsPayloadReader
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -121,7 +120,7 @@ class BdavDtsHdReaderTest {
         val output = CapturingOutput()
         reader(output).pes(1_000_000, core(1024), end = true)
         val format = output.formats.single()
-        assertEquals(MimeTypes.AUDIO_DTS_HD, format.sampleMimeType)
+        assertEquals(MimeTypes.AUDIO_DTS, format.sampleMimeType)
         assertEquals(6, format.channelCount)
         assertEquals(48000, format.sampleRate)
         assertEquals("en", format.language) // Media3 normalizes ISO 639-2 codes.
@@ -181,25 +180,6 @@ class BdavDtsHdReaderTest {
         assertNotNull(factory.createPayloadReader(0x85, esInfo(0x85)))
         assertNotNull(factory.createPayloadReader(0x86, esInfo(0x86)))
         assertNotNull(factory.createPayloadReader(0x83, esInfo(0x83)))
-    }
-
-    @Test fun `a clip with lpcm as its only lossless sound is marked for mpv`() {
-        fun esInfo(streamType: Int) = TsPayloadReader.EsInfo(streamType, "eng", 0, null, ByteArray(0))
-        fun factory() = BdavTsPayloadReaderFactory.withDefaults(DefaultTsPayloadReaderFactory.FLAG_ENABLE_HDMV_DTS_AUDIO_STREAMS)
-
-        val lpcmAndAc3 = factory()
-        lpcmAndAc3.createPayloadReader(0x80, esInfo(0x80))
-        lpcmAndAc3.createPayloadReader(0x81, esInfo(0x81))
-        assertTrue(lpcmAndAc3.lpcmIsOnlyLossless)
-
-        val lpcmAndTrueHd = factory()
-        lpcmAndTrueHd.createPayloadReader(0x80, esInfo(0x80))
-        lpcmAndTrueHd.createPayloadReader(0x83, esInfo(0x83))
-        assertFalse(lpcmAndTrueHd.lpcmIsOnlyLossless)
-
-        val dtsHdOnly = factory()
-        dtsHdOnly.createPayloadReader(0x86, esInfo(0x86))
-        assertFalse(dtsHdOnly.lpcmIsOnlyLossless)
     }
 
     @Test fun `96 kHz 7_1 extension substream keeps core sample rate and picks up 8 channels`() {

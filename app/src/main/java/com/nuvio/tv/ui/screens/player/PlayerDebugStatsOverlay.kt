@@ -1,6 +1,7 @@
 package com.nuvio.tv.ui.screens.player
 
 import android.content.Context
+import android.net.TrafficStats
 import android.os.Build
 import android.os.Debug
 import android.os.PowerManager
@@ -16,7 +17,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -35,7 +35,6 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -43,6 +42,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.tv.material3.LocalTextStyle
 import androidx.tv.material3.Text
+import com.nuvio.tv.core.network.StreamSpeedTester
 import com.nuvio.tv.core.player.streamFallbackMessages
 import com.nuvio.tv.core.usenet.UsenetLiveStats
 import com.nuvio.tv.core.usenet.UsenetProviderLive
@@ -54,8 +54,6 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.net.URI
 import java.util.Locale
-import com.nuvio.tv.ui.v2.components.arcSurface
-import com.nuvio.tv.ui.v2.components.SurfaceKind
 
 internal enum class DebugStatSeverity {
     NORMAL,
@@ -84,12 +82,9 @@ internal data class PlayerSnapshot(
     val videoBitrate: Int,
     val audioBitrate: Int,
     val durationMs: Long,
-    val droppedFrames: Int?,
+    val droppedFrames: Int,
     val fileSizeBytes: Long?,
-    val skippedFrames: Int? = null,
-    val allocatorBytes: Long? = null,
-    val tunnelled: Boolean = false,
-    val transfer: PlaybackTransferRate? = null,
+    val nativeMemoryBytes: Long? = null,
     val playWhenReady: Boolean = false,
     val buffering: Boolean = false,
     val ready: Boolean = false,
@@ -104,8 +99,11 @@ internal fun PlayerDebugStatsOverlay(
 ) {
     val context = LocalContext.current
     val sampler = remember { DebugStatsSampler(context) }
+    val labelMeasurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val labelStyle = LocalTextStyle.current.merge(LabelStyle)
     var stats by remember { mutableStateOf(emptyList<DebugStat>()) }
-    val transferSampler = remember { PlaybackTransferRateSampler() }
+    var probedFileSize by remember { mutableStateOf<Long?>(null) }
 
     LaunchedEffect(Unit) {
         // Hold off until playback is running so the first samples are not startup noise, but give up
@@ -117,23 +115,28 @@ internal fun PlayerDebugStatsOverlay(
         }
         delay(2000L)
 
+        // Only some addons send videoSize, so ask the server once when nothing upstream knew it.
+        if (viewModel.getCurrentFileSizeBytes() == null) {
+            val url = viewModel.getCurrentStreamUrl()
+            if (url.isNotBlank()) {
+                probedFileSize = StreamSpeedTester
+                    .getStreamContentLength(url, viewModel.getCurrentHeaders())
+                    .takeIf { it > 0L }
+            }
+        }
+
         while (true) {
             // Player fields must be read on this thread; everything else blocks, so it goes to IO.
             val player = viewModel.exoPlayer
             val snapshot = player?.let {
-                val presentation = viewModel.sampleVideoPresentation()
-                val transfer = viewModel.sampleTransferSnapshot()
                 PlayerSnapshot(
                     aheadMs = (it.bufferedPosition - it.currentPosition).coerceAtLeast(0L),
                     videoBitrate = runCatching { it.videoFormat?.bitrate }.getOrNull() ?: -1,
                     audioBitrate = runCatching { it.audioFormat?.bitrate }.getOrNull() ?: -1,
                     durationMs = runCatching { it.duration }.getOrNull() ?: -1L,
-                    droppedFrames = viewModel.sampleDroppedFrames(presentation).count,
-                    skippedFrames = viewModel.sampleSkippedFrames(presentation)?.count,
-                    tunnelled = presentation.isTunnelled,
-                    fileSizeBytes = transfer.contentLength,
-                    allocatorBytes = viewModel.getPlayerSampleAllocatorBytes(),
-                    transfer = transferSampler.sample(transfer),
+                    droppedFrames = runCatching { it.videoDecoderCounters?.droppedBufferCount }.getOrNull() ?: 0,
+                    fileSizeBytes = viewModel.getCurrentFileSizeBytes() ?: probedFileSize,
+                    nativeMemoryBytes = viewModel.getPlayerNativeMemoryBytes(),
                     playWhenReady = it.playWhenReady,
                     buffering = it.playbackState == Player.STATE_BUFFERING,
                     ready = it.playbackState == Player.STATE_READY,
@@ -151,17 +154,44 @@ internal fun PlayerDebugStatsOverlay(
 
     Column(
         modifier = modifier
-            .widthIn(max = 440.dp)
             .clip(RoundedCornerShape(8.dp))
-            .then(Modifier.arcSurface(SurfaceKind.PLAIN, RoundedCornerShape(8.dp), Color(0x99000000)))
+            .background(Color(0x99000000))
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
-        stats.forEach { DebugStatRow(it) }
+        var index = 0
+        while (index < stats.size) {
+            if (stats[index].inSection) {
+                val section = stats.drop(index).takeWhile { it.inSection }
+                val labelWidth = with(density) {
+                    section.maxOf { labelMeasurer.measure(it.label, labelStyle).size.width }.toDp()
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    SectionDivider(labelWidth)
+                    section.forEach { DebugStatRow(it) }
+                    SectionDivider(labelWidth)
+                }
+                index += section.size
+            } else {
+                DebugStatRow(stats[index])
+                index++
+            }
+        }
     }
 }
 
 private val LabelStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+
+@Composable
+private fun SectionDivider(width: Dp) {
+    Box(
+        modifier = Modifier
+            .padding(vertical = 2.dp)
+            .width(width)
+            .height(1.dp)
+            .background(Color(0x33FFFFFF))
+    )
+}
 
 @Composable
 private fun DebugStatRow(stat: DebugStat) {
@@ -185,9 +215,7 @@ private fun DebugStatRow(stat: DebugStat) {
             fontFamily = FontFamily.Monospace,
             fontSize = 11.sp,
             fontWeight = fontWeight,
-            color = color,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis
+            color = color
         )
     }
 }
@@ -205,12 +233,17 @@ private class DebugStatsSampler(context: Context) {
     private var lastCpuTicks = -1L
     private var lastMajorFaults = -1L
     private var lastProcAtMs = 0L
+    private var lastRxBytes = -1L
+    private var lastRxAtMs = 0L
     private var bufferTotal = 0.0
     private var bufferSamples = 0
+    private var networkTotal = 0.0
+    private var networkSamples = 0
     private var cpuTotal = 0.0
     private var cpuSamples = 0
     private var faultTotal = 0.0
     private var faultSamples = 0
+    private var headroomMisses = 0
     private var usenetUrl: String? = null
     private val providerBytes = mutableMapOf<Int, Long>()
     private val providerActiveAtMs = mutableMapOf<Int, Long>()
@@ -241,7 +274,7 @@ private class DebugStatsSampler(context: Context) {
         add(bufferStat(snapshot))
         stalledStat(snapshot, live)?.let(::add)
         add(bitrateStat(snapshot))
-        add(networkStat(snapshot))
+        add(networkStat())
         if (live != null) addAll(usenetStats(live, now))
         live?.let {
             lastMissing = it.missing
@@ -290,15 +323,39 @@ private class DebugStatsSampler(context: Context) {
         )
     }.getOrNull()
 
-    // These are separate accounting scopes; the allocator is not a process-native total.
+    // Performance mode puts the player buffers in native memory, so the java heap alone hides them.
     private fun memoryStat(snapshot: PlayerSnapshot?): DebugStat {
         val runtime = Runtime.getRuntime()
         val usedMb = (runtime.totalMemory() - runtime.freeMemory()) / MB
         val maxMb = runtime.maxMemory() / MB
-        val nativeMb = runCatching { Debug.getNativeHeapAllocatedSize() / MB }.getOrNull()
-        val allocator = snapshot?.allocatorBytes?.let { " · sample allocator ${it / MB} MB" }.orEmpty()
-        val native = nativeMb?.let { " · native heap $it MB" }.orEmpty()
-        return DebugStat("memory", "Java heap $usedMb/$maxMb MB$native$allocator")
+        val playerNativeBytes = snapshot?.nativeMemoryBytes
+        val nativeMb = if (playerNativeBytes != null && playerNativeBytes >= 0L) {
+            playerNativeBytes / MB
+        } else {
+            runCatching { Debug.getNativeHeapAllocatedSize() / MB }.getOrDefault(-1L)
+        }
+        val targetBufferMb = NuvioExoPlayerPerformanceHelper.calculatedMemoryUsageMb
+        val nativeText = when {
+            nativeMb < 0L -> ""
+            targetBufferMb > 0 -> "   native $nativeMb / $targetBufferMb MB"
+            else -> "   native $nativeMb MB"
+        }
+        val safeLimitMb = NuvioExoPlayerPerformanceHelper.getSafeNativeMemoryLimitMb(appContext)
+        val warningLimitMb = NuvioExoPlayerPerformanceHelper.getWarningNativeMemoryLimitMb(appContext)
+
+        val severity = when {
+            nativeMb > 0L && nativeMb > warningLimitMb -> DebugStatSeverity.DANGER
+            nativeMb > 0L && nativeMb > safeLimitMb -> DebugStatSeverity.WARNING
+            maxMb > 0L && usedMb.toDouble() / maxMb >= 0.90 -> DebugStatSeverity.DANGER
+            maxMb > 0L && usedMb.toDouble() / maxMb >= 0.80 -> DebugStatSeverity.WARNING
+            else -> DebugStatSeverity.NORMAL
+        }
+
+        return DebugStat(
+            label = "memory",
+            value = "$usedMb / $maxMb MB$nativeText",
+            severity = severity
+        )
     }
 
     private fun bufferStat(snapshot: PlayerSnapshot?): DebugStat {
@@ -334,11 +391,27 @@ private class DebugStatsSampler(context: Context) {
         return DebugStat("bitrate", String.format(Locale.US, "%.1f Mbps tracks", totalMbps))
     }
 
-    private fun networkStat(snapshot: PlayerSnapshot?): DebugStat {
-        val transfer = snapshot?.transfer ?: return DebugStat("network", "Unavailable")
-        if (!transfer.sample.coverage.available) return DebugStat("network", "Unavailable · route not instrumented")
-        val bps = transfer.currentBps ?: return DebugStat("network", "Sampling · ${transfer.sample.coverage.label}")
-        return DebugStat("network", String.format(Locale.US, "%.1f Mbps · %s", bps / 1_000_000.0, transfer.sample.coverage.label))
+    private fun networkStat(): DebugStat {
+        val rx = runCatching { TrafficStats.getUidRxBytes(Process.myUid()) }.getOrDefault(-1L)
+        if (rx < 0L) return DebugStat("network", UNAVAILABLE)
+        val now = System.currentTimeMillis()
+        val previousRx = lastRxBytes
+        val previousAt = lastRxAtMs
+        lastRxBytes = rx
+        lastRxAtMs = now
+        if (previousRx < 0L || now <= previousAt) return DebugStat("network", "...")
+        val mbps = (rx - previousRx).toDouble() / ((now - previousAt) / 1000.0) * 8.0 / 1_000_000.0
+        networkTotal += mbps
+        networkSamples++
+        return DebugStat(
+            label = "network",
+            value = String.format(
+                Locale.US,
+                "%.1f Mbps   avg %.1f",
+                mbps,
+                networkTotal / networkSamples
+            )
+        )
     }
 
     private fun usenetLive(streamUrl: String?): UsenetLiveStats? {
@@ -372,18 +445,18 @@ private class DebugStatsSampler(context: Context) {
         return listOfNotNull(
             providerStat(live, asked, now),
             engineMemoryStat(),
-            DebugStat("articles", articles, articlesSeverity),
+            DebugStat("articles", articles, articlesSeverity, inSection = true),
             ttfb?.let {
                 DebugStat("ttfb", String.format(Locale.US, "%.0f ms", it),
-                    if (it >= SLOW_TTFB_MS) DebugStatSeverity.WARNING else DebugStatSeverity.NORMAL)
+                    if (it >= SLOW_TTFB_MS) DebugStatSeverity.WARNING else DebugStatSeverity.NORMAL, inSection = true)
             },
             errorStat(live)
         )
     }
 
     private fun engineMemoryStat(): DebugStat? {
-        val memory = UsenetSidecar.peek()?.hudMemory() ?: return null
-        return DebugStat("u.memory", "${memory.rssMiB} MB   target ${memory.targetMiB} MB (${memory.profile})")
+        val memory = UsenetSidecar.peek()?.engineMemory() ?: return null
+        return DebugStat("u.memory", "${memory.rssMiB} MB   target ${memory.targetMiB} MB (${memory.profile})", inSection = true)
     }
 
     private fun providerStat(live: UsenetLiveStats, asked: List<UsenetProviderLive>, now: Long): DebugStat? {
@@ -410,11 +483,11 @@ private class DebugStatsSampler(context: Context) {
         val text = StringBuilder()
         val highlights = mutableListOf<IntRange>()
         parts.forEachIndexed { index, (name, completion, active) ->
-            if (index > 0) text.append(" · ")
+            if (index > 0) text.append("  •  ")
             if (active) highlights.add(text.length until text.length + name.length)
             text.append(name).append(completion)
         }
-        return DebugStat("provider", text.toString(), highlights = highlights)
+        return DebugStat("provider", text.toString(), inSection = true, highlights = highlights)
     }
 
     private fun errorStat(live: UsenetLiveStats): DebugStat? {
@@ -431,8 +504,8 @@ private class DebugStatsSampler(context: Context) {
             who,
             live.failure?.let { failureReasons[it] ?: it }
         )
-        return DebugStat("nntp err", parts.joinToString(" · "),
-            if (live.failure != null) DebugStatSeverity.DANGER else DebugStatSeverity.WARNING)
+        return DebugStat("nntp err", parts.joinToString("  ·  "),
+            if (live.failure != null) DebugStatSeverity.DANGER else DebugStatSeverity.WARNING, inSection = true)
     }
 
     private fun providerName(server: String): String =
@@ -475,17 +548,14 @@ private class DebugStatsSampler(context: Context) {
             else -> "waiting for data"
         }
         if (seeking && live?.failure == null && seconds < SEEK_STALL_SECONDS) {
-            return DebugStat("seeking", String.format(Locale.US, "%.0fs · %s", seconds, reason), DebugStatSeverity.WARNING)
+            return DebugStat("seeking", String.format(Locale.US, "%.0fs  ·  %s", seconds, reason), DebugStatSeverity.WARNING)
         }
-        return DebugStat("stalled", String.format(Locale.US, "%.0fs · %s", seconds, reason), DebugStatSeverity.DANGER)
+        return DebugStat("stalled", String.format(Locale.US, "%.0fs  ·  %s", seconds, reason), DebugStatSeverity.DANGER)
     }
 
     private fun droppedStat(snapshot: PlayerSnapshot?): DebugStat {
-        val dropped = snapshot?.droppedFrames ?: return DebugStat("dropped", UNAVAILABLE)
-        val scope = if (snapshot.tunnelled) "renderer source only (tunnelled)" else "buffers · current renderer"
-        val skipped = snapshot.skippedFrames?.takeUnless { snapshot.tunnelled }
-        val skippedText = skipped?.let { " · skipped $it" }.orEmpty()
-        return DebugStat("dropped", "$dropped$skippedText · $scope", warn = dropped > 0 || (skipped ?: 0) > 0)
+        val dropped = snapshot?.droppedFrames ?: 0
+        return DebugStat("dropped", "$dropped frames", warn = dropped > 0)
     }
 
     // Headroom is normalised so 1.00 is the throttling point; the status line only matters once it trips.
@@ -494,7 +564,12 @@ private class DebugStatsSampler(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             return listOf(DebugStat("thermal", UNAVAILABLE))
         }
-        val headroom = com.nuvio.tv.core.performance.ThermalHeadroom.read(pm, 0)
+        val headroom = if (headroomMisses >= MAX_HEADROOM_MISSES) {
+            Float.NaN
+        } else {
+            runCatching { pm.getThermalHeadroom(0) }.getOrDefault(Float.NaN)
+        }
+        headroomMisses = if (headroom.isNaN()) headroomMisses + 1 else 0
         val status = runCatching { pm.currentThermalStatus }.getOrDefault(PowerManager.THERMAL_STATUS_NONE)
         val headroomStat = DebugStat(
             label = "thermal",
@@ -519,6 +594,7 @@ private class DebugStatsSampler(context: Context) {
 
     private companion object {
         const val MB = 1024L * 1024L
+        const val MAX_HEADROOM_MISSES = 3
         const val SLOW_TTFB_MS = 300.0
         const val ACTIVE_PROVIDER_HOLD_MS = 3_000L
         const val SEEK_SLACK_MS = 2_000L

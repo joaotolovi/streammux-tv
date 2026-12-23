@@ -7,7 +7,6 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -37,8 +36,6 @@ data class SourceChipItem(
     val status: SourceChipStatus
 )
 
-private val SourceChipLoadingIndicatorSize = 12.dp
-
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun SourceStatusFilterChip(
@@ -51,22 +48,7 @@ fun SourceStatusFilterChip(
     modifier: Modifier = Modifier
 ) {
     var isFocused by remember { mutableStateOf(false) }
-    if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) {
-        com.nuvio.tv.ui.v2.components.NuvioFilterPill(
-            onClick = { if (isSelectable) onClick() }, selected = isSelected,
-            modifier = modifier.onFocusChanged {
-                if (it.isFocused && !isSelected && isSelectable) onFocusSelect?.invoke()
-            }
-        ) {
-            val onPill = com.nuvio.tv.ui.v2.components.LocalFilterPillOnPill.current
-            if (status == SourceChipStatus.LOADING) LoadingIndicator(
-                Modifier.size(SourceChipLoadingIndicatorSize), color = if (onPill) com.nuvio.tv.ui.v2.appearance.PureBlackLook.PillText else NuvioTheme.colors.TextSecondary)
-            Text(name, style = MaterialTheme.typography.labelLarge,
-                color = if (onPill) com.nuvio.tv.ui.v2.appearance.PureBlackLook.PillText else if (status == SourceChipStatus.ERROR) NuvioTheme.colors.Error else NuvioTheme.colors.TextPrimary)
-        }
-        return
-    }
-    val isError = status == SourceChipStatus.ERROR
+    val isError = status == SourceChipStatus.ERROR && !com.nuvio.tv.BuildConfig.STREAMMUX
     val isLoading = status == SourceChipStatus.LOADING
     val shouldUseNormalColors = !isError
     val shakeOffsetPx = remember { Animatable(0f) }
@@ -100,7 +82,6 @@ fun SourceStatusFilterChip(
         else -> NuvioTheme.colors.TextSecondary
     }
 
-    val cutRing = com.nuvio.tv.ui.v2.components.ObsidianGlass.originalCutRing()
     FilterChip(
         selected = isSelected,
         onClick = { if (isSelectable) onClick() },
@@ -115,8 +96,7 @@ fun SourceStatusFilterChip(
                 if (nowFocused && !isSelected && isSelectable) {
                     onFocusSelect?.invoke()
                 }
-            }
-            .then(if (cutRing && !isError) with(com.nuvio.tv.ui.v2.components.ObsidianGlass) { Modifier.originalButtonRing(RoundedCornerShape(20.dp)) } else Modifier),
+            },
         colors = FilterChipDefaults.colors(
             containerColor = if (shouldUseNormalColors) NuvioTheme.colors.BackgroundCard else NuvioTheme.colors.Error.copy(alpha = 0.05f),
             focusedContainerColor = if (shouldUseNormalColors) NuvioTheme.colors.Secondary else NuvioTheme.colors.Error.copy(alpha = 0.08f),
@@ -132,7 +112,7 @@ fun SourceStatusFilterChip(
                 border = BorderStroke(NuvioTheme.spacing.hairline, if (isError) NuvioTheme.colors.Error.copy(alpha = 0.7f) else NuvioTheme.colors.Border),
                 shape = RoundedCornerShape(20.dp)
             ),
-            focusedBorder = if (cutRing && !isError) Border.None else Border(
+            focusedBorder = Border(
                 border = if (isError) {
                     BorderStroke(NuvioTheme.spacing.xxs, NuvioTheme.colors.Error.copy(alpha = 0.8f))
                 } else {
@@ -144,7 +124,7 @@ fun SourceStatusFilterChip(
                 border = BorderStroke(NuvioTheme.spacing.hairline, if (isError) NuvioTheme.colors.Error.copy(alpha = 0.75f) else NuvioTheme.colors.Primary),
                 shape = RoundedCornerShape(20.dp)
             ),
-            focusedSelectedBorder = if (cutRing && !isError) Border.None else Border(
+            focusedSelectedBorder = Border(
                 border = if (isError) {
                     BorderStroke(NuvioTheme.spacing.xxs, NuvioTheme.colors.Error.copy(alpha = 0.8f))
                 } else {

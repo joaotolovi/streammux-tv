@@ -5,19 +5,11 @@ import android.content.Context
 import android.os.SystemClock
 import android.util.Log
 import com.nuvio.engine.NuvioEngine
-import com.nuvio.engine.NuvioEngineStats
 import com.nuvio.engine.NuvioEventType
 import com.nuvio.engine.NuvioStream
-import com.nuvio.engine.NuvioStreamStats
-import com.nuvio.tv.core.report.PlaybackRecorder
-import com.nuvio.tv.core.report.RecorderEvent
-import com.nuvio.tv.data.repository.TorrentStateLineGate
-import com.nuvio.tv.data.repository.torrentStateGateKey
-import com.nuvio.tv.data.repository.torrentStateLine
 import com.nuvio.tv.R
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
-import java.io.IOException
 import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -39,7 +31,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 
 @Singleton
 class TorrentService @Inject constructor(
@@ -50,18 +41,6 @@ class TorrentService @Inject constructor(
         private const val TAG = "TorrentService"
         private const val SAMPLE_INTERVAL_MS = 1_000L
         private const val STATS_INTERVAL_MS = 250L
-        private val UnreportedEngineStats = NuvioEngineStats()
-        private const val ERROR_FILES_WAIT_MS = 2_000L
-
-        @Volatile
-        private var reportedEngine: NuvioEngine? = null
-
-        /** The engine's piece memory, used and capacity in bytes, or null while no engine runs or it has not reported. */
-        fun memoryCacheForReport(): Pair<Long, Long>? {
-            val stats = reportedEngine?.stats?.value ?: return null
-            if (stats == UnreportedEngineStats) return null
-            return stats.memoryCacheUsedBytes to stats.memoryCacheCapacityBytes
-        }
     }
 
     private data class EngineConfigurationKey(
@@ -101,26 +80,16 @@ class TorrentService @Inject constructor(
     private var currentStreamId: String? = null
     @Volatile
     private var engine: NuvioEngine? = null
-    @Volatile
-    private var lastRouteStats: NuvioStreamStats? = null
-    private val errorStateGate = TorrentStateLineGate()
     private var engineConfigurationKey: EngineConfigurationKey? = null
-    private var engineCacheSize: TorrentCacheSize? = null
-    private var engineDiskCacheBytes: Long? = null
-    @Volatile
-    private var fileErrorSinceEngineStart = false
     private val knownTorrentIds = mutableSetOf<String>()
 
     suspend fun startStream(
         infoHash: String,
         fileIdx: Int?,
         filename: String? = null,
-        trackers: List<String> = emptyList(),
-        freshTorrent: Boolean = false,
-        season: Int? = null,
-        episode: Int? = null
+        trackers: List<String> = emptyList()
     ): String = withContext(Dispatchers.IO) {
-        startMutex.withLock { startStreamLocked(infoHash, fileIdx, filename, trackers, freshTorrent, season, episode) }
+        startMutex.withLock { startStreamLocked(infoHash, fileIdx, filename, trackers) }
     }
 
     suspend fun clearCache(): TorrentCacheClearResult = withContext(Dispatchers.IO) {
@@ -160,24 +129,19 @@ class TorrentService @Inject constructor(
         infoHash: String,
         fileIdx: Int?,
         filename: String?,
-        trackers: List<String>,
-        freshTorrent: Boolean,
-        season: Int?,
-        episode: Int?
+        trackers: List<String>
     ): String {
         val startedAtMs = SystemClock.elapsedRealtime()
         val phase = AtomicReference("stop_previous")
         Log.i(
             TorrentDiagnosticTag,
-            "start phase=accepted hash=${diagnosticId(infoHash)} shape=${infoHashShape(infoHash)} " +
-                "fileIndex=${fileIdx ?: -1} " +
+            "start phase=accepted hash=${diagnosticId(infoHash)} fileIndex=${fileIdx ?: -1} " +
                 "filenameHint=${!filename.isNullOrBlank()} requestTrackers=${trackers.size}"
         )
         stopStreamNow(shutdownEngine = false)
         val generation = beginStreamGeneration()
 
         var activeEngine: NuvioEngine? = null
-        var addedTorrentId: String? = null
         var preparedStream: NuvioStream? = null
         var attached = false
         var startupStatsJob: Job? = null
@@ -192,66 +156,27 @@ class TorrentService @Inject constructor(
 
             phase.set("add_magnet")
             val canonicalHash = canonicalInfoHash(infoHash)
-            if (freshTorrent && knownTorrentIds.remove(canonicalHash)) {
-                removeTorrentQuietly(resolvedEngine, canonicalHash)
-                ensureCurrentGeneration(generation)
-            }
             val reusedTorrent = canonicalHash in knownTorrentIds
             val torrentId = if (reusedTorrent) {
                 canonicalHash
             } else {
                 resolvedEngine.addMagnet(magnetUri).also { knownTorrentIds += it }
             }
-            addedTorrentId = torrentId
             ensureCurrentGeneration(generation)
             logPhase(startedAtMs, phase.get(), "torrent=${diagnosticId(torrentId)} cached=$reusedTorrent")
 
             phase.set("prepare_stream")
-            val pickedStream = resolvedEngine.prepareStream(
+            val stream = resolvedEngine.prepareStream(
                 torrentId = torrentId,
                 fileIndex = fileIdx,
                 filenameHint = filename
             )
-            preparedStream = pickedStream
+            preparedStream = stream
             logPhase(
                 startedAtMs,
                 phase.get(),
-                "stream=${diagnosticId(pickedStream.id)} selectedFile=${pickedStream.fileIndex} " +
-                    "fileBytes=${pickedStream.fileSize}"
+                "stream=${diagnosticId(stream.id)} selectedFile=${stream.fileIndex} fileBytes=${stream.fileSize}"
             )
-            val stream = when (val check = checkPickedFile(resolvedEngine, torrentId, pickedStream, filename, season, episode)) {
-                TorrentFileCheck.Keep -> pickedStream
-                is TorrentFileCheck.Switch -> {
-                    Log.w(
-                        TorrentDiagnosticTag,
-                        "start phase=prepare_stream not a video file=${pickedStream.fileIndex} " +
-                            "using file=${check.fileIndex}"
-                    )
-                    stopPreparedStream(resolvedEngine, pickedStream.id)
-                    preparedStream = null
-                    resolvedEngine.prepareStream(torrentId = torrentId, fileIndex = check.fileIndex, filenameHint = null)
-                        .also { preparedStream = it }
-                }
-                is TorrentFileCheck.NoVideo -> {
-                    Log.w(
-                        TorrentDiagnosticTag,
-                        "start phase=prepare_stream no video file selected=${pickedStream.fileIndex} " +
-                            "name=${diagnosticMessage(check.path.substringAfterLast('/'))}"
-                    )
-                    throw IOException(torrentNoVideoMessage(check.path))
-                }
-            }
-            ensureCurrentGeneration(generation)
-            if (engineCacheSize != TorrentCacheSize.MEMORY_ONLY) resolvedEngine.stats.value.let { stats ->
-                requireRoomToStart(
-                    stream.fileSize,
-                    startRoomFreeableCacheBytes(
-                        statsReported = stats != UnreportedEngineStats,
-                        usedBytes = stats.diskCacheUsedBytes,
-                        protectedBytes = stats.diskCacheProtectedBytes
-                    )
-                )
-            }
             currentCoroutineContext().ensureActive()
 
             phase.set("attach_route")
@@ -296,14 +221,7 @@ class TorrentService @Inject constructor(
                     "error=${diagnosticMessage(error.message)}",
                 error
             )
-            if (isTorrentFileErrorMessage(error.message) && activeEngine === engine) fileErrorSinceEngineStart = true
             val terminalState = TorrentState.Error(error.message ?: unknownErrorMessage())
-            noteErrorState(
-                activeEngine,
-                addedTorrentId,
-                preparedStream?.fileIndex ?: fileIdx,
-                gateKey = torrentStateGateKey(addedTorrentId, infoHash)
-            )
             withContext(NonCancellable) {
                 cleanupFailedStart(generation, activeEngine, preparedStream, attached, terminalState)
             }
@@ -395,48 +313,6 @@ class TorrentService @Inject constructor(
         }
     }
 
-    private suspend fun removeTorrentQuietly(activeEngine: NuvioEngine, torrentId: String) {
-        try {
-            activeEngine.removeTorrent(torrentId)
-            Log.i(TorrentDiagnosticTag, "start phase=remove_torrent torrent=${diagnosticId(torrentId)}")
-        } catch (cancellation: CancellationException) {
-            throw cancellation
-        } catch (error: Exception) {
-            Log.w(TAG, "Error removing torrent before adding it again", error)
-        }
-    }
-
-    private suspend fun checkPickedFile(
-        activeEngine: NuvioEngine,
-        torrentId: String,
-        stream: NuvioStream,
-        filenameHint: String?,
-        season: Int?,
-        episode: Int?
-    ): TorrentFileCheck {
-        val files = try {
-            withTimeoutOrNull(ERROR_FILES_WAIT_MS) { activeEngine.files(torrentId) }
-        } catch (cancellation: CancellationException) {
-            throw cancellation
-        } catch (error: Exception) {
-            Log.w(TAG, "Could not list the torrent's files", error)
-            null
-        } ?: return TorrentFileCheck.Keep
-        return checkTorrentFile(files, stream.fileIndex, filenameHint, season, episode)
-    }
-
-    private fun requireRoomToStart(fileBytes: Long, freeableCacheBytes: Long?) {
-        val folder = File(context.cacheDir, "nuvio-engine").takeIf(File::isDirectory) ?: context.cacheDir
-        val usableBytes = if (folder.totalSpace > 0L) folder.usableSpace else -1L
-        if (torrentStartHasRoom(fileBytes, usableBytes, freeableCacheBytes)) return
-        Log.w(
-            TorrentDiagnosticTag,
-            "start phase=prepare_stream no room fileBytes=$fileBytes usableBytes=$usableBytes " +
-                "freeableCacheBytes=$freeableCacheBytes"
-        )
-        throw IOException(TorrentNoRoomMessage)
-    }
-
     private suspend fun ensureEngine(): NuvioEngine {
         val settings = torrentSettings.settings.first()
         val configurationKey = EngineConfigurationKey(
@@ -444,16 +320,12 @@ class TorrentService @Inject constructor(
             torrentProfile = settings.torrentProfile,
             cacheSize = settings.cacheSize
         )
-        val cacheDirectory = File(context.cacheDir, "nuvio-engine")
-        engine?.takeIf { engineConfigurationKey == configurationKey }?.let { current ->
-            val reason = engineRestartReason(cacheDirectory.isDirectory, fileErrorSinceEngineStart)
-                ?: return current
-            Log.w(TorrentDiagnosticTag, "engine $reason, starting the engine again")
-        }
+        engine?.takeIf { engineConfigurationKey == configurationKey }?.let { return it }
 
         closeEngine(engine)
         currentCoroutineContext().ensureActive()
         val stateDirectory = File(context.noBackupFilesDir, "nuvio-engine/state")
+        val cacheDirectory = File(context.cacheDir, "nuvio-engine")
         check(stateDirectory.mkdirs() || stateDirectory.isDirectory) {
             "Could not create the Nuvio Engine state directory"
         }
@@ -461,42 +333,20 @@ class TorrentService @Inject constructor(
             "Could not create the Nuvio Engine cache directory"
         }
         migrateNestedPayloadDirectory(cacheDirectory)
-        val cacheSize = configurationKey.cacheSize.forBox(torrentMemoryOnlyAllowed(context))
-        val diskCacheBytes = diskCacheBytesFor(cacheSize, cacheDirectory)
         return NuvioEngine.create(
             buildTorrentEngineConfig(
                 stateDirectory = stateDirectory,
                 cacheDirectory = cacheDirectory,
                 uploadEnabled = configurationKey.uploadEnabled,
                 torrentProfile = configurationKey.torrentProfile,
-                cacheSize = cacheSize,
-                memoryStorageCapacityBytes = memoryStorageCapacityBytes(),
-                diskCacheCapacityBytes = diskCacheBytes
+                cacheSize = configurationKey.cacheSize,
+                memoryStorageCapacityBytes = memoryStorageCapacityBytes()
             )
         ).also { created ->
             engine = created
-            reportedEngine = created
             engineConfigurationKey = configurationKey
-            engineCacheSize = cacheSize
-            engineDiskCacheBytes = diskCacheBytes
-            fileErrorSinceEngineStart = false
             observeEngineEvents(created)
             Log.i(TAG, "Using Nuvio Engine ${NuvioEngine.version} (${NuvioEngine.protocolBackendVersion})")
-        }
-    }
-
-    private fun diskCacheBytesFor(cacheSize: TorrentCacheSize, cacheDirectory: File): Long {
-        val settingBytes = cacheSize.bytes
-        val usableBytes = runCatching { if (cacheDirectory.totalSpace > 0L) cacheDirectory.usableSpace else -1L }
-            .getOrDefault(-1L)
-        if (torrentCacheSettingFits(settingBytes, usableBytes)) return settingBytes
-        val heldBytes = runCatching { measureTorrentPayloadBytes(cacheDirectory) }.getOrDefault(0L)
-        return torrentDiskCacheBytes(settingBytes, usableBytes, heldBytes).also { capped ->
-            Log.i(
-                TorrentDiagnosticTag,
-                "engine cache limit ${capped shr 20} MB of ${settingBytes shr 20} MB " +
-                    "freeMb=${usableBytes shr 20} heldMb=${heldBytes shr 20}"
-            )
         }
     }
 
@@ -512,14 +362,11 @@ class TorrentService @Inject constructor(
 
     private suspend fun closeEngine(target: NuvioEngine?) {
         if (target == null) return
-        if (reportedEngine === target) reportedEngine = null
         if (engine === target) {
             engineEventsJob?.cancel()
             engineEventsJob = null
             engine = null
             engineConfigurationKey = null
-            engineCacheSize = null
-            engineDiskCacheBytes = null
             knownTorrentIds.clear()
         }
         withContext(NonCancellable) {
@@ -559,43 +406,38 @@ class TorrentService @Inject constructor(
                         "stream=${diagnosticId(event.streamId)} message=${diagnosticMessage(event.message)}"
                 )
                 if (engine !== activeEngine) return@collect
-                val failedTorrentId = currentTorrentId
-                val failed = when (event.type) {
+                when (event.type) {
                     NuvioEventType.TorrentError -> synchronized(lifecycleLock) {
-                        if (engine !== activeEngine) return@synchronized false
+                        if (engine !== activeEngine) return@synchronized
                         val error = unexpectedTorrentError(
                             eventTorrentId = event.torrentId,
                             currentTorrentId = currentTorrentId,
                             message = event.message,
                             fallbackMessage = unknownErrorMessage()
-                        ) ?: return@synchronized false
-                        if (isTorrentFileErrorMessage(error.message)) fileErrorSinceEngineStart = true
+                        ) ?: return@synchronized
                         streamGeneration += 1
                         statsJob?.cancel()
                         statsJob = null
                         _state.value = error
-                        true
                     }
                     NuvioEventType.StreamStopped -> synchronized(lifecycleLock) {
-                        if (engine !== activeEngine) return@synchronized false
+                        if (engine !== activeEngine) return@synchronized
                         val error = unexpectedStreamStopError(
                             requestId = event.requestId,
                             eventStreamId = event.streamId,
                             currentStreamId = currentStreamId,
                             message = event.message,
                             fallbackMessage = unknownErrorMessage()
-                        ) ?: return@synchronized false
+                        ) ?: return@synchronized
                         streamGeneration += 1
                         currentTorrentId = null
                         currentStreamId = null
                         statsJob?.cancel()
                         statsJob = null
                         _state.value = error
-                        true
                     }
-                    else -> false
+                    else -> Unit
                 }
-                if (failed) noteErrorState(activeEngine, failedTorrentId, lastRouteStats?.fileIndex)
             }
         }
     }
@@ -620,7 +462,6 @@ class TorrentService @Inject constructor(
                         Log.w(TAG, "Error sampling Nuvio Engine stream progress", error)
                         null
                     }
-                    if (route != null) lastRouteStats = route
                     val aggregate = activeEngine.stats.value
                     val nowMs = SystemClock.elapsedRealtime()
                     if (nowMs >= nextSampleAtMs) {
@@ -642,8 +483,7 @@ class TorrentService @Inject constructor(
                             downloadedBytes = (aggregate.totalPayloadDownloadBytes - payloadDownloadBaseline)
                                 .coerceAtLeast(0L),
                             verifiedBytes = route?.verifiedFileBytes ?: latest.verifiedBytes,
-                            deliveredBytes = route?.deliveredBytes ?: latest.deliveredBytes,
-                            soleActiveTorrent = aggregate.activeTorrents == 1
+                            deliveredBytes = route?.deliveredBytes ?: latest.deliveredBytes
                         )
                     }
                 }
@@ -674,54 +514,6 @@ class TorrentService @Inject constructor(
         }
     }
 
-    /** Writes the engine's counts and sizes at a torrent failure into the log and the playback recorder. */
-    private fun noteErrorState(
-        activeEngine: NuvioEngine?,
-        torrentId: String?,
-        selectedFile: Int?,
-        gateKey: String? = torrentId
-    ) {
-        if (!errorStateGate.take(gateKey, SystemClock.elapsedRealtime())) return
-        val route = lastRouteStats
-        val cacheLimit = engineDiskCacheBytes ?: engineCacheSize?.bytes
-        scope.launch {
-            val cacheFolder = File(context.cacheDir, "nuvio-engine")
-            val cacheFolderThere = runCatching { cacheFolder.isDirectory }.getOrNull()
-            val files = if (activeEngine != null && torrentId != null) {
-                try {
-                    withTimeoutOrNull(ERROR_FILES_WAIT_MS) { activeEngine.files(torrentId) }
-                } catch (cancellation: CancellationException) {
-                    throw cancellation
-                } catch (_: Exception) {
-                    null
-                }
-            } else {
-                null
-            }
-            val stats = activeEngine?.stats?.value
-            val selected = route?.fileIndex ?: selectedFile
-            val line = torrentStateLine(
-                fileCount = files?.size,
-                selectedFile = selected,
-                fileBytes = route?.fileSize ?: files?.firstOrNull { it.index == selected }?.size,
-                verifiedBytes = route?.verifiedFileBytes,
-                deliveredBytes = route?.deliveredBytes,
-                readyBytes = route?.contiguousReadyBytes,
-                cacheUsedBytes = stats?.diskCacheUsedBytes,
-                cacheProtectedBytes = stats?.diskCacheProtectedBytes,
-                cacheLimitBytes = cacheLimit ?: stats?.diskCacheCapacityBytes,
-                cacheEvictions = stats?.diskCacheEvictions,
-                cacheOverBudget = stats?.diskCacheOverBudget,
-                freeBytes = runCatching {
-                    (if (cacheFolderThere == true) cacheFolder else context.cacheDir).usableSpace
-                }.getOrNull(),
-                cacheFolder = cacheFolderThere
-            )
-            Log.w(TorrentDiagnosticTag, line)
-            PlaybackRecorder.event(RecorderEvent.ERROR, line)
-        }
-    }
-
     private fun updateCacheState(usedBytes: Long, protectedBytes: Long) {
         _cacheState.value = _cacheState.value.copy(
             usedBytes = usedBytes,
@@ -732,7 +524,6 @@ class TorrentService @Inject constructor(
 
     private fun beginStreamGeneration(): Long = synchronized(lifecycleLock) {
         streamGeneration += 1
-        lastRouteStats = null
         _state.value = TorrentState.Connecting()
         streamGeneration
     }

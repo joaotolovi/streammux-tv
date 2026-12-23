@@ -25,8 +25,7 @@ private const val TAG = "ExternalRepoParser"
 data class ExternalRepoParseResult(
     val name: String,
     val description: String?,
-    val plugins: List<ExternalPluginEntry>,
-    val complete: Boolean = true
+    val plugins: List<ExternalPluginEntry>
 )
 
 /**
@@ -50,10 +49,6 @@ class ExternalRepoParser @Inject constructor(
     private val repoManifestAdapter = moshi.adapter(ExternalRepoManifest::class.java)
     private val pluginListType = Types.newParameterizedType(List::class.java, ExternalPluginEntry::class.java)
     private val pluginListAdapter = moshi.adapter<List<ExternalPluginEntry>>(pluginListType)
-    private val refusedStatus = java.util.concurrent.ConcurrentHashMap<String, Int>()
-
-    /** The HTTP status the host last answered [url] with, if it refused it. */
-    fun refusedStatus(url: String): Int? = refusedStatus[url]
 
     /**
      * Try to parse the given URL as an external repository.
@@ -69,16 +64,18 @@ class ExternalRepoParser @Inject constructor(
                 val manifest = repoManifestAdapter.fromJson(trimmed)
                 if (manifest != null && manifest.pluginLists.isNotEmpty()) {
                     Log.d(TAG, "Parsed as repo manifest: ${manifest.name}, ${manifest.pluginLists.size} plugin lists")
-                    val lists = coroutineScope {
+                    val allPlugins = coroutineScope {
                         manifest.pluginLists.map { listUrl ->
-                            async { fetchPluginList(resolveUrl(url, listUrl)) }
-                        }.awaitAll()
+                            async {
+                                val resolvedUrl = resolveUrl(url, listUrl)
+                                fetchPluginList(resolvedUrl) ?: emptyList()
+                            }
+                        }.awaitAll().flatten()
                     }
                     return@withContext ExternalRepoParseResult(
                         name = manifest.name,
                         description = manifest.description,
-                        plugins = lists.filterNotNull().flatten(),
-                        complete = lists.none { it == null }
+                        plugins = allPlugins
                     )
                 }
             } catch (e: Exception) {
@@ -121,16 +118,14 @@ class ExternalRepoParser @Inject constructor(
         return try {
             val request = Request.Builder()
                 .url(url)
-                .header("User-Agent", "Nuvio/${BuildConfig.VERSION_NAME.ifBlank { "dev" }} NuvioTV/1.0")
+                .header("User-Agent", "NuvioTV/${BuildConfig.VERSION_NAME.ifBlank { "dev" }}")
                 .header("Cache-Control", "no-cache")
                 .build()
             httpClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
                     Log.e(TAG, "HTTP ${response.code} for $url")
-                    refusedStatus[url] = response.code
                     return null
                 }
-                refusedStatus.remove(url)
                 response.body?.string()
             }
         } catch (e: Exception) {

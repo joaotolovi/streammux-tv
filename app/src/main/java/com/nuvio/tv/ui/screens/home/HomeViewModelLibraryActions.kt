@@ -15,9 +15,6 @@ import com.nuvio.tv.domain.model.MetaPreview
 import com.nuvio.tv.domain.model.WatchProgress
 import com.nuvio.tv.domain.model.isSeriesLikeType
 import com.nuvio.tv.domain.model.libraryToggleMessage
-import com.nuvio.tv.ui.components.posteroptions.TitleAlias
-import com.nuvio.tv.ui.components.posteroptions.isInLibraryOrAlias
-import com.nuvio.tv.ui.components.posteroptions.toggleDefaultMerging
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -60,14 +57,8 @@ internal fun HomeViewModel.observeLibraryState() {
     }
 }
 
-fun HomeViewModel.refreshPosterLibraryStatus(item: MetaPreview, addonBaseUrl: String? = null) {
-    val statusKey = homeItemStatusKey(item.id, item.apiType)
-    viewModelScope.launch {
-        runCatching {
-            val saved = posterTitleIdentity.resolve(item, addonBaseUrl)
-            updatePosterLibraryMembership(statusKey, saved.id, saved.apiType, TitleAlias.between(saved, item))
-        }
-    }
+fun HomeViewModel.refreshPosterLibraryStatus(item: MetaPreview) {
+    viewModelScope.launch { updatePosterLibraryMembership(item.id, item.apiType) }
 }
 
 fun HomeViewModel.togglePosterLibrary(item: MetaPreview, addonBaseUrl: String?) {
@@ -79,12 +70,10 @@ fun HomeViewModel.togglePosterLibrary(item: MetaPreview, addonBaseUrl: String?) 
     }
 
     viewModelScope.launch {
-        val saved = runCatching { posterTitleIdentity.resolve(item, addonBaseUrl) }.getOrDefault(item)
-        val alias = TitleAlias.between(saved, item)
         val wasInLibrary = runCatching {
-            libraryRepository.isInLibraryOrAlias(saved.id, saved.apiType, alias).first()
+            libraryRepository.isInLibrary(item.id, item.apiType).first()
         }.getOrDefault(false)
-        applyPosterLibraryToggle(saved.toLibraryEntryInput(addonBaseUrl), alias, statusKey, wasInLibrary, emptySet())
+        applyPosterLibraryToggle(item.toLibraryEntryInput(addonBaseUrl), wasInLibrary, emptySet())
         _uiState.update { state ->
             state.copy(posterLibraryPending = state.posterLibraryPending - statusKey)
         }
@@ -93,18 +82,14 @@ fun HomeViewModel.togglePosterLibrary(item: MetaPreview, addonBaseUrl: String?) 
 
 private suspend fun HomeViewModel.applyPosterLibraryToggle(
     input: LibraryEntryInput,
-    alias: TitleAlias?,
-    statusKey: String,
     wasInLibrary: Boolean,
     confirmedRemovalProviders: Set<TrackingProviderId>
 ) {
     runCatching {
-        libraryRepository.toggleDefaultMerging(input, alias, confirmedRemovalProviders)
+        libraryRepository.toggleDefault(input, confirmedRemovalProviders)
     }.onSuccess { result ->
         if (result.requiresRemovalConfirmation) {
             pendingPosterLibraryToggle = input
-            pendingPosterLibraryToggleAlias = alias
-            pendingPosterLibraryToggleStatusKey = statusKey
             _uiState.update { state ->
                 state.copy(
                     posterListPickerTitle = input.title,
@@ -114,25 +99,21 @@ private suspend fun HomeViewModel.applyPosterLibraryToggle(
         } else {
             pendingPosterLibraryToggle = null
             _uiState.update { state -> state.copy(posterListPickerRemovalConfirmations = emptyList()) }
-            val message = appContext.withAppLocale().libraryToggleMessage(wasInLibrary, result.addedStatus, result.added)
-            com.nuvio.tv.ui.components.ArcNotice.makeText(appContext, message, Toast.LENGTH_SHORT).show()
+            val message = appContext.withAppLocale().libraryToggleMessage(wasInLibrary, result.addedStatus)
+            Toast.makeText(appContext, message, Toast.LENGTH_SHORT).show()
         }
     }.onFailure { error ->
         Log.w(HomeViewModel.TAG, "Failed to toggle poster library for ${input.itemId}: ${error.message}")
         pendingPosterLibraryToggle = null
         _uiState.update { state -> state.copy(posterListPickerRemovalConfirmations = emptyList()) }
     }
-    updatePosterLibraryMembership(statusKey, input.itemId, input.itemType, alias)
+    updatePosterLibraryMembership(input.itemId, input.itemType)
 }
 
-private suspend fun HomeViewModel.updatePosterLibraryMembership(
-    statusKey: String,
-    itemId: String,
-    itemType: String,
-    alias: TitleAlias?
-) {
+private suspend fun HomeViewModel.updatePosterLibraryMembership(itemId: String, itemType: String) {
+    val statusKey = homeItemStatusKey(itemId, itemType)
     runCatching {
-        libraryRepository.isInLibraryOrAlias(itemId, itemType, alias).first()
+        libraryRepository.isInLibrary(itemId, itemType).first()
     }.onSuccess { isInLibrary ->
         _uiState.update { state ->
             if (state.posterLibraryMembership[statusKey] == isInLibrary) {
@@ -145,8 +126,8 @@ private suspend fun HomeViewModel.updatePosterLibraryMembership(
 }
 
 fun HomeViewModel.openPosterListPicker(item: MetaPreview, addonBaseUrl: String?) {
-    activePosterListPickerInput = null
-    activePosterListPickerStatusKey = homeItemStatusKey(item.id, item.apiType)
+    val input = item.toLibraryEntryInput(addonBaseUrl)
+    activePosterListPickerInput = input
 
     _uiState.update { state ->
         state.copy(
@@ -165,9 +146,6 @@ fun HomeViewModel.openPosterListPicker(item: MetaPreview, addonBaseUrl: String?)
 
     viewModelScope.launch {
         runCatching {
-            val saved = posterTitleIdentity.resolve(item, addonBaseUrl)
-            val input = saved.toLibraryEntryInput(addonBaseUrl)
-            activePosterListPickerInput = input
             libraryRepository.getMembershipSnapshot(input)
         }.onSuccess { snapshot ->
             _uiState.update { state ->
@@ -262,8 +240,6 @@ fun HomeViewModel.confirmPosterListPickerRemoval() {
             _uiState.update { it.copy(posterListPickerPending = true) }
             applyPosterLibraryToggle(
                 input = toggleInput,
-                alias = pendingPosterLibraryToggleAlias,
-                statusKey = pendingPosterLibraryToggleStatusKey ?: homeItemStatusKey(toggleInput.itemId, toggleInput.itemType),
                 wasInLibrary = true,
                 confirmedRemovalProviders = confirmations.mapTo(
                     linkedSetOf(),
@@ -321,7 +297,6 @@ fun HomeViewModel.cancelPosterListPickerRemoval() {
 
 fun HomeViewModel.dismissPosterListPicker() {
     activePosterListPickerInput = null
-    activePosterListPickerStatusKey = null
     pendingPosterListPickerChanges = null
     _uiState.update { state ->
         state.copy(
@@ -336,15 +311,13 @@ fun HomeViewModel.dismissPosterListPicker() {
 }
 
 private fun HomeViewModel.closePosterListPickerAfterSave(changes: ListMembershipChanges) {
-    val statusKey = activePosterListPickerStatusKey
-        ?: activePosterListPickerInput?.let { homeItemStatusKey(it.itemId, it.itemType) }
+    val savedInput = activePosterListPickerInput
     val anyListSelected = changes.desiredMembership.values.any { it }
     activePosterListPickerInput = null
-    activePosterListPickerStatusKey = null
     pendingPosterListPickerChanges = null
     _uiState.update { state ->
-        val updatedMembership = statusKey?.let { key ->
-            state.posterLibraryMembership + (key to anyListSelected)
+        val updatedMembership = savedInput?.let { input ->
+            state.posterLibraryMembership + (homeItemStatusKey(input.itemId, input.itemType) to anyListSelected)
         } ?: state.posterLibraryMembership
         state.copy(
             showPosterListPicker = false,
@@ -403,10 +376,9 @@ private fun buildCompletedMovieProgress(item: MetaPreview): WatchProgress {
     )
 }
 
-fun HomeViewModel.togglePosterSeriesWatched(item: MetaPreview, addonBaseUrl: String? = null) {
+fun HomeViewModel.togglePosterSeriesWatched(item: MetaPreview) {
     val isSeries = item.apiType.equals("series", ignoreCase = true) ||
-        item.apiType.equals("tv", ignoreCase = true) ||
-        item.apiType.equals("anime", ignoreCase = true)
+        item.apiType.equals("tv", ignoreCase = true)
     if (!isSeries) return
     val statusKey = homeItemStatusKey(item.id, item.apiType)
     if (statusKey in _uiState.value.movieWatchedPending) return
@@ -426,9 +398,9 @@ fun HomeViewModel.togglePosterSeriesWatched(item: MetaPreview, addonBaseUrl: Str
     viewModelScope.launch {
         runCatching {
             if (currentlyWatched) {
-                unmarkSeriesWatched(item, addonBaseUrl, profileId)
+                unmarkSeriesWatched(item, profileId)
             } else {
-                markSeriesWatched(item, addonBaseUrl, profileId)
+                markSeriesWatched(item, profileId)
             }
         }.onFailure { error ->
             Log.w(HomeViewModel.TAG, "Failed to toggle series watched for ${item.id}: ${error.message}")
@@ -445,8 +417,8 @@ fun HomeViewModel.togglePosterSeriesWatched(item: MetaPreview, addonBaseUrl: Str
     }
 }
 
-private suspend fun HomeViewModel.markSeriesWatched(item: MetaPreview, addonBaseUrl: String?, profileId: Int) {
-    val episodes = fetchSeriesEpisodes(item, addonBaseUrl)
+private suspend fun HomeViewModel.markSeriesWatched(item: MetaPreview, profileId: Int) {
+    val episodes = fetchSeriesEpisodes(item)
     // Without episodes the only mark left is a show-level one, which trackers answer by marking
     // every episode watched. Fail instead so the optimistic badge is reverted.
     check(episodes.isNotEmpty()) { "No episodes found for ${item.id}" }
@@ -470,17 +442,17 @@ private suspend fun HomeViewModel.markSeriesWatched(item: MetaPreview, addonBase
         )
     }
     watchProgressRepository.markAsCompletedBatch(progressList)
-    fullyWatchedSeriesIds.updateWithValidation(
-        fullyWatchedSeriesIds.fullyWatchedSeriesIds.value + item.id,
-        setOf(item.id),
-        profileId = profileId
-    )
+    fullyWatchedSeriesIds.updateIdsWithValidation(
+        validatedIds = setOf(item.id),
+        profileId = profileId,
+        forceValidation = true
+    ) { ids -> ids + item.id }
 }
 
-private suspend fun HomeViewModel.unmarkSeriesWatched(item: MetaPreview, addonBaseUrl: String?, profileId: Int) {
-    val episodes = fetchSeriesEpisodes(item, addonBaseUrl)
+private suspend fun HomeViewModel.unmarkSeriesWatched(item: MetaPreview, profileId: Int) {
+    val episodes = fetchSeriesEpisodes(item)
     if (episodes.isEmpty()) {
-        watchProgressRepository.removeFromHistory(item.id, videoId = item.imdbId, wholeSeries = true)
+        watchProgressRepository.removeFromHistory(item.id, videoId = item.imdbId)
         return
     }
 
@@ -489,26 +461,23 @@ private suspend fun HomeViewModel.unmarkSeriesWatched(item: MetaPreview, addonBa
         videoId = item.imdbId,
         episodes = episodes.map { Triple(it.season!!, it.episode!!, it.id) }
     )
-    fullyWatchedSeriesIds.updateWithValidation(
-        fullyWatchedSeriesIds.fullyWatchedSeriesIds.value - item.id,
-        setOf(item.id),
-        profileId = profileId
-    )
+    fullyWatchedSeriesIds.updateIdsWithValidation(
+        validatedIds = setOf(item.id),
+        profileId = profileId,
+        forceValidation = true
+    ) { ids -> ids - item.id }
 }
 
-private suspend fun HomeViewModel.fetchSeriesEpisodes(
-    item: MetaPreview,
-    addonBaseUrl: String?
-): List<com.nuvio.tv.domain.model.Video> {
+private suspend fun HomeViewModel.fetchSeriesEpisodes(item: MetaPreview): List<com.nuvio.tv.domain.model.Video> {
     val type = if (item.apiType.equals("tv", ignoreCase = true)) "series" else item.apiType
-    return com.nuvio.tv.ui.components.posteroptions.lookUpSeriesEpisodes(
-        metaRepository = metaRepository,
-        item = item,
-        type = type,
-        addonBaseUrl = addonBaseUrl,
-        resolve = { posterTitleIdentity.resolve(it, addonBaseUrl) },
-        pick = { it.watchableEpisodes() }
-    )
+    var episodes: List<com.nuvio.tv.domain.model.Video> = emptyList()
+    metaRepository.getMetaFromPrimaryAddon(type, item.id)
+        .collect { networkResult ->
+            if (networkResult is com.nuvio.tv.core.network.NetworkResult.Success) {
+                episodes = networkResult.data.watchableEpisodes()
+            }
+        }
+    return episodes
 }
 
 private fun MetaPreview.toLibraryEntryInput(addonBaseUrl: String?): LibraryEntryInput {

@@ -197,9 +197,9 @@ internal object AutoSyncSubtitleTextRetimer {
                             val startOrig = AutoSyncSubtitleCueParser.parseTimestampMsRange(text, sTsStart, sTsEnd)
                             val endOrig = AutoSyncSubtitleCueParser.parseTimestampMsRange(text, eTsStart, eTsEnd)
                             if (startOrig != null && endOrig != null) {
-                                val (startMs, mappedEndMs) =
-                                    mapper.mapEventMs(startOrig, endOrig.coerceAtLeast(startOrig + 1L))
-                                val endMs = mappedEndMs.coerceAtLeast(startMs + ASS_MIN_DURATION_MS)
+                                val startMs = mapper.mapStartMs(startOrig)
+                                val endMs = mapper.mapEndMs(endOrig.coerceAtLeast(startOrig + 1L))
+                                    .coerceAtLeast(startMs + ASS_MIN_DURATION_MS)
                                 if (startIndex < endIndex) {
                                     out.append(text, pos, sTsStart)
                                     appendAssTimestamp(out, startMs)

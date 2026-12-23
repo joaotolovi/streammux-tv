@@ -22,12 +22,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -94,18 +92,12 @@ import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.nuvio.tv.domain.model.MetaPreview
 import com.nuvio.tv.domain.model.PersonDetail
-import com.nuvio.tv.core.tmdb.newestFirstObscureLast
 import com.nuvio.tv.ui.components.GridContentCard
 import com.nuvio.tv.ui.components.PosterCardStyle
-import com.nuvio.tv.ui.components.rememberPosterCardStyle
-import com.nuvio.tv.ui.components.rememberScaledPosterCardStyle
 import com.nuvio.tv.ui.components.PosterCardDefaults
 import com.nuvio.tv.ui.components.LocalLandscapePosterMode
-import com.nuvio.tv.ui.components.rememberShimmerFill
-import com.nuvio.tv.ui.components.shimmerFill
+import com.nuvio.tv.ui.components.rememberShimmerBrush
 import com.nuvio.tv.ui.screens.detail.requestFocusAfterFrames
-import com.nuvio.tv.ui.v2.components.SurfaceKind
-import com.nuvio.tv.ui.v2.components.arcSurface
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -162,7 +154,6 @@ fun CastDetailScreen(
                         onNavigateToDetail = onNavigateToDetail,
                         posterOptions = viewModel.posterOptions,
                         posterCardCornerRadiusDp = viewModel.posterCardCornerRadiusDp.collectAsState().value,
-                        posterCardWidthDp = viewModel.posterCardWidthDp.collectAsState().value,
                         isItemWatched = { item ->
                             if (item.apiType == "movie") item.id in watchedMovieIds
                             else item.id in watchedSeriesIds
@@ -192,7 +183,6 @@ private fun CastDetailContent(
     onNavigateToDetail: (itemId: String, itemType: String, addonBaseUrl: String?) -> Unit,
     posterOptions: com.nuvio.tv.ui.components.posteroptions.PosterOptionsController,
     posterCardCornerRadiusDp: Int = 12,
-    posterCardWidthDp: Int = 126,
     isItemWatched: (MetaPreview) -> Boolean = { false }
 ) {
     val backgroundColor = NuvioTheme.colors.Background
@@ -201,13 +191,13 @@ private fun CastDetailContent(
     val allCredits = remember(person.movieCredits, person.tvCredits) {
         (person.movieCredits + person.tvCredits)
             .distinctBy { it.id }
-            .newestFirstObscureLast()
+            .sortedByDescending { releaseYearSortKey(it.releaseInfo) }
     }
     val movieCredits = remember(person.movieCredits) {
-        person.movieCredits.newestFirstObscureLast()
+        person.movieCredits.sortedByDescending { releaseYearSortKey(it.releaseInfo) }
     }
     val seriesCredits = remember(person.tvCredits) {
-        person.tvCredits.newestFirstObscureLast()
+        person.tvCredits.sortedByDescending { releaseYearSortKey(it.releaseInfo) }
     }
     val showFilmographyFilter = movieCredits.isNotEmpty() && seriesCredits.isNotEmpty()
     var filmographyFilter by rememberSaveable(person.tmdbId) { mutableStateOf(FilmographyFilter.ALL) }
@@ -228,9 +218,24 @@ private fun CastDetailContent(
     val hasRequestedInitialFocus = remember { mutableStateOf(false) }
 
     val globalLandscape = LocalLandscapePosterMode.current
-    val posterStyle = rememberPosterCardStyle(posterCardWidthDp, posterCardCornerRadiusDp)
-    val filmographyPosterStyle = remember(posterStyle, globalLandscape) {
-        if (globalLandscape) posterStyle.copy(height = posterStyle.width * (240f / 112f)) else posterStyle
+    val filmographyPosterStyle = remember(posterCardCornerRadiusDp, globalLandscape) {
+        if (globalLandscape) {
+            PosterCardStyle(
+                width = 112.dp,
+                height = 240.dp,
+                cornerRadius = posterCardCornerRadiusDp.dp,
+                focusedBorderWidth = PosterCardDefaults.Style.focusedBorderWidth,
+                focusedScale = PosterCardDefaults.Style.focusedScale
+            )
+        } else {
+            PosterCardStyle(
+                width = 112.dp,
+                height = 168.dp,
+                cornerRadius = posterCardCornerRadiusDp.dp,
+                focusedBorderWidth = PosterCardDefaults.Style.focusedBorderWidth,
+                focusedScale = PosterCardDefaults.Style.focusedScale
+            )
+        }
     }
 
     val firstPosterFocusRequester = remember { FocusRequester() }
@@ -292,7 +297,7 @@ private fun CastDetailContent(
                             onBiographyExpandedChange(!isBiographyExpanded)
                         }
                     },
-                    modifier = Modifier.weight(1f, fill = isBiographyExpanded)
+                    modifier = if (isBiographyExpanded) Modifier.weight(1f) else Modifier
                 )
 
                 AnimatedVisibility(
@@ -345,6 +350,13 @@ private fun CastDetailContent(
     }
 }
 
+private fun releaseYearSortKey(releaseInfo: String?): Int {
+    return releaseInfo
+        ?.trim()
+        ?.take(4)
+        ?.toIntOrNull()
+        ?: 0
+}
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -378,8 +390,8 @@ private fun HeroSection(
         Card(
             onClick = onPortraitClick,
             modifier = Modifier
-                .heightIn(max = 240.dp)
-                .aspectRatio(2f / 3f, matchHeightConstraintsFirst = true)
+                .width(160.dp)
+                .height(240.dp)
                 .focusRequester(portraitFocusRequester)
                 .focusProperties {
                     canFocus = !portraitFocusBlocked && (isBiographyExpanded || isBiographyTruncated)
@@ -596,7 +608,10 @@ private fun SectionHeader(
             style = MaterialTheme.typography.labelMedium,
             color = NuvioTheme.colors.TextTertiary,
             modifier = Modifier
-                .arcSurface(SurfaceKind.PLAIN, RoundedCornerShape(NuvioTheme.radii.xs), NuvioTheme.colors.SurfaceVariant)
+                .background(
+                    color = NuvioTheme.colors.SurfaceVariant,
+                    shape = RoundedCornerShape(NuvioTheme.radii.xs)
+                )
                 .padding(horizontal = NuvioTheme.spacing.sm, vertical = NuvioTheme.spacing.xxs)
         )
         Spacer(modifier = Modifier.width(NuvioTheme.spacing.lg))
@@ -736,8 +751,7 @@ private fun FilmographyRow(
 private fun CastDetailSkeleton(personName: String) {
     val backgroundColor = NuvioTheme.colors.Background
     val accentColor = NuvioTheme.colors.Secondary
-    val shimmerBrush = rememberShimmerFill()
-    val skeletonPoster = rememberScaledPosterCardStyle(PosterCardStyle(width = 112.dp, height = 168.dp))
+    val shimmerBrush = rememberShimmerBrush()
 
     Box(modifier = Modifier.fillMaxSize().background(backgroundColor)) {
         val accentGradient = remember(accentColor, backgroundColor) {
@@ -772,7 +786,7 @@ private fun CastDetailSkeleton(personName: String) {
                         .width(160.dp)
                         .height(240.dp)
                         .clip(RoundedCornerShape(NuvioTheme.radii.xl))
-                        .shimmerFill(shimmerBrush)
+                        .background(shimmerBrush)
                 )
 
                 Spacer(modifier = Modifier.width(NuvioTheme.spacing.xl))
@@ -798,7 +812,7 @@ private fun CastDetailSkeleton(personName: String) {
                                 .fillMaxWidth(if (it == 0) 0.60f else if (it == 1) 0.48f else 0.72f)
                                 .height(14.dp)
                                 .clip(RoundedCornerShape(NuvioTheme.radii.xs))
-                                .shimmerFill(shimmerBrush)
+                                .background(shimmerBrush)
                         )
                         Spacer(modifier = Modifier.height(10.dp))
                     }
@@ -808,7 +822,7 @@ private fun CastDetailSkeleton(personName: String) {
                             .fillMaxWidth(0.86f)
                             .height(14.dp)
                             .clip(RoundedCornerShape(NuvioTheme.radii.xs))
-                            .shimmerFill(shimmerBrush)
+                            .background(shimmerBrush)
                     )
                 }
             }
@@ -825,7 +839,7 @@ private fun CastDetailSkeleton(personName: String) {
                         .width(140.dp)
                         .height(20.dp)
                         .clip(RoundedCornerShape(NuvioTheme.radii.xs))
-                        .shimmerFill(shimmerBrush)
+                        .background(shimmerBrush)
                 )
                 Spacer(modifier = Modifier.width(NuvioTheme.spacing.md))
                 Box(
@@ -833,7 +847,7 @@ private fun CastDetailSkeleton(personName: String) {
                         .width(36.dp)
                         .height(18.dp)
                         .clip(RoundedCornerShape(NuvioTheme.radii.xs))
-                        .shimmerFill(shimmerBrush)
+                        .background(shimmerBrush)
                 )
             }
 
@@ -845,13 +859,13 @@ private fun CastDetailSkeleton(personName: String) {
                 horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md)
             ) {
                 repeat(7) {
-                    Column(modifier = Modifier.width(skeletonPoster.width)) {
+                    Column(modifier = Modifier.width(112.dp)) {
                         Box(
                             modifier = Modifier
-                                .width(skeletonPoster.width)
-                                .height(skeletonPoster.height)
+                                .width(112.dp)
+                                .height(168.dp)
                                 .clip(RoundedCornerShape(PosterCardDefaults.Style.cornerRadius))
-                                .shimmerFill(shimmerBrush)
+                                .background(shimmerBrush)
                         )
                         Spacer(modifier = Modifier.height(NuvioTheme.spacing.sm))
                         Box(
@@ -859,7 +873,7 @@ private fun CastDetailSkeleton(personName: String) {
                                 .fillMaxWidth()
                                 .height(NuvioTheme.spacing.lg)
                                 .clip(RoundedCornerShape(NuvioTheme.radii.xs))
-                                .shimmerFill(shimmerBrush)
+                                .background(shimmerBrush)
                         )
                     }
                 }

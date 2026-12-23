@@ -2,6 +2,9 @@ package stream.streammux.tv
 
 import android.content.Context
 import android.hardware.display.DisplayManager
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
 import android.media.MediaCodecInfo
 import android.media.MediaCodecList
 import android.os.Build
@@ -9,7 +12,6 @@ import android.os.SystemClock
 import android.view.Display
 import com.nuvio.tv.BuildConfig
 import com.nuvio.tv.core.auth.currentDeviceClientMetadata
-import com.nuvio.tv.ui.screens.player.AudioCapabilityReport
 import java.util.UUID
 import okhttp3.HttpUrl
 import okhttp3.Request
@@ -62,7 +64,6 @@ object DeviceHeaders {
             MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filter { !it.isEncoder }
         }.getOrNull()
         val hevc = decoders?.decodes("video/hevc", 1920, 1080)
-        val audio = AudioCapabilityReport.probeDirectSupport()
         return linkedMapOf(
             "4k" to widest?.let { it >= 3840 && decoders?.decodes("video/hevc", 3840, 2160) == true },
             "hdr" to hdr?.let { Display.HdrCapabilities.HDR_TYPE_HDR10 in it },
@@ -72,11 +73,22 @@ object DeviceHeaders {
             },
             "hevc" to hevc,
             "av1" to decoders?.decodes("video/av01", 1920, 1080),
-            "dd" to audio?.ac3,
-            "ddp" to audio?.eac3,
-            "truehd" to audio?.trueHd,
-            "dts" to audio?.dts
+            "dd" to passesSound(AudioFormat.ENCODING_AC3),
+            "ddp" to passesSound(AudioFormat.ENCODING_E_AC3),
+            "truehd" to passesSound(AudioFormat.ENCODING_DOLBY_TRUEHD),
+            "dts" to passesSound(AudioFormat.ENCODING_DTS)
         )
+    }
+
+    /** Whether the TV or receiver takes this sound as it is: the question the player itself asks. */
+    private fun passesSound(encoding: Int): Boolean? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
+        return runCatching {
+            AudioTrack.isDirectPlaybackSupported(
+                AudioFormat.Builder().setEncoding(encoding).setSampleRate(48_000).setChannelMask(AudioFormat.CHANNEL_OUT_5POINT1).build(),
+                AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MOVIE).build()
+            )
+        }.getOrNull()
     }
 
     private fun MediaCodecInfo.supports(type: String) = supportedTypes.any { it.equals(type, ignoreCase = true) }

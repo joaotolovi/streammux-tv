@@ -8,12 +8,15 @@ import com.google.gson.reflect.TypeToken
 import com.nuvio.tv.core.profile.ProfileManager
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
 
+// The names on the box are fixed: left to R8 they change between versions, and an update would read every id as null.
+// The letters are the ones an optimised 1.2.0 wrote.
 @androidx.annotation.Keep
 data class CachedNextUpItem(
     @SerializedName("contentId", alternate = ["a"]) val contentId: String,
@@ -42,8 +45,7 @@ data class CachedNextUpItem(
     @SerializedName("seedSeason", alternate = ["x"]) val seedSeason: Int? = null,
     @SerializedName("seedEpisode", alternate = ["y"]) val seedEpisode: Int? = null,
     @SerializedName("contentLanguage", alternate = ["z"]) val contentLanguage: String? = null,
-    /** Null in snapshots from before this field: Gson skips Kotlin defaults, and those showed the rating. */
-    @SerializedName("ratingVisible", alternate = ["A"]) val ratingVisible: Boolean? = null
+    @SerializedName("ratingVisible", alternate = ["A"]) val ratingVisible: Boolean = true
 )
 
 @androidx.annotation.Keep
@@ -68,189 +70,269 @@ data class CachedInProgressItem(
     @SerializedName("genres", alternate = ["r"]) val genres: List<String> = emptyList(),
     @SerializedName("releaseInfo", alternate = ["s"]) val releaseInfo: String? = null,
     @SerializedName("contentLanguage", alternate = ["t"]) val contentLanguage: String? = null,
-    /** Null in snapshots from before this field: Gson skips Kotlin defaults, and those showed the rating. */
-    @SerializedName("ratingVisible", alternate = ["u"]) val ratingVisible: Boolean? = null
+    @SerializedName("ratingVisible", alternate = ["u"]) val ratingVisible: Boolean = true
+)
+
+@androidx.annotation.Keep
+data class CachedPremiereEnrichment(
+    @SerializedName("key", alternate = ["a"]) val key: String,
+    @SerializedName("logo", alternate = ["b"]) val logo: String? = null,
+    @SerializedName("episodeTitle", alternate = ["c"]) val episodeTitle: String? = null,
+    @SerializedName("episodeDescription", alternate = ["d"]) val episodeDescription: String? = null,
+    @SerializedName("thumbnail", alternate = ["e"]) val thumbnail: String? = null,
+    @SerializedName("imdbRating", alternate = ["f"]) val imdbRating: Float? = null,
+    @SerializedName("genres", alternate = ["g"]) val genres: List<String> = emptyList(),
+    @SerializedName("releaseInfo", alternate = ["h"]) val releaseInfo: String? = null,
+    @SerializedName("contentLanguage", alternate = ["i"]) val contentLanguage: String? = null,
+    @SerializedName("storedAtMs", alternate = ["j"]) val storedAtMs: Long = 0L
 )
 
 @Singleton
 class ContinueWatchingEnrichmentCache @Inject constructor(
     @ApplicationContext private val context: Context,
-    private val profileManager: ProfileManager,
-    private val snapshotStorage: ContinueWatchingSnapshotStorage = ContinueWatchingSnapshotStorage(context)
+    private val profileManager: ProfileManager
 ) {
     companion object {
         private const val TAG = "CwEnrichCache"
         private const val THROTTLE_MS = 1_000L
     }
 
-    private val gson = Gson()
-    private val mutex = snapshotStorage.mutex
-    // Write throttles belong to a profile and are checked while holding the file lock.
-    private data class WriteStamp(val hash: Int, val atMs: Long, val fileEpoch: Int)
-    private val nextUpWrites = mutableMapOf<Int, WriteStamp>()
-    private val inProgressWrites = mutableMapOf<Int, WriteStamp>()
+    private data class CachedSnapshot<T>(
+        val profileId: Int,
+        val lastModified: Long,
+        val length: Long,
+        val value: T
+    )
 
-    /** Incremented when cache is cleared; also invalidates writes admitted before a clear. */
-    private val _cacheCleared get() = snapshotStorage.cacheCleared
-    val cacheCleared: kotlinx.coroutines.flow.StateFlow<Int> = snapshotStorage.cacheCleared
+    private val gson = Gson()
+    private val mutex = Mutex()
+    /** Clock for the write throttle; tests replace it instead of waiting out [THROTTLE_MS]. */
+    internal var nowMs: () -> Long = System::currentTimeMillis
+    @Volatile private var lastNextUpWriteMs = 0L
+    @Volatile private var lastInProgressWriteMs = 0L
+    @Volatile private var lastNextUpHash = 0
+    @Volatile private var lastInProgressHash = 0
+    private var nextUpMemoryCache: CachedSnapshot<List<CachedNextUpItem>>? = null
+    private var inProgressMemoryCache: CachedSnapshot<List<CachedInProgressItem>>? = null
+    private var noNextUpMemoryCache: CachedSnapshot<Map<String, Long>>? = null
+    private var premiereMemoryCache: CachedSnapshot<List<CachedPremiereEnrichment>>? = null
+
+    /** Incremented when cache is cleared; observers can collect to trigger refresh. */
+    private val _cacheCleared = kotlinx.coroutines.flow.MutableStateFlow(0)
+    val cacheCleared: kotlinx.coroutines.flow.StateFlow<Int> = _cacheCleared
 
     /** Incremented on every successful snapshot write; channel sync observes this. */
     private val _snapshotVersion = kotlinx.coroutines.flow.MutableStateFlow(0)
     val snapshotVersion: kotlinx.coroutines.flow.StateFlow<Int> = _snapshotVersion
 
-    private fun snapshotFile(kind: String, profileId: Int): File {
-        return snapshotStorage.snapshotFile(kind, profileId)
+    // --- Next Up snapshot cache ---
+
+    private fun cacheDir(createIfMissing: Boolean): File {
+        val dir = File(context.filesDir, "cw_enrichment")
+        if (createIfMissing) dir.mkdirs()
+        return dir
     }
 
-    // Keep the existing entry points; capture ownership before dispatching or waiting for the mutex.
+    private fun nextUpFile(profileId: Int, createDir: Boolean = false): File =
+        File(cacheDir(createDir), "nextup_${profileId}.json")
+
     suspend fun getNextUpSnapshot(): List<CachedNextUpItem> =
         getNextUpSnapshot(profileManager.activeProfileId.value)
 
     suspend fun getNextUpSnapshot(profileId: Int): List<CachedNextUpItem> = withContext(Dispatchers.IO) {
-        mutex.withLock {
-            try {
-                if (snapshotStorage.isRetired(profileId)) return@withContext emptyList()
-                val file = snapshotFile("nextup", profileId)
-                if (!file.exists()) return@withContext emptyList()
+        mutex.withLock { readNextUpLocked(profileId) }
+    }
+
+    private fun readNextUpLocked(profileId: Int): List<CachedNextUpItem> {
+        return try {
+            val file = nextUpFile(profileId)
+            if (!file.exists()) {
+                if (nextUpMemoryCache?.profileId == profileId) nextUpMemoryCache = null
+                return emptyList()
+            }
+            val lastModified = file.lastModified()
+            val length = file.length()
+            val cached = nextUpMemoryCache
+            if (cached != null &&
+                cached.profileId == profileId &&
+                cached.lastModified == lastModified &&
+                cached.length == length
+            ) {
+                return cached.value
+            }
+            val parsed: List<CachedNextUpItem> =
                 gson.fromJson(file.readText(), object : TypeToken<List<CachedNextUpItem>>() {}.type)
                     ?: emptyList()
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                throw cancelled
-            } catch (e: Exception) {
-                Log.w(TAG, "Failed to read next-up cache: ${e.message}")
-                emptyList()
-            }
+            nextUpMemoryCache = CachedSnapshot(profileId, lastModified, length, parsed)
+            parsed
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to read next-up cache: ${e.message}")
+            emptyList()
         }
     }
+
+    /**
+     * @param force bypass throttle and content-change check (use at end of pipeline or for clears)
+     */
+    suspend fun saveNextUpSnapshot(
+        items: List<CachedNextUpItem>,
+        force: Boolean = false,
+        profileId: Int? = null
+    ) = withContext(Dispatchers.IO) {
+        val contentHash = items.hashCode()
+        if (!force) {
+            if (contentHash == lastNextUpHash) return@withContext
+            val now = nowMs()
+            if (now - lastNextUpWriteMs < THROTTLE_MS) return@withContext
+        }
+        mutex.withLock {
+            writeNextUpLocked(profileId ?: profileManager.activeProfileId.value, items, contentHash)
+        }
+    }
+
+    private fun writeNextUpLocked(profileId: Int, items: List<CachedNextUpItem>, contentHash: Int) {
+        try {
+            // A deleted profile's files are gone; a write still pinned to it would recreate them.
+            if (profileManager.isProfileDeleted(profileId)) return
+            val file = nextUpFile(profileId, createDir = true)
+            val snapshot = items.toList()
+            atomicWrite(file, gson.toJson(snapshot))
+            nextUpMemoryCache = CachedSnapshot(profileId, file.lastModified(), file.length(), snapshot)
+            lastNextUpWriteMs = nowMs()
+            lastNextUpHash = contentHash
+            _snapshotVersion.value++
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to write next-up cache: ${e.message}")
+        }
+    }
+
+    // --- In-progress snapshot cache ---
+
+    private fun inProgressFile(profileId: Int, createDir: Boolean = false): File =
+        File(cacheDir(createDir), "inprogress_${profileId}.json")
 
     suspend fun getInProgressSnapshot(): List<CachedInProgressItem> =
         getInProgressSnapshot(profileManager.activeProfileId.value)
 
     suspend fun getInProgressSnapshot(profileId: Int): List<CachedInProgressItem> = withContext(Dispatchers.IO) {
-        mutex.withLock {
-            try {
-                if (snapshotStorage.isRetired(profileId)) return@withContext emptyList()
-                val file = snapshotFile("inprogress", profileId)
-                if (!file.exists()) return@withContext emptyList()
-                gson.fromJson(file.readText(), object : TypeToken<List<CachedInProgressItem>>() {}.type)
-                    ?: emptyList()
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                throw cancelled
-            } catch (e: Exception) {
-                Log.w(TAG, "Failed to read in-progress cache: ${e.message}")
-                emptyList()
-            }
-        }
+        mutex.withLock { readInProgressLocked(profileId) }
     }
 
-    suspend fun saveNextUpSnapshot(items: List<CachedNextUpItem>, force: Boolean = false) =
-        saveNextUpSnapshot(items, force, profileManager.activeProfileId.value)
-
-    /** An explicit profile keeps a pipeline's snapshot owned even if the active profile changes. */
-    suspend fun saveNextUpSnapshot(
-        items: List<CachedNextUpItem>,
-        force: Boolean = false,
-        profileId: Int,
-        expectedClearVersion: Int? = null
-    ) = saveSnapshot(
-        "nextup", items.savableSnapshot("next-up", CachedNextUpItem::isSavable) { Log.w(TAG, it) },
-        force, profileId, expectedClearVersion, nextUpWrites
-    )
-
-    suspend fun saveInProgressSnapshot(items: List<CachedInProgressItem>, force: Boolean = false) =
-        saveInProgressSnapshot(items, force, profileManager.activeProfileId.value)
-
-    suspend fun saveInProgressSnapshot(
-        items: List<CachedInProgressItem>,
-        force: Boolean = false,
-        profileId: Int,
-        expectedClearVersion: Int? = null
-    ) = saveSnapshot(
-        "inprogress", items.savableSnapshot("in-progress", CachedInProgressItem::isSavable) { Log.w(TAG, it) },
-        force, profileId, expectedClearVersion, inProgressWrites
-    )
-
-    private suspend fun saveSnapshot(
-        kind: String,
-        items: List<*>,
-        force: Boolean,
-        profileId: Int,
-        expectedClearVersion: Int?,
-        writes: MutableMap<Int, WriteStamp>
-    ) {
-        val clearVersion = expectedClearVersion ?: _cacheCleared.value
-        withContext(Dispatchers.IO) {
-            mutex.withLock {
-                if (clearVersion != _cacheCleared.value || snapshotStorage.isRetired(profileId)) return@withContext
-                val contentHash = items.hashCode()
-                val previous = writes[profileId]
-                val file = snapshotFile(kind, profileId)
-                if (!force && previous != null && previous.fileEpoch == snapshotStorage.fileEpoch(profileId) && file.exists() &&
-                    (contentHash == previous.hash || System.currentTimeMillis() - previous.atMs < THROTTLE_MS)) {
-                    return@withContext
-                }
-                try {
-                    atomicWrite(file, gson.toJson(items))
-                    writes[profileId] = WriteStamp(contentHash, System.currentTimeMillis(), snapshotStorage.fileEpoch(profileId))
-                    _snapshotVersion.value++
-                } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                    throw cancelled
-                } catch (e: Exception) {
-                    Log.w(TAG, "Failed to write $kind cache: ${e.message}")
-                }
+    private fun readInProgressLocked(profileId: Int): List<CachedInProgressItem> {
+        return try {
+            val file = inProgressFile(profileId)
+            if (!file.exists()) {
+                if (inProgressMemoryCache?.profileId == profileId) inProgressMemoryCache = null
+                return emptyList()
             }
+            val lastModified = file.lastModified()
+            val length = file.length()
+            val cached = inProgressMemoryCache
+            if (cached != null &&
+                cached.profileId == profileId &&
+                cached.lastModified == lastModified &&
+                cached.length == length
+            ) {
+                return cached.value
+            }
+            val parsed: List<CachedInProgressItem> =
+                gson.fromJson(file.readText(), object : TypeToken<List<CachedInProgressItem>>() {}.type)
+                    ?: emptyList()
+            inProgressMemoryCache = CachedSnapshot(profileId, lastModified, length, parsed)
+            parsed
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to read in-progress cache: ${e.message}")
+            emptyList()
         }
     }
 
     /**
-     * Drops [profileId]'s snapshot rows whose progress is gone. Read, filter and write happen under one lock, so a
-     * snapshot the Home pipeline saves meanwhile is not overwritten with older rows.
+     * @param force bypass throttle and content-change check (use at end of pipeline or for clears)
+     */
+    suspend fun saveInProgressSnapshot(
+        items: List<CachedInProgressItem>,
+        force: Boolean = false,
+        profileId: Int? = null
+    ) = withContext(Dispatchers.IO) {
+        val contentHash = items.hashCode()
+        if (!force) {
+            if (contentHash == lastInProgressHash) return@withContext
+            val now = nowMs()
+            if (now - lastInProgressWriteMs < THROTTLE_MS) return@withContext
+        }
+        mutex.withLock {
+            writeInProgressLocked(profileId ?: profileManager.activeProfileId.value, items, contentHash)
+        }
+    }
+
+    private fun writeInProgressLocked(profileId: Int, items: List<CachedInProgressItem>, contentHash: Int) {
+        try {
+            if (profileManager.isProfileDeleted(profileId)) return
+            val file = inProgressFile(profileId, createDir = true)
+            val snapshot = items.toList()
+            atomicWrite(file, gson.toJson(snapshot))
+            inProgressMemoryCache = CachedSnapshot(profileId, file.lastModified(), file.length(), snapshot)
+            lastInProgressWriteMs = nowMs()
+            lastInProgressHash = contentHash
+            _snapshotVersion.value++
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to write in-progress cache: ${e.message}")
+        }
+    }
+
+    /**
+     * Drops [profileId]'s in-progress and Next Up snapshot rows whose content id is not in
+     * [keepContentIds]. Reads, filters and writes under one lock, so a snapshot saved meanwhile
+     * is not overwritten with rows read before it.
      */
     suspend fun retainSnapshotEntries(profileId: Int, keepContentIds: Set<String>) = withContext(Dispatchers.IO) {
         mutex.withLock {
-            if (snapshotStorage.isRetired(profileId)) return@withContext
-            retainLocked("inprogress", profileId, keepContentIds, inProgressWrites,
-                object : TypeToken<List<CachedInProgressItem>>() {}.type, CachedInProgressItem::contentId)
-            retainLocked("nextup", profileId, keepContentIds, nextUpWrites,
-                object : TypeToken<List<CachedNextUpItem>>() {}.type, CachedNextUpItem::contentId)
+            val inProgress = readInProgressLocked(profileId)
+            val keptInProgress = inProgress.filter { it.contentId in keepContentIds }
+            if (keptInProgress.size != inProgress.size) {
+                writeInProgressLocked(profileId, keptInProgress, keptInProgress.hashCode())
+            }
+            val nextUp = readNextUpLocked(profileId)
+            val keptNextUp = nextUp.filter { it.contentId in keepContentIds }
+            if (keptNextUp.size != nextUp.size) {
+                writeNextUpLocked(profileId, keptNextUp, keptNextUp.hashCode())
+            }
         }
     }
 
-    private fun <T> retainLocked(
-        kind: String,
-        profileId: Int,
-        keepContentIds: Set<String>,
-        writes: MutableMap<Int, WriteStamp>,
-        type: java.lang.reflect.Type,
-        contentId: (T) -> String
-    ) {
-        try {
-            val file = snapshotFile(kind, profileId)
-            if (!file.exists()) return
-            val items: List<T> = gson.fromJson(file.readText(), type) ?: return
-            val kept = items.filter { contentId(it) in keepContentIds }
-            if (kept.size == items.size) return
-            atomicWrite(file, gson.toJson(kept))
-            writes[profileId] = WriteStamp(kept.hashCode(), System.currentTimeMillis(), snapshotStorage.fileEpoch(profileId))
-            _snapshotVersion.value++
-        } catch (e: Exception) {
-            Log.w(TAG, "Failed to trim $kind cache: ${e.message}")
-        }
-    }
+    // --- Series confirmed to have no next-up episode ---
+
+    private fun noNextUpFile(profileId: Int, createDir: Boolean = false): File =
+        File(cacheDir(createDir), "nonextup_${profileId}.json")
 
     /** Next-up seed keys confirmed to have no next episode, with the time to look them up again. */
+    suspend fun getNoNextUpSeeds(): Map<String, Long> =
+        getNoNextUpSeeds(profileManager.activeProfileId.value)
+
     suspend fun getNoNextUpSeeds(profileId: Int): Map<String, Long> = withContext(Dispatchers.IO) {
         mutex.withLock {
             try {
-                if (snapshotStorage.isRetired(profileId)) return@withContext emptyMap()
-                val file = snapshotFile("nonextup", profileId)
-                if (!file.exists()) return@withContext emptyMap()
-                gson.fromJson<Map<String, Long>>(
+                val file = noNextUpFile(profileId)
+                if (!file.exists()) {
+                    if (noNextUpMemoryCache?.profileId == profileId) noNextUpMemoryCache = null
+                    return@withContext emptyMap()
+                }
+                val lastModified = file.lastModified()
+                val length = file.length()
+                val cached = noNextUpMemoryCache
+                if (cached != null &&
+                    cached.profileId == profileId &&
+                    cached.lastModified == lastModified &&
+                    cached.length == length
+                ) {
+                    return@withContext cached.value
+                }
+                val parsed: Map<String, Long> = gson.fromJson<Map<String, Long>>(
                     file.readText(),
                     object : TypeToken<Map<String, Long>>() {}.type
                 ) ?: emptyMap()
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                throw cancelled
+                noNextUpMemoryCache = CachedSnapshot(profileId, lastModified, length, parsed)
+                parsed
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to read no next-up cache: ${e.message}")
                 emptyMap()
@@ -258,30 +340,102 @@ class ContinueWatchingEnrichmentCache @Inject constructor(
         }
     }
 
-    suspend fun saveNoNextUpSeeds(seeds: Map<String, Long>, profileId: Int) = withContext(Dispatchers.IO) {
+    suspend fun saveNoNextUpSeeds(
+        seeds: Map<String, Long>,
+        profileId: Int? = null
+    ) = withContext(Dispatchers.IO) {
         mutex.withLock {
-            if (snapshotStorage.isRetired(profileId)) return@withContext
             try {
-                atomicWrite(snapshotFile("nonextup", profileId), gson.toJson(seeds))
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                throw cancelled
+                val targetProfileId = profileId ?: profileManager.activeProfileId.value
+                if (profileManager.isProfileDeleted(targetProfileId)) return@withLock
+                val file = noNextUpFile(targetProfileId, createDir = true)
+                val snapshot = seeds.toMap()
+                atomicWrite(file, gson.toJson(snapshot))
+                noNextUpMemoryCache = CachedSnapshot(targetProfileId, file.lastModified(), file.length(), snapshot)
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to write no next-up cache: ${e.message}")
             }
         }
     }
 
-    /** Deletes snapshots for the profile where the request started. */
-    suspend fun clearAll() = clearAll(profileManager.activeProfileId.value)
+    private fun premiereFile(profileId: Int, createDir: Boolean = false): File =
+        File(cacheDir(createDir), "premieres_${profileId}.json")
 
-    suspend fun clearAll(profileId: Int) {
-        try {
-            snapshotStorage.clearProfile(profileId)
-        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-            throw cancelled
-        } catch (e: Exception) {
-            Log.w(TAG, "Failed to clear CW enrichment cache: ${e.message}")
+    suspend fun getPremiereEnrichments(): List<CachedPremiereEnrichment> =
+        getPremiereEnrichments(profileManager.activeProfileId.value)
+
+    suspend fun getPremiereEnrichments(profileId: Int): List<CachedPremiereEnrichment> = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            try {
+                val file = premiereFile(profileId)
+                if (!file.exists()) {
+                    if (premiereMemoryCache?.profileId == profileId) premiereMemoryCache = null
+                    return@withContext emptyList()
+                }
+                val lastModified = file.lastModified()
+                val length = file.length()
+                val cached = premiereMemoryCache
+                if (cached != null &&
+                    cached.profileId == profileId &&
+                    cached.lastModified == lastModified &&
+                    cached.length == length
+                ) {
+                    return@withContext cached.value
+                }
+                val parsed: List<CachedPremiereEnrichment> = gson.fromJson<List<CachedPremiereEnrichment>>(
+                    file.readText(),
+                    object : TypeToken<List<CachedPremiereEnrichment>>() {}.type
+                ) ?: emptyList()
+                premiereMemoryCache = CachedSnapshot(profileId, lastModified, length, parsed)
+                parsed
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to read premiere cache: ${e.message}")
+                emptyList()
+            }
         }
+    }
+
+    suspend fun savePremiereEnrichments(
+        items: List<CachedPremiereEnrichment>,
+        profileId: Int? = null
+    ) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            try {
+                val targetProfileId = profileId ?: profileManager.activeProfileId.value
+                if (profileManager.isProfileDeleted(targetProfileId)) return@withLock
+                val file = premiereFile(targetProfileId, createDir = true)
+                val snapshot = items.toList()
+                atomicWrite(file, gson.toJson(snapshot))
+                premiereMemoryCache = CachedSnapshot(targetProfileId, file.lastModified(), file.length(), snapshot)
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to write premiere cache: ${e.message}")
+            }
+        }
+    }
+
+    /**
+     * Deletes all CW enrichment cache files of [profileId]. The caller captures it when the user
+     * asks, so a switch before this takes the lock cannot clear the profile that became active.
+     */
+    suspend fun clearAll(profileId: Int) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            try {
+                nextUpFile(profileId).delete()
+                inProgressFile(profileId).delete()
+                noNextUpFile(profileId).delete()
+                premiereFile(profileId).delete()
+                nextUpMemoryCache = null
+                inProgressMemoryCache = null
+                noNextUpMemoryCache = null
+                premiereMemoryCache = null
+                lastNextUpHash = 0
+                lastInProgressHash = 0
+                Log.d(TAG, "Cleared CW enrichment cache for profile $profileId")
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to clear CW enrichment cache: ${e.message}")
+            }
+        }
+        _cacheCleared.value++
     }
 
     private fun atomicWrite(target: File, content: String) {

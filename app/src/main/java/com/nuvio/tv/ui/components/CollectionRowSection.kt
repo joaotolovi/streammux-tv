@@ -6,6 +6,9 @@
 
 package com.nuvio.tv.ui.components
 
+import stream.streammux.tv.look.slipsUnderMenu
+import stream.streammux.tv.look.underMenu
+import com.nuvio.tv.ui.util.restoreRowFocus
 import com.nuvio.tv.ui.theme.NuvioTheme
 import com.nuvio.tv.ui.util.contentTextDirection
 
@@ -40,7 +43,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.BringIntoViewSpec
@@ -73,8 +75,6 @@ import com.nuvio.tv.domain.model.Collection
 import com.nuvio.tv.domain.model.CardDepthSurface
 import com.nuvio.tv.domain.model.CollectionFolder
 import com.nuvio.tv.domain.model.PosterShape
-import com.nuvio.tv.ui.v2.components.arcSurfaceColor
-import com.nuvio.tv.ui.v2.components.arcTileBorder
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -152,8 +152,9 @@ fun CollectionRowSection(
         val defaultBringIntoViewSpec = LocalBringIntoViewSpec.current
         val layoutDirection = LocalLayoutDirection.current
         val isRtl = layoutDirection == LayoutDirection.Rtl
-        val horizontalBringIntoViewSpec = remember(density, defaultBringIntoViewSpec, isRtl) {
-            val startPx = with(density) { NuvioTheme.spacing.xxxl.roundToPx() }
+        val menu = stream.streammux.tv.look.LocalBesideMenu.current
+        val horizontalBringIntoViewSpec = remember(density, defaultBringIntoViewSpec, isRtl, menu) {
+            val startPx = with(density) { (NuvioTheme.spacing.xxxl + menu).roundToPx() }
             @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
             object : BringIntoViewSpec {
                 override val scrollAnimationSpec: AnimationSpec<Float> =
@@ -180,29 +181,26 @@ fun CollectionRowSection(
             }
         }
 
-        // Read apart from composition: the row's layout is rewritten on every measure.
-        val restorerTarget by remember(listState, collection) {
-            derivedStateOf {
-                val visibleIndices = listState.layoutInfo.visibleItemsInfo.map { it.index }
-                val restoreIdx = lastFocusedItemIndex.takeIf { it in visibleIndices }
-                    ?: visibleIndices.firstOrNull()
-                restoreIdx?.let { index ->
-                    collection.folders.getOrNull(index)?.let { folder ->
-                        itemFocusRequesters[folderFocusKey(index, folder)]
-                    }
-                } ?: FocusRequester.Default
-            }
-        }
-
         CompositionLocalProvider(LocalBringIntoViewSpec provides horizontalBringIntoViewSpec) {
             LazyRow(
                 state = listState,
                 modifier = Modifier
+                    .underMenu()
                     .fillMaxWidth()
                     .focusRequester(rowFocusRequester)
-                    .focusRestorer(restorerTarget)
+                    .restoreRowFocus {
+                        val visibleIndices = listState.layoutInfo.visibleItemsInfo.map { it.index }
+                        val restoreIdx = lastFocusedItemIndex.takeIf { it in visibleIndices }
+                            ?: visibleIndices.firstOrNull()
+                        restoreIdx?.let { index ->
+                            collection.folders.getOrNull(index)?.let { folder ->
+                                itemFocusRequesters[folderFocusKey(index, folder)]
+                            }
+                        }
+                            ?: FocusRequester.Default
+                    }
                     .focusGroup(),
-                contentPadding = PaddingValues(start = NuvioTheme.spacing.xxxl, end = 200.dp),
+                contentPadding = PaddingValues(start = NuvioTheme.spacing.xxxl + menu, end = 200.dp),
                 horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.lg)
             ) {
                 itemsIndexed(
@@ -235,7 +233,7 @@ fun CollectionRowSection(
                                 currentOnFolderFocused(collection, folder)
                             }
                         },
-                        modifier = if (isEntryTarget) Modifier.focusRequester(entryFocusRequester!!) else Modifier,
+                        modifier = Modifier.slipsUnderMenu(listState, index).then(if (isEntryTarget) Modifier.focusRequester(entryFocusRequester!!) else Modifier),
                         focusRequester = itemFocusRequesters.getOrPut(
                             folderFocusKey(index, folder)
                         ) { FocusRequester() }
@@ -260,7 +258,6 @@ private fun FolderCard(
     val tileWidth: Dp
     val tileHeight: Dp
     var isFocused by remember { mutableStateOf(false) }
-    val cutRing = com.nuvio.tv.ui.v2.components.ObsidianGlass.originalCutRing()
     when (folder.tileShape) {
         PosterShape.POSTER -> { tileWidth = posterCardStyle.width; tileHeight = posterCardStyle.height }
         PosterShape.LANDSCAPE -> { tileWidth = posterCardStyle.width * (16f / 9f); tileHeight = posterCardStyle.width }
@@ -279,7 +276,6 @@ private fun FolderCard(
         enabled = collection.focusGlowEnabled
     )
 
-    val restEdge = if (coverRequest == null) arcTileBorder(shape) else Border.None
     Card(
         onClick = onClick,
         modifier = modifier
@@ -292,12 +288,11 @@ private fun FolderCard(
             },
         shape = CardDefaults.shape(shape = shape),
         colors = CardDefaults.colors(
-            containerColor = arcSurfaceColor(NuvioTheme.colors.BackgroundCard),
-            focusedContainerColor = arcSurfaceColor(NuvioTheme.colors.BackgroundCard)
+            containerColor = NuvioTheme.colors.BackgroundCard,
+            focusedContainerColor = NuvioTheme.colors.BackgroundCard
         ),
         border = CardDefaults.border(
-            border = restEdge,
-            focusedBorder = if (cutRing) Border.None else Border(
+            focusedBorder = Border(
                 border = NuvioTheme.focusRing.border(posterCardStyle.focusedBorderWidth),
                 shape = shape
             )
@@ -309,7 +304,6 @@ private fun FolderCard(
             modifier = Modifier
                 .fillMaxSize()
                 .clip(shape)
-                .then(with(com.nuvio.tv.ui.v2.components.ObsidianGlass) { Modifier.originalCardRing(shape, { isFocused }, cutRing) })
                 .nuvioCardDepth(
                     shape = shape,
                     surface = CardDepthSurface.POSTERS,
@@ -317,18 +311,14 @@ private fun FolderCard(
                 )
         ) {
             if (coverRequest != null) {
-                var cropCover by remember(activeImageUrl, folder.tileShape) { mutableStateOf(false) }
                 AsyncImage(
                     model = coverRequest,
                     contentDescription = if (folder.hideTitle) folder.title else null,
                     modifier = Modifier
                         .fillMaxSize()
                         .clip(shape),
-                    contentScale = if (cropCover) ContentScale.Crop else ContentScale.FillBounds,
-                    onSuccess = {
-                        loadedCover.value = it.result.image
-                        cropCover = wideFolderCoverNeedsCrop(folder.tileShape, it.result.image.width, it.result.image.height)
-                    }
+                    contentScale = ContentScale.FillBounds,
+                    onSuccess = { loadedCover.value = it.result.image }
                 )
             } else if (!folder.coverEmoji.isNullOrBlank()) {
                 Box(

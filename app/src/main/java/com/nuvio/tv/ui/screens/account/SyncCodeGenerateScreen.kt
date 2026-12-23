@@ -2,8 +2,6 @@
 
 package com.nuvio.tv.ui.screens.account
 
-import com.nuvio.tv.ui.v2.components.arcSurface
-import com.nuvio.tv.ui.v2.components.SurfaceKind
 import com.nuvio.tv.ui.theme.NuvioTheme
 
 import androidx.activity.compose.BackHandler
@@ -25,6 +23,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -59,7 +58,10 @@ fun SyncCodeGenerateScreen(
         Column(
             modifier = Modifier
                 .fillMaxWidth(0.5f)
-                .arcSurface(SurfaceKind.PANEL, RoundedCornerShape(20.dp), NuvioTheme.colors.BackgroundElevated)
+                .background(
+                    color = NuvioTheme.colors.BackgroundElevated,
+                    shape = RoundedCornerShape(20.dp)
+                )
                 .padding(NuvioTheme.spacing.xxl),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -161,7 +163,7 @@ fun SyncCodeGenerateScreen(
                     Text(
                         text = uiState.error ?: "",
                         style = MaterialTheme.typography.bodySmall,
-                        color = NuvioTheme.colors.Error
+                        color = Color(0xFFF44336)
                     )
                 }
 

@@ -131,9 +131,7 @@ class TrailerServiceCandidateRankingTest {
             tmdbApi = tmdbApi,
             inAppYouTubeExtractor = extractor,
             tmdbSettingsDataStore = tmdbSettingsDataStore,
-            tmdbService = tmdbService,
-            imdbTrailerResolver = relaxedImdbResolver(),
-            trailerSettingsDataStore = mockk(relaxed = true)
+            tmdbService = tmdbService
         )
 
         val result = service.getExternalTrailerUrl(tmdbId = "123", type = "movie")
@@ -175,9 +173,7 @@ class TrailerServiceCandidateRankingTest {
             tmdbApi = tmdbApi,
             inAppYouTubeExtractor = extractor,
             tmdbSettingsDataStore = tmdbSettingsDataStore,
-            tmdbService = tmdbService,
-            imdbTrailerResolver = relaxedImdbResolver(),
-            trailerSettingsDataStore = mockk(relaxed = true)
+            tmdbService = tmdbService
         )
 
         val result = service.getExternalTrailerUrl(tmdbId = "123", type = "movie")

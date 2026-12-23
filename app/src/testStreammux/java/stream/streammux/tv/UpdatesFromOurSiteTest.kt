@@ -3,7 +3,9 @@ package stream.streammux.tv
 import com.nuvio.tv.BuildConfig
 import com.nuvio.tv.core.build.AppFeaturePolicy
 import com.nuvio.tv.data.remote.api.GitHubReleaseApi
+import com.nuvio.tv.updater.UpdateChannel
 import com.nuvio.tv.updater.UpdateRepository
+import com.nuvio.tv.updater.VersionUtils
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.test.runTest
@@ -40,19 +42,19 @@ class UpdatesFromOurSiteTest {
     }
 
     @Test
-    fun `a newer version of ours is offered on any TV`() = runTest {
-        assertTrue(AppFeaturePolicy.inAppUpdatesEnabled && BuildConfig.UPDATE_CHECK_ENABLED)
-        for (abi in listOf("armeabi-v7a", "arm64-v8a")) {
-            val update = repository(BuildConfig.VERSION_CODE + 1).getLatestUpdate(listOf(abi)).getOrThrow()
+    fun `a newer version of ours is offered, whatever channel an older app chose`() = runTest {
+        assertTrue(AppFeaturePolicy.inAppUpdatesEnabled)
+        for (channel in UpdateChannel.entries) {
+            val update = repository(BuildConfig.VERSION_CODE + 1).getLatestUpdate(channel).getOrThrow()
             assertEquals("Novidades", update.notes)
             assertEquals("https://streammux.stream/download/StreamMux-TV-9.9.9.apk", update.assetUrl)
+            assertTrue(VersionUtils.isRemoteNewer(update.tag, BuildConfig.VERSION_NAME))
         }
         assertTrue(asked, Regex("https://streammux\\.stream/updates/[a-z]+/repos/streammux/tv/releases\\?.*").matches(asked))
     }
 
     @Test
-    fun `the installed version and files from elsewhere are not`() = runTest {
-        assertTrue(repository(BuildConfig.VERSION_CODE).getLatestUpdate(listOf("arm64-v8a")).isFailure)
-        assertTrue(repository(BuildConfig.VERSION_CODE + 1, "https://example.com/x.apk").getLatestUpdate(listOf("arm64-v8a")).isFailure)
+    fun `files from elsewhere are not`() = runTest {
+        assertTrue(repository(BuildConfig.VERSION_CODE + 1, "https://example.com/x.apk").getLatestUpdate(UpdateChannel.STABLE).isFailure)
     }
 }

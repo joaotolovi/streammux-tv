@@ -9,7 +9,6 @@ data class PlaybackIssueReportRequestDto(
     @Json(name = "createdAtMs") val createdAtMs: Long,
     @Json(name = "app") val app: PlaybackIssueAppDto,
     @Json(name = "device") val device: PlaybackIssueDeviceDto,
-    @Json(name = "display") val display: PlaybackIssueDisplayDto? = null,
     @Json(name = "content") val content: PlaybackIssueContentDto,
     @Json(name = "stream") val stream: PlaybackIssueStreamDto,
     @Json(name = "player") val player: PlaybackIssuePlayerDto,
@@ -17,166 +16,7 @@ data class PlaybackIssueReportRequestDto(
     @Json(name = "error") val error: PlaybackIssueErrorDto,
     @Json(name = "diagnostics") val diagnostics: PlaybackIssueDiagnosticsDto,
     @Json(name = "playbackSettings") val playbackSettings: PlaybackIssuePlaybackSettingsDto? = null,
-    @Json(name = "playbackAnalytics") val playbackAnalytics: PlaybackIssuePlaybackAnalyticsDto? = null,
-    @Json(name = "viewer") val viewer: PlaybackIssueViewerDto? = null,
-    @Json(name = "recorder") val recorder: PlaybackIssueRecorderDto? = null,
-    @Json(name = "network") val network: PlaybackIssueNetworkDto? = null,
-    @Json(name = "box") val box: PlaybackIssueBoxDto? = null,
-    @Json(name = "extra") val extra: Map<String, String>? = null
-)
-
-/** The screen mode while the report is built, and how the film's frame rate fits it. */
-@JsonClass(generateAdapter = true)
-data class PlaybackIssueDisplayDto(
-    @Json(name = "modeId") val modeId: Int? = null,
-    @Json(name = "refreshHz") val refreshHz: Float?,
-    @Json(name = "width") val width: Int?,
-    @Json(name = "height") val height: Int?,
-    @Json(name = "refreshRatesAtThisSize") val refreshRatesAtThisSize: List<Float> = emptyList(),
-    /** Every mode the box offers, "WxH 23.976Hz", the active one ending in "*"; at most 40. */
-    @Json(name = "allModes") val allModes: List<String> = emptyList(),
-    /** How many modes Android listed, not capped. */
-    @Json(name = "modeCount") val modeCount: Int? = null,
-    @Json(name = "hdrTypes") val hdrTypes: List<String> = emptyList(),
-    @Json(name = "systemMatchFrameRate") val systemMatchFrameRate: String = "unknown",
-    @Json(name = "arcFrameRateMatching") val arcFrameRateMatching: String? = null,
-    @Json(name = "filmFps") val filmFps: Float? = null,
-    @Json(name = "measuredHz") val measuredHz: Float? = null,
-    @Json(name = "cadence") val cadence: String = "unknown",
-    @Json(name = "arcTarget") val arcTarget: PlaybackIssueAfrTargetDto? = null,
-    /** Rates the screen reaches from this mode without a mode change (a QMS or seamless switch). */
-    @Json(name = "seamlessRates") val seamlessRates: List<Float> = emptyList(),
-    /** True on a box that sets the TV's output itself (Realtek): width and height are its menu's, not the TV's. */
-    @Json(name = "boxSetsOwnOutput") val boxSetsOwnOutput: Boolean? = null
-)
-
-/** The mode Arc's frame rate matching asked for, and whether the screen reports that mode now. */
-@JsonClass(generateAdapter = true)
-data class PlaybackIssueAfrTargetDto(
-    @Json(name = "modeId") val modeId: Int,
-    @Json(name = "refreshHz") val refreshHz: Float,
-    @Json(name = "width") val width: Int,
-    @Json(name = "height") val height: Int,
-    @Json(name = "videoFps") val videoFps: Float,
-    @Json(name = "fromModeId") val fromModeId: Int,
-    @Json(name = "result") val result: String,
-    @Json(name = "displayOnTarget") val displayOnTarget: Boolean?
-)
-
-@JsonClass(generateAdapter = true)
-data class PlaybackIssueRecorderDto(
-    @Json(name = "enabled") val enabled: Boolean,
-    @Json(name = "sampleCount") val sampleCount: Int,
-    @Json(name = "coveredMs") val coveredMs: Long,
-    @Json(name = "samples") val samples: PlaybackIssueRecorderSamplesDto?,
-    @Json(name = "eventLines") val eventLines: List<String>,
-    @Json(name = "recording") val recording: PlaybackIssueRecordingDto? = null,
-    @Json(name = "marks") val marks: List<PlaybackIssueMarkDto> = emptyList(),
-    @Json(name = "trimmedSamples") val trimmedSamples: Int = 0,
-    @Json(name = "trimmedEventLines") val trimmedEventLines: Int = 0,
-    @Json(name = "settings") val settings: Map<String, String>? = null,
-    @Json(name = "route") val route: Map<String, String>? = null,
-    @Json(name = "logLines") val logLines: List<String> = emptyList()
-)
-
-@JsonClass(generateAdapter = true)
-data class PlaybackIssueRecordingDto(
-    @Json(name = "startedAtMs") val startedAtMs: Long,
-    @Json(name = "lengthMs") val lengthMs: Long,
-    @Json(name = "endedBy") val endedBy: String?,
-    @Json(name = "logBytes") val logBytes: Long = 0L,
-    @Json(name = "logCapped") val logCapped: Boolean = false,
-    @Json(name = "frameBucketEdgesMs") val frameBucketEdgesMs: List<Int>
-)
-
-@JsonClass(generateAdapter = true)
-data class PlaybackIssueMarkDto(
-    @Json(name = "wallMs") val wallMs: Long,
-    @Json(name = "positionMs") val positionMs: Long?,
-    @Json(name = "elapsedMs") val elapsedMs: Long
-)
-
-@JsonClass(generateAdapter = true)
-data class PlaybackIssueRecorderSamplesDto(
-    @Json(name = "ageMs") val ageMs: List<Long>,
-    @Json(name = "readyAheadMs") val readyAheadMs: List<Int?>,
-    @Json(name = "droppedFrames") val droppedFrames: List<Int?>,
-    @Json(name = "audioUnderruns") val audioUnderruns: List<Int?>,
-    @Json(name = "ownCpuTenthsOfPercent") val ownCpuTenthsOfPercent: List<Int?>,
-    @Json(name = "rssKb") val rssKb: List<Int?>,
-    @Json(name = "javaHeapKb") val javaHeapKb: List<Int?>,
-    @Json(name = "nativeHeapKb") val nativeHeapKb: List<Int?>,
-    @Json(name = "memAvailableKb") val memAvailableKb: List<Int?>,
-    @Json(name = "bufferCapKb") val bufferCapKb: List<Int?>,
-    @Json(name = "thermalStatus") val thermalStatus: List<Int?>,
-    @Json(name = "loaderActive") val loaderActive: List<Int?>,
-    @Json(name = "tunnelled") val tunnelled: List<Int?>,
-    @Json(name = "playing") val playing: List<Int?>,
-    @Json(name = "skippedFrames") val skippedFrames: List<Int?> = emptyList(),
-    @Json(name = "frameLeadUs") val frameLeadUs: List<Int?> = emptyList(),
-    @Json(name = "audioJitterAvgMs") val audioJitterAvgMs: List<Int?> = emptyList(),
-    @Json(name = "audioJitterMaxMs") val audioJitterMaxMs: List<Int?> = emptyList(),
-    @Json(name = "fillerCount") val fillerCount: List<Int?> = emptyList(),
-    @Json(name = "audioPositionMs") val audioPositionMs: List<Int?> = emptyList(),
-    @Json(name = "speedPercent") val speedPercent: List<Int?> = emptyList(),
-    @Json(name = "connections") val connections: List<Int?> = emptyList(),
-    @Json(name = "watchedMs") val watchedMs: List<Int?> = emptyList(),
-    @Json(name = "swapFreeKb") val swapFreeKb: List<Int?> = emptyList(),
-    @Json(name = "gcCount") val gcCount: List<Int?> = emptyList(),
-    @Json(name = "gcMs") val gcMs: List<Int?> = emptyList(),
-    @Json(name = "gcBlockingMs") val gcBlockingMs: List<Int?> = emptyList(),
-    @Json(name = "audioQueueMs") val audioQueueMs: List<Int?> = emptyList(),
-    @Json(name = "busyFlags") val busyFlags: List<Int?> = emptyList(),
-    @Json(name = "subtitleCues") val subtitleCues: List<Int?> = emptyList(),
-    @Json(name = "subtitlePictureCues") val subtitlePictureCues: List<Int?> = emptyList(),
-    @Json(name = "audioHeadMs") val audioHeadMs: List<Int?> = emptyList(),
-    @Json(name = "audioLatencyMs") val audioLatencyMs: List<Int?> = emptyList(),
-    @Json(name = "audioClockSource") val audioClockSource: List<Int?> = emptyList(),
-    @Json(name = "audioWriteStalls") val audioWriteStalls: List<Int?> = emptyList(),
-    @Json(name = "videoPath") val videoPath: List<Int?> = emptyList(),
-    @Json(name = "pictureHolds") val pictureHolds: List<Int?> = emptyList(),
-    @Json(name = "videoClockCorrections") val videoClockCorrections: List<Int?> = emptyList(),
-    @Json(name = "pictureOffsetMs") val pictureOffsetMs: List<Int?> = emptyList(),
-    /** One row per sample; an empty row is a sample whose frame times could not be measured. */
-    @Json(name = "frameBuckets") val frameBuckets: List<List<Int>> = emptyList(),
-    @Json(name = "frameBucketEdgesMs") val frameBucketEdgesMs: List<Int> = emptyList(),
-    /** Gaps between the times frames were due on screen, in film frame periods; one row per sample, empty when not timed. */
-    @Json(name = "releaseGapBuckets") val releaseGapBuckets: List<List<Int>> = emptyList(),
-    @Json(name = "releaseGapEdgesFramePeriods") val releaseGapEdgesFramePeriods: List<Float> = emptyList(),
-    /** Frames handed over less than 12 ms before they were due, or late. */
-    @Json(name = "tightFrames") val tightFrames: List<Int?> = emptyList(),
-    /** 1 within five seconds of a start, seek, resume or track change. */
-    @Json(name = "settling") val settling: List<Int?> = emptyList()
-)
-
-@JsonClass(generateAdapter = true)
-data class PlaybackIssueNetworkDto(
-    @Json(name = "connection") val connection: String?,
-    @Json(name = "viaVpn") val viaVpn: Boolean,
-    @Json(name = "wifiGeneration") val wifiGeneration: Int? = null,
-    @Json(name = "wifiBandGhz") val wifiBandGhz: String? = null,
-    @Json(name = "wifiSignalDbm") val wifiSignalDbm: Int? = null,
-    @Json(name = "wifiLinkMbps") val wifiLinkMbps: Int? = null,
-    @Json(name = "ethernetSpeedMbps") val ethernetSpeedMbps: Int? = null
-)
-
-@JsonClass(generateAdapter = true)
-data class PlaybackIssueBoxDto(
-    @Json(name = "socModel") val socModel: String?,
-    @Json(name = "totalMemoryMb") val totalMemoryMb: Long?,
-    @Json(name = "lowRamDevice") val lowRamDevice: Boolean?,
-    @Json(name = "freeStorageMb") val freeStorageMb: Long?,
-    @Json(name = "uptimeSeconds") val uptimeSeconds: Long,
-    @Json(name = "swapTotalMb") val swapTotalMb: Long? = null
-)
-
-@JsonClass(generateAdapter = true)
-data class PlaybackIssueViewerDto(
-    @Json(name = "problems") val problems: List<String>,
-    @Json(name = "whenHappened") val whenHappened: String? = null,
-    @Json(name = "note") val note: String? = null,
-    @Json(name = "checkShown") val checkShown: String? = null,
-    @Json(name = "checkCounted") val checkCounted: String? = null
+    @Json(name = "playbackAnalytics") val playbackAnalytics: PlaybackIssuePlaybackAnalyticsDto? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -184,8 +24,7 @@ data class PlaybackIssueAppDto(
     @Json(name = "applicationId") val applicationId: String,
     @Json(name = "versionName") val versionName: String,
     @Json(name = "versionCode") val versionCode: Long,
-    @Json(name = "debugBuild") val debugBuild: Boolean,
-    @Json(name = "commit") val commit: String? = null
+    @Json(name = "debugBuild") val debugBuild: Boolean
 )
 
 @JsonClass(generateAdapter = true)
@@ -196,12 +35,7 @@ data class PlaybackIssueDeviceDto(
     @Json(name = "product") val product: String,
     @Json(name = "androidRelease") val androidRelease: String,
     @Json(name = "sdkInt") val sdkInt: Int,
-    @Json(name = "supportedAbis") val supportedAbis: List<String>,
-    @Json(name = "fingerprint") val fingerprint: String? = null,
-    @Json(name = "incremental") val incremental: String? = null,
-    @Json(name = "securityPatch") val securityPatch: String? = null,
-    @Json(name = "kernelRelease") val kernelRelease: String? = null,
-    @Json(name = "kernelBuild") val kernelBuild: List<String>? = null
+    @Json(name = "supportedAbis") val supportedAbis: List<String>
 )
 
 @JsonClass(generateAdapter = true)
@@ -231,10 +65,7 @@ data class PlaybackIssueStreamDto(
     @Json(name = "videoHash") val videoHash: String?,
     @Json(name = "videoSize") val videoSize: Long?,
     @Json(name = "requestHeaderNames") val requestHeaderNames: List<String>,
-    @Json(name = "responseHeaderNames") val responseHeaderNames: List<String>,
-    @Json(name = "filename") val filename: String? = null,
-    @Json(name = "provider") val provider: String? = null,
-    @Json(name = "sourceDetail") val sourceDetail: String? = null
+    @Json(name = "responseHeaderNames") val responseHeaderNames: List<String>
 )
 
 @JsonClass(generateAdapter = true)
@@ -356,10 +187,7 @@ data class PlaybackIssuePlaybackSettingsDto(
     @Json(name = "secondaryPreferredAudioLanguage") val secondaryPreferredAudioLanguage: String?,
     @Json(name = "preferredSubtitleLanguage") val preferredSubtitleLanguage: String,
     @Json(name = "secondaryPreferredSubtitleLanguage") val secondaryPreferredSubtitleLanguage: String?,
-    @Json(name = "tertiaryPreferredSubtitleLanguage") val tertiaryPreferredSubtitleLanguage: String? = null,
     @Json(name = "useForcedSubtitles") val useForcedSubtitles: Boolean,
-    @Json(name = "preferSdhSubtitles") val preferSdhSubtitles: Boolean = false,
-    @Json(name = "stripSdhEffective") val stripSdhEffective: Boolean = false,
     @Json(name = "showOnlyPreferredSubtitleLanguages") val showOnlyPreferredSubtitleLanguages: Boolean,
     @Json(name = "useLibass") val useLibass: Boolean,
     @Json(name = "activePlayerUsesLibass") val activePlayerUsesLibass: Boolean,
@@ -371,6 +199,7 @@ data class PlaybackIssuePlaybackSettingsDto(
     @Json(name = "showPlayerLoadingStatus") val showPlayerLoadingStatus: Boolean,
     @Json(name = "playbackIssueReportsEnabled") val playbackIssueReportsEnabled: Boolean,
     @Json(name = "dv5ToDv81Enabled") val dv5ToDv81Enabled: Boolean,
+    @Json(name = "dv7ToDv81PreserveMappingEnabled") val dv7ToDv81PreserveMappingEnabled: Boolean,
     @Json(name = "dv7HandlingMode") val dv7HandlingMode: String,
     @Json(name = "dv7LibdoviModeOverride") val dv7LibdoviModeOverride: Int,
     @Json(name = "stripHdr10PlusSei") val stripHdr10PlusSei: Boolean,
@@ -571,6 +400,5 @@ data class PlaybackIssuePlaybackEventDto(
 @JsonClass(generateAdapter = true)
 data class PlaybackIssueReportResponseDto(
     @Json(name = "reportId") val reportId: String? = null,
-    @Json(name = "id") val id: String? = null,
-    @Json(name = "followUrl") val followUrl: String? = null
+    @Json(name = "id") val id: String? = null
 )
