@@ -3,8 +3,24 @@ package com.nuvio.tv.data.trailer
 data class TrailerPlaybackSource(
     val videoUrl: String,
     val audioUrl: String? = null,
-    val youtubeKey: String? = null
+    val youtubeKey: String? = null,
+    /** Language of the audio picked, where the video has more than one. */
+    val audioLanguage: String? = null,
+    /** Height of the picture as if it were 16:9, null when unknown. */
+    val lines: Int? = null
 )
+
+/**
+ * The sound at [audioUrl], from another copy of the trailer than the picture, in which every moment comes [ms]
+ * milliseconds earlier. It travels with the address, after a mark that is never sent.
+ */
+internal fun soundAhead(audioUrl: String, ms: Int): String = "$audioUrl$AHEAD$ms"
+
+/** The address of a sound, and by how many milliseconds it is ahead of the picture. */
+internal fun splitAhead(audioUrl: String): Pair<String, Long> =
+    audioUrl.substringBefore(AHEAD) to (audioUrl.substringAfter(AHEAD, "").toLongOrNull() ?: 0L)
+
+private const val AHEAD = "#ahead="
 
 data class TrailerSubtitleTrack(
     val languageCode: String,

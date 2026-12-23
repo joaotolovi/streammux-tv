@@ -1,13 +1,20 @@
 package com.nuvio.tv.core.player
 
 import android.graphics.Bitmap
+import android.os.Handler
+import android.os.Looper
+import android.view.PixelCopy
+import android.view.SurfaceView
 import android.view.TextureView
+import kotlin.coroutines.resume
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.math.abs
 
 object LetterboxDetector {
 
     const val SAMPLE_INTERVAL_MS = 400L
-    private const val SAMPLE_WINDOW_FRACTION = 0.2f
+    // Trailers full of logos and dark scenes need longer than Nuvio gives them.
+    private val SAMPLE_WINDOW_FRACTION = if (com.nuvio.tv.BuildConfig.STREAMMUX) 0.6f else 0.2f
 
     const val SAMPLE_WIDTH = 64
     const val SAMPLE_HEIGHT = 120
@@ -32,6 +39,15 @@ object LetterboxDetector {
 
     fun isSampleWindowOver(positionMs: Long, durationMs: Long): Boolean =
         durationMs > 0 && positionMs >= durationMs * SAMPLE_WINDOW_FRACTION
+
+    /** Subtitles written on the lower bar, while the upper one stays black: cutting the bars would cut them. */
+    fun hasWordsOnBar(pixels: IntArray, width: Int, height: Int, bar: Float): Boolean {
+        val rows = ((bar - EDGE_PADDING * 2) * height).toInt()
+        if (rows <= 0 || pixels.size < width * height) return false
+        return (0 until rows).all { isDarkRow(pixels, width, it) } && (height - rows until height).any { !isDarkRow(pixels, width, it) }
+    }
+
+    fun barFor(zoom: Float): Float = if (zoom <= 1f) 0f else (1f - 1f / zoom) / 2f
 
     fun zoomFor(bar: Float): Float = if (bar <= 0f) 1f else 1f / (1f - 2f * bar)
 
@@ -65,6 +81,24 @@ class LetterboxSampler {
     fun sample(textureView: TextureView): Float? {
         if (!textureView.isAvailable) return null
         textureView.getBitmap(bitmap)
+        bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+        return LetterboxDetector.detectBar(pixels, bitmap.width, bitmap.height)
+    }
+
+    /** Whether the last picture sampled has words on its lower bar. */
+    fun hasWordsOnBar(bar: Float): Boolean = LetterboxDetector.hasWordsOnBar(pixels, bitmap.width, bitmap.height, bar)
+
+    /** The same from a video with a layer of its own, which has to be asked for its picture. */
+    suspend fun sample(surfaceView: SurfaceView): Float? {
+        if (!surfaceView.holder.surface.isValid) return null
+        val copied = suspendCancellableCoroutine { waiting ->
+            try {
+                PixelCopy.request(surfaceView, bitmap, { result -> waiting.resume(result == PixelCopy.SUCCESS) }, Handler(Looper.getMainLooper()))
+            } catch (e: IllegalArgumentException) {
+                waiting.resume(false)
+            }
+        }
+        if (!copied) return null
         bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
         return LetterboxDetector.detectBar(pixels, bitmap.width, bitmap.height)
     }

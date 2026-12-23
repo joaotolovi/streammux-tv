@@ -203,7 +203,10 @@ fun SharedTrailerOverlay(
                         seekOverlayState.durationMs = duration
                     },
                     onEnded = onDismiss,
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier.fillMaxSize(),
+                    cropToFill = com.nuvio.tv.BuildConfig.STREAMMUX,
+                    autoCropLetterbox = com.nuvio.tv.BuildConfig.STREAMMUX,
+                    ownLayer = com.nuvio.tv.BuildConfig.STREAMMUX
                 )
             }
 

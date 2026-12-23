@@ -1,5 +1,7 @@
 package stream.streammux.tv.look
 
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.expandVertically
 import android.icu.text.DateFormat
 import android.icu.util.ULocale
 import androidx.compose.animation.AnimatedVisibility
@@ -55,7 +57,7 @@ import java.util.Locale
 /** What a title says of itself between its lettering and its buttons. */
 @Composable
 internal fun TitleWords(
-    meta: Meta, video: Video?, imdb: Float?, tmdb: Float?, play: FocusRequester?,
+    meta: Meta, video: Video?, imdb: Float?, tmdb: Float?, trailer: Boolean, play: FocusRequester?,
     onFocused: () -> Unit, onReadAll: () -> Unit, onCut: (Boolean) -> Unit
 ) {
     val context = LocalContext.current
@@ -69,16 +71,24 @@ internal fun TitleWords(
     }
     Column {
         GenreLine(genres, meta.ageRating?.trim())
-        meta.description?.takeIf(String::isNotBlank)?.let {
-            Spacer(Modifier.height(10.dp))
-            Synopsis(it, play, onFocused, onReadAll, onCut)
-        }
-        val told = facts.isNotEmpty() || imdb != null || tmdb != null
-        if (told) Spacer(Modifier.height(9.dp))
-        if (told) Row(Modifier.height(16.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
-            if (facts.isNotEmpty()) Text(facts, style = Type.info, color = Tone.Info, maxLines = 1)
-            imdb?.let { Score("IMDb", String.format(Locale.getDefault(), "%.1f", it)) }
-            tmdb?.let { Score("TMDB", "${(it * 10).toInt()}%") }
+        // Over a trailer there is nothing to read: the title comes down to the buttons, which stay where they are.
+        AnimatedVisibility(
+            !trailer, enter = fadeIn(tween(350, 150)) + expandVertically(tween(400), Alignment.Top),
+            exit = fadeOut(tween(300)) + shrinkVertically(tween(600), Alignment.Top)
+        ) {
+            Column {
+                meta.description?.takeIf(String::isNotBlank)?.let {
+                    Spacer(Modifier.height(10.dp))
+                    Synopsis(it, play, onFocused, onReadAll, onCut)
+                }
+                val told = facts.isNotEmpty() || imdb != null || tmdb != null
+                if (told) Spacer(Modifier.height(9.dp))
+                if (told) Row(Modifier.height(16.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+                    if (facts.isNotEmpty()) Text(facts, style = Type.info, color = Tone.Info, maxLines = 1)
+                    imdb?.let { Score("IMDb", String.format(Locale.getDefault(), "%.1f", it)) }
+                    tmdb?.let { Score("TMDB", "${(it * 10).toInt()}%") }
+                }
+            }
         }
         Spacer(Modifier.height(15.dp))
     }
@@ -105,7 +115,7 @@ private fun Synopsis(text: String, play: FocusRequester?, onFocused: () -> Unit,
     var focused by remember { mutableStateOf(false) }
     val readMore = stringResource(R.string.hero_synopsis_read_more)
     Text(
-        text, style = Type.body, color = if (focused) Tone.Info else Tone.Body, maxLines = 4, overflow = TextOverflow.Ellipsis,
+        text, style = Type.body, color = if (focused) Tone.Info else Tone.Synopsis, maxLines = 4, overflow = TextOverflow.Ellipsis,
         onTextLayout = { if (cut != it.hasVisualOverflow) { cut = it.hasVisualOverflow; onCut(cut) } },
         // The room around the words is there with and without the focus, so that nothing moves.
         modifier = Modifier.offset(x = (-8).dp)
@@ -129,14 +139,14 @@ internal fun Credits(meta: Meta, modifier: Modifier = Modifier) {
             fun line(label: String, names: List<String>) {
                 if (names.isEmpty()) return
                 if (length > 0) append('\n')
-                withStyle(SpanStyle(color = Tone.Label)) { append("$label ") }
+                withStyle(SpanStyle(color = Color.White.copy(alpha = .60f))) { append("$label ") }
                 append(names.joinToString(", "))
             }
             line(starring, cast)
             line(directing, meta.director.take(2))
         }
     }
-    if (text.isNotEmpty()) Text(text, modifier.width(214.dp), style = Type.body, color = Tone.Body, maxLines = 4, overflow = TextOverflow.Ellipsis)
+    if (text.isNotEmpty()) Text(text, modifier.width(214.dp), style = Type.body, color = Tone.Synopsis, maxLines = 4, overflow = TextOverflow.Ellipsis)
 }
 
 private fun dated(raw: String?): String? {

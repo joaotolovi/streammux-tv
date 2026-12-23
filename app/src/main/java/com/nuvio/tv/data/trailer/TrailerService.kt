@@ -1,12 +1,15 @@
 package com.nuvio.tv.data.trailer
 
 import android.util.Log
+import com.nuvio.tv.BuildConfig
 import com.nuvio.tv.core.build.AppFeaturePolicy
 import com.nuvio.tv.core.player.TrailerVideoPolicy
 import com.nuvio.tv.core.tmdb.TmdbService
 import com.nuvio.tv.data.local.TmdbSettingsDataStore
 import com.nuvio.tv.data.local.TrailerSettingsDataStore
+import com.nuvio.tv.data.remote.api.TmdbNamesake
 import com.nuvio.tv.data.remote.api.TmdbApi
+import com.nuvio.tv.data.remote.api.TmdbDetailsResponse
 import com.nuvio.tv.data.remote.api.TmdbVideoResult
 import com.nuvio.tv.data.remote.api.TrailerApi
 import java.time.Clock
@@ -17,11 +20,23 @@ import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import stream.streammux.tv.trailer.Clip
+import stream.streammux.tv.trailer.Found
+import stream.streammux.tv.trailer.Heard
+import stream.streammux.tv.trailer.Names
+import stream.streammux.tv.trailer.Tongue
+import stream.streammux.tv.trailer.TrailerChoice
+import stream.streammux.tv.trailer.TrailerSearch
+import stream.streammux.tv.trailer.TrailerHunt
 
 private const val TAG = "TrailerService"
 private const val TMDB_TRAILER_FALLBACK_LANGUAGE = "en-US"
@@ -43,8 +58,13 @@ class TrailerService(
     private val tmdbSettingsDataStore: TmdbSettingsDataStore,
     private val tmdbService: TmdbService,
     private val clock: Clock = Clock.systemUTC(),
-    private val maxTrailerVideoHeight: suspend () -> Int = { Int.MAX_VALUE }
+    private val maxTrailerVideoHeight: suspend () -> Int = { Int.MAX_VALUE },
+    private val trailerSearch: TrailerSearch? = null
 ) {
+    init {
+        trailerSearch?.let { inAppYouTubeExtractor.sessionStore = it.session }
+    }
+
     @Inject
     constructor(
         trailerApi: TrailerApi,
@@ -52,7 +72,8 @@ class TrailerService(
         inAppYouTubeExtractor: InAppYouTubeExtractor,
         tmdbSettingsDataStore: TmdbSettingsDataStore,
         tmdbService: TmdbService,
-        trailerSettingsDataStore: TrailerSettingsDataStore
+        trailerSettingsDataStore: TrailerSettingsDataStore,
+        trailerSearch: TrailerSearch
     ) : this(
         trailerApi = trailerApi,
         tmdbApi = tmdbApi,
@@ -60,7 +81,8 @@ class TrailerService(
         tmdbSettingsDataStore = tmdbSettingsDataStore,
         tmdbService = tmdbService,
         clock = Clock.systemUTC(),
-        maxTrailerVideoHeight = trailerHeightCap(trailerSettingsDataStore)
+        maxTrailerVideoHeight = trailerHeightCap(trailerSettingsDataStore),
+        trailerSearch = trailerSearch.takeIf { BuildConfig.STREAMMUX }
     )
 
     // Cache: "title|year|tmdbId|type|maxHeight" -> trailer playback source (NEGATIVE_CACHE sentinel for misses).
@@ -87,7 +109,9 @@ class TrailerService(
         year: String? = null,
         tmdbId: String? = null,
         type: String? = null,
-        ignoreUseTrailersGate: Boolean = false
+        ignoreUseTrailersGate: Boolean = false,
+        /** For a title that was opened, and not only passed over: worth searches and a comparison of sounds. */
+        thorough: Boolean = false
     ): TrailerPlaybackSource? = withContext(Dispatchers.IO) {
         if (!AppFeaturePolicy.youTubeTrailerPlaybackEnabled) return@withContext null
         // Read the TMDB settings once and reuse for both the "Disable Trailers"
@@ -105,7 +129,8 @@ class TrailerService(
         }
         val tmdbLanguage = normalizeTmdbTrailerLanguage(tmdbSettings?.language)
 
-        val cacheKey = "$title|$year|$tmdbId|$type|${maxTrailerVideoHeight()}"
+        val tongue = if (trailerSearch != null) Tongue.ofUser() else null
+        val cacheKey = "$title|$year|$tmdbId|$type|${maxTrailerVideoHeight()}" + tongue?.let { "|${it.code}-${it.region}|$thorough" }.orEmpty()
 
         cache[cacheKey]?.let { cached ->
             val hit = cached !== NEGATIVE_CACHE
@@ -115,6 +140,12 @@ class TrailerService(
 
         try {
             Log.d(TAG, "Searching trailer: title=$title, year=$year, tmdbId=$tmdbId, type=$type")
+
+            val searched = tongue?.let { searchInUserLanguage(it, title, year, tmdbId, type, thorough) }
+            if (searched?.wanted == true) {
+                cache[cacheKey] = searched.source
+                return@withContext searched.source
+            }
 
             // TMDB-first path. Gated on `useTrailers` above so the
             // user's toggle in TMDB enrichment settings is honored.
@@ -128,6 +159,10 @@ class TrailerService(
             if (tmdbSource != null) {
                 cache[cacheKey] = tmdbSource
                 return@withContext tmdbSource
+            }
+            searched?.source?.let { spare ->
+                cache[cacheKey] = spare
+                return@withContext spare
             }
             Log.w(TAG, "TMDB path exhausted; no YouTube trailer key resolved for backend /trailer fallback")
             // Only cache negative result if tmdbId was available — if null, enrichment
@@ -383,6 +418,116 @@ class TrailerService(
             title = title,
             year = year
         )?.videoUrl
+    }
+
+    /** The trailer the user would rather watch, from YouTube's search and TMDB together. See [TrailerHunt]. */
+    private suspend fun searchInUserLanguage(
+        tongue: Tongue,
+        title: String,
+        year: String?,
+        tmdbId: String?,
+        type: String?,
+        thorough: Boolean
+    ): Found? = coroutineScope {
+        val search = trailerSearch ?: return@coroutineScope null
+        val series = normalizeTmdbMediaType(type) == "tv"
+        val fourK = maxTrailerVideoHeight() > TrailerVideoPolicy.MAX_TRAILER_HEIGHT_WITHOUT_4K
+        val released = year?.toIntOrNull()
+        val id = tmdbId?.toIntOrNull()?.takeIf { BuildConfig.TMDB_API_KEY.isNotBlank() }
+        val names = async(start = CoroutineStart.LAZY) { namesOf(id, series, tongue) }
+        val picks = search.find(
+            title, released, series, tongue, fourK, ask = thorough,
+            names = names::await,
+            listed = {
+                id?.let { listedTrailers(it, series, "${tongue.code}-${tongue.region}") }.orEmpty()
+                    .filter {
+                        it.iso6391.equals(tongue.code, ignoreCase = true) &&
+                            (it.iso31661.isNullOrBlank() || it.iso31661.equals(tongue.region, ignoreCase = true))
+                    }
+                    .map(::clipOf)
+            }
+        )
+        val hunt = TrailerHunt(
+            tongue = tongue,
+            hear = { clip ->
+                getTrailerPlaybackSourceFromYouTubeUrl("https://www.youtube.com/watch?v=${clip.id}", title, year)?.let { source ->
+                    val captions = inAppYouTubeExtractor.captionTracks(source.videoUrl)
+                    Heard(clip, source, source.audioLanguage?.let(::listOf) ?: captions.filter { it.isAutoGenerated }.map { it.languageCode }, captions)
+                }
+            },
+            originals = {
+                search.findOriginals(
+                    title, released, series, fourK, ask = thorough,
+                    names = names::await,
+                    listed = { id?.let { listedTrailers(it, series, TMDB_TRAILER_FALLBACK_LANGUAGE) }.orEmpty().map(::clipOf) }
+                )
+            },
+            shift = { dub, picture -> if (thorough) search.shift(dub, picture) else null },
+            blocked = inAppYouTubeExtractor::isRateLimited
+        )
+        val found = hunt.best(picks)?.also {
+            Log.i(TAG, "Trailer of $title: ${it.how}, ${it.source.youtubeKey}, ${it.source.lines} lines")
+            it.caption?.let { caption -> inAppYouTubeExtractor.alwaysShow(it.source.videoUrl, caption) }
+        }
+        names.cancel()
+        found
+    }
+
+    private suspend fun namesOf(id: Int?, series: Boolean, tongue: Tongue): Names = coroutineScope {
+        if (id == null) return@coroutineScope Names(emptyList(), emptyList())
+        val here = async { tmdbDetails(id, series, "${tongue.code}-${tongue.region}") }
+        val english = async { tmdbDetails(id, series, TMDB_TRAILER_FALLBACK_LANGUAGE) }
+        val others = async {
+            try {
+                (if (series) tmdbApi.getTvAlternativeTitles(id, tmdbService.apiKey()) else tmdbApi.getMovieAlternativeTitles(id, tmdbService.apiKey()))
+                    .body()?.let { it.movieTitles ?: it.tvTitles }.orEmpty()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                emptyList()
+            }
+        }
+        suspend fun named(vararg regions: String) = others.await().filter { it.countryCode in regions }.mapNotNull { it.title }
+        val original = here.await()?.let { it.originalTitle ?: it.originalName }
+        // Without a translation TMDB answers with the original name, which says nothing new.
+        val translated = here.await()?.let { it.title ?: it.name }?.takeIf { it != original }
+        val own = (listOfNotNull(translated) + named(tongue.region)).filter { it.isNotBlank() }.distinct()
+        val elsewhere = (listOfNotNull(english.await()?.let { it.title ?: it.name }, original) + named("US", "GB")).filter { it.isNotBlank() }.distinct()
+        val rivals = listOfNotNull(translated, elsewhere.firstOrNull()).distinct()
+            .map { async { namesakes(it, series, "${tongue.code}-${tongue.region}") } }.awaitAll().flatten()
+            // The unknown ones have no trailers to be mistaken for.
+            .filter { it.id != id && (it.voteCount ?: 0) >= 100 }
+            .filter { other ->
+                listOfNotNull(other.title, other.name, other.originalTitle, other.originalName).any { name -> (own + elsewhere).any { TrailerChoice.same(it, name) } }
+            }
+            .mapNotNull { (it.releaseDate ?: it.firstAirDate)?.take(4)?.toIntOrNull() }.distinct()
+        Names(own, elsewhere, rivals)
+    }
+
+    private suspend fun namesakes(name: String, series: Boolean, language: String): List<TmdbNamesake> = try {
+        tmdbApi.searchByName(if (series) "tv" else "movie", tmdbService.apiKey(), name, language).body()?.results.orEmpty()
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        emptyList()
+    }
+
+    private fun clipOf(video: TmdbVideoResult) = Clip(
+        id = video.key!!.trim(), title = "${video.name.orEmpty()} ${video.type}", fourK = (video.size ?: 0) >= 2160, listed = true
+    )
+
+    private suspend fun listedTrailers(id: Int, series: Boolean, language: String): List<TmdbVideoResult> =
+        (if (series) fetchTmdbTvVideosOnce(id, language) else fetchTmdbMovieVideosOnce(id, language))
+            .filter { it.site.equals("YouTube", ignoreCase = true) && !it.key.isNullOrBlank() && videoTypePriority(it.type) < 2 }
+
+    private suspend fun tmdbDetails(id: Int, series: Boolean, language: String): TmdbDetailsResponse? = try {
+        val answer = if (series) tmdbApi.getTvDetails(id, tmdbService.apiKey(), language) else tmdbApi.getMovieDetails(id, tmdbService.apiKey(), language)
+        answer.body()?.takeIf { answer.isSuccessful }
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w(TAG, "TMDB details error ($id/$language): ${e.message}")
+        null
     }
 
     private suspend fun fetchTmdbMovieVideos(tmdbId: Int, preferredLanguage: String): List<TmdbVideoResult> {

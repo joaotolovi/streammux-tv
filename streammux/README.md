@@ -12,14 +12,14 @@ source and catalog. This app is GPL-3.0 as well: whoever gets the APK can ask fo
 - One-line hooks in upstream files, all behind `BuildConfig.STREAMMUX`. List them with
   `git grep -nE "STREAMMUX|stream\.streammux" -- app/src/main/java/com app/src/full`.
 
-`streammux` is our branch, on top of a release tag of upstream (now `1.2.0-beta.9`). Until version 1.1.0 it sat on Nuvio Arc.
+`streammux` is our branch, on top of the `dev` branch of upstream (now `d96970ca7`). Until version 1.1.0 it sat on Nuvio Arc.
 
 `streammux/version.txt` is our version, raised on every release. The updater reads it from streammux.stream.
 
 ## Taking an upstream update
 
     git fetch nuvio --tags        # https://github.com/NuvioMedia/NuvioTV.git
-    git checkout streammux && git merge <new tag>
+    git checkout streammux && git merge nuvio/dev
     ./gradlew :app:testStreammuxDebugUnitTest --tests 'stream.streammux.*'
     ./gradlew :app:assembleStreammuxRelease
 

@@ -86,10 +86,23 @@ class LetterboxDetectorTest {
     }
 
     @Test
-    fun `sampling stops after first fifth of trailer`() {
-        assertEquals(false, LetterboxDetector.isSampleWindowOver(positionMs = 23_000, durationMs = 120_000))
-        assertEquals(true, LetterboxDetector.isSampleWindowOver(positionMs = 24_000, durationMs = 120_000))
+    fun `sampling stops after the first part of the trailer`() {
+        val end = if (com.nuvio.tv.BuildConfig.STREAMMUX) 72_000L else 24_000L
+        assertEquals(false, LetterboxDetector.isSampleWindowOver(positionMs = end - 1_000, durationMs = 120_000))
+        assertEquals(true, LetterboxDetector.isSampleWindowOver(positionMs = end, durationMs = 120_000))
         assertEquals(false, LetterboxDetector.isSampleWindowOver(positionMs = 60_000, durationMs = -1))
+    }
+
+    @Test
+    fun `subtitles on the lower bar are noticed, and a full picture is not taken for them`() {
+        val bar = 15f / height + 0.01f
+        fun words(color: (Int, Int) -> Int) = LetterboxDetector.hasWordsOnBar(frame(color), width, height, bar)
+        val scope = { y: Int -> if (y < 15 || y >= height - 15) black else bright }
+        assertEquals(false, words { _, y -> scope(y) })
+        assertEquals(true, words { x, y -> if (y in 110..113 && x in 20..44 && x % 2 == 0) bright else scope(y) })
+        assertEquals(false, words { _, _ -> bright })
+        assertEquals(bar, LetterboxDetector.barFor(LetterboxDetector.zoomFor(bar)), 0.0001f)
+        assertEquals(0f, LetterboxDetector.barFor(1f))
     }
 
     private fun frame(color: (x: Int, y: Int) -> Int): IntArray =

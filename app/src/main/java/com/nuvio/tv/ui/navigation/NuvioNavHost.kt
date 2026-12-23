@@ -309,7 +309,7 @@ private fun PlaybackNavHost(
                     )
                 },
                 onNavigateToDetail = { itemId, itemType, addonBaseUrl ->
-                    val heroBackdrop = HeroBackdropState.consumeAndClear()
+                    val heroBackdrop = HeroBackdropState.consumeAndClear() ?: stream.streammux.tv.look.Pictures.of(itemId)
                     navController.navigate(
                         Screen.Detail.createRoute(
                             itemId = itemId,
@@ -325,7 +325,7 @@ private fun PlaybackNavHost(
                         Screen.Detail.createRoute(
                             itemId = item.contentId(),
                             itemType = item.contentType(),
-                            heroBackdropUrl = HeroBackdropState.consumeAndClear(),
+                            heroBackdropUrl = HeroBackdropState.consumeAndClear() ?: stream.streammux.tv.look.Pictures.of(item.contentId()),
                             entryEpisodeFocus = episode?.let { DetailEntryEpisodeFocus(it.videoId, it.season, it.episode) }
                         )
                     )
@@ -1327,7 +1327,7 @@ private fun PlaybackNavHost(
             SearchScreen(
                 viewModel = searchViewModel,
                 onNavigateToDetail = { itemId, itemType, addonBaseUrl ->
-                    val heroBackdrop = HeroBackdropState.consumeAndClear()
+                    val heroBackdrop = HeroBackdropState.consumeAndClear() ?: stream.streammux.tv.look.Pictures.of(itemId)
                     navController.navigate(
                         Screen.Detail.createRoute(
                             itemId = itemId,
@@ -1350,7 +1350,7 @@ private fun PlaybackNavHost(
             DiscoverScreen(
                 showBuiltInHeader = !hideBuiltInHeaders,
                 onNavigateToDetail = { itemId, itemType, addonBaseUrl ->
-                    val heroBackdrop = HeroBackdropState.consumeAndClear()
+                    val heroBackdrop = HeroBackdropState.consumeAndClear() ?: stream.streammux.tv.look.Pictures.of(itemId)
                     navController.navigate(
                         Screen.Detail.createRoute(
                             itemId = itemId,
@@ -1552,7 +1552,7 @@ private fun PlaybackNavHost(
         ) {
             com.nuvio.tv.ui.screens.collection.FolderDetailScreen(
                 onNavigateToDetail = { itemId, itemType, addonBaseUrl ->
-                    val heroBackdrop = HeroBackdropState.consumeAndClear()
+                    val heroBackdrop = HeroBackdropState.consumeAndClear() ?: stream.streammux.tv.look.Pictures.of(itemId)
                     navController.navigate(Screen.Detail.createRoute(itemId, itemType, addonBaseUrl, heroBackdropUrl = heroBackdrop))
                 },
                 onBack = { navController.popBackStack() }

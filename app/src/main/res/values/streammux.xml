@@ -33,4 +33,19 @@
     <string name="smx_directing">Directed by</string>
     <string name="smx_films">Movies</string>
     <string name="smx_series">Series</string>
+    <string name="smx_home_shade">Home with shade only</string>
+    <string name="smx_home_shade_sub">A straight shade behind the words, without the blur.</string>
+    <string name="smx_looks">Background picture</string>
+    <string name="smx_detail_look">Detail page</string>
+    <string name="smx_detail_look_sub">Press OK to change.</string>
+    <string name="smx_detail_look_soft">Shade and blur</string>
+    <string name="smx_detail_look_shade">Shade only</string>
+    <string name="smx_detail_look_blur">Blur only</string>
+    <string name="smx_shade_strength">Shade strength</string>
+    <string name="smx_blur_strength">Blur strength</string>
+    <string name="smx_strength_sub">On the detail page. Press OK to change.</string>
+    <string name="smx_strength_light">Light</string>
+    <string name="smx_strength_medium">Medium</string>
+    <string name="smx_strength_strong">Strong</string>
+    <string name="smx_strength_most">Maximum</string>
 </resources>

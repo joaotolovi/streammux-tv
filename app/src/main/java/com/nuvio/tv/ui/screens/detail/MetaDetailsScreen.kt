@@ -170,6 +170,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
 import stream.streammux.tv.look.backdrop
+import stream.streammux.tv.look.sharpest
 
 private enum class RestoreTarget {
     HERO,
@@ -188,6 +189,8 @@ private class DetailTapScroll {
 }
 
 private const val RAPID_DOWN_TAP_MS = 280L
+/** No black bars around a trailer, whichever way it was started. */
+private val trailerFills = com.nuvio.tv.BuildConfig.STREAMMUX
 private const val LOADING_SKELETON_DELAY_MS = 300L
 private const val LEFT_GRADIENT_FADE_FRACTION = 0.78f
 
@@ -725,6 +728,14 @@ fun MetaDetailsScreen(
                             else -> false
                         }
                     }
+                    if (com.nuvio.tv.BuildConfig.STREAMMUX) {
+                        // The buttons are still there and answer. Leaving their line ends the trailer.
+                        val native = keyEvent.nativeKeyEvent
+                        if (native.action == KeyEvent.ACTION_DOWN &&
+                            (native.keyCode == KeyEvent.KEYCODE_DPAD_UP || native.keyCode == KeyEvent.KEYCODE_DPAD_DOWN)
+                        ) viewModel.onEvent(MetaDetailsEvent.OnUserInteraction)
+                        return@onPreviewKeyEvent false
+                    }
                     // During auto trailer preview, consume all keys except back/ESC so content doesn't scroll.
                     val keyCode = keyEvent.nativeKeyEvent.keyCode
                     return@onPreviewKeyEvent keyCode != KeyEvent.KEYCODE_BACK &&
@@ -759,8 +770,8 @@ fun MetaDetailsScreen(
                                 videoUrl = url,
                                 audioUrl = uiState.trailerAudioUrl,
                                 isPaused = isTrailerPaused,
-                                cropToFill = uiState.isBackgroundTrailerPlaying,
-                                autoCropLetterbox = uiState.isBackgroundTrailerPlaying,
+                                cropToFill = trailerFills || uiState.isBackgroundTrailerPlaying,
+                                autoCropLetterbox = trailerFills || uiState.isBackgroundTrailerPlaying,
                                 onEnded = { viewModel.onEvent(MetaDetailsEvent.OnTrailerEnded) }
                             )
                         }
@@ -790,6 +801,9 @@ fun MetaDetailsScreen(
                     animationSpec = tween(durationMillis = 800),
                     label = "loadingGradientFade"
                 )
+                val loadingVeil = if (com.nuvio.tv.BuildConfig.STREAMMUX) stream.streammux.tv.look.rememberVeil(heroBackdropUrl) else null
+                // The picture and what lies over it are seen for the first time together.
+                val loadingUnveiled = animateFloatAsState(if (loadingVeil?.ready == false) 0f else 1f, tween(250), label = "loadingUnveiled")
                 val hasLoadingBackdrop = !heroBackdropUrl.isNullOrBlank() || loadingTrailerUrl != null
                 if (playOnLoad && !playOnLoadReturnContentRevealed) {
                     PlaybackHandoffBackdrop(backdropUrl = heroBackdropUrl)
@@ -816,7 +830,7 @@ fun MetaDetailsScreen(
                             contentDescription = null,
                             modifier = Modifier
                                 .fillMaxSize()
-                                .graphicsLayer { alpha = loadingBackdropAlpha },
+                                .graphicsLayer { alpha = loadingBackdropAlpha * loadingUnveiled.value },
                             contentScale = ContentScale.Crop,
                             alignment = Alignment.TopEnd
                         )
@@ -831,7 +845,6 @@ fun MetaDetailsScreen(
                     if (hasLoadingBackdrop) {
                         val configuration = LocalConfiguration.current
                         val density = LocalDensity.current
-                        val loadingVeil = if (com.nuvio.tv.BuildConfig.STREAMMUX) stream.streammux.tv.look.rememberVeil(heroBackdropUrl) else null
                         val loadingLeftGradient = rememberLeftGradientBitmap(
                             backgroundColor = NuvioTheme.colors.Background,
                             backdropWidthPx = with(density) { configuration.screenWidthDp.dp.roundToPx() },
@@ -841,8 +854,9 @@ fun MetaDetailsScreen(
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .run { if (loadingVeil != null) drawStageShade(loadingVeil) { loadingGradientAlpha } else drawLeftGradient(loadingLeftGradient) { loadingGradientAlpha } }
+                                .run { if (loadingVeil != null) this else drawLeftGradient(loadingLeftGradient) { loadingGradientAlpha } }
                         )
+                        if (loadingVeil != null) stream.streammux.tv.look.VeilOver(loadingVeil, { loadingBackdropAlpha }) { loadingGradientAlpha }
                     }
                     if (showLoadingSkeleton && !(uiState.isTrailerPlaying && loadingTrailerRendering)) {
                         val skeletonAlpha = remember { Animatable(0f) }
@@ -2137,8 +2151,10 @@ private fun MetaDetailsContent(
         }
     }
 
+    // One that began by itself plays behind the page and not in its place.
+    val trailerAlone = isTrailerPlaying && (!com.nuvio.tv.BuildConfig.STREAMMUX || showTrailerControls)
     val belowHeroAlpha = animateFloatAsState(
-        targetValue = if (isTrailerPlaying) 0f else 1f,
+        targetValue = if (trailerAlone) 0f else 1f,
         animationSpec = tween(NuvioMotion.tokens.durations.overlay),
         label = "belowHeroFade"
     )
@@ -2539,7 +2555,9 @@ private fun MetaDetailsContent(
     val hasHeroBackdrop = !heroBackdropUrl.isNullOrBlank()
     val seedBackdropUrl = heroBackdropUrl?.takeIf { it.isNotBlank() }
     val backdropDataUrl = meta.backdropUrl ?: meta.poster
-    val shouldReuseSeedBackdrop = seedBackdropUrl != null && seedBackdropUrl == backdropDataUrl
+    val shouldReuseSeedBackdrop = seedBackdropUrl != null && (seedBackdropUrl == backdropDataUrl ||
+        // The same picture asked for in another size.
+        com.nuvio.tv.BuildConfig.STREAMMUX && backdropDataUrl != null && sharpest(seedBackdropUrl) == sharpest(backdropDataUrl))
     val shouldShowSeedBackdropUnderlay = seedBackdropUrl != null && !shouldReuseSeedBackdrop
     val heroBackdropRequest = remember(
         localContext,
@@ -2646,7 +2664,7 @@ private fun MetaDetailsContent(
         CompositionLocalProvider(
             // The hero grows to full height during a trailer; keep the list from
             // scrolling to follow the focused hero while it resizes.
-            LocalBringIntoViewSpec provides if (suppressRestoreBringIntoView || isTrailerPlaying) {
+            LocalBringIntoViewSpec provides if (suppressRestoreBringIntoView || trailerAlone) {
                 restoreNoScrollBringIntoViewSpec
             } else {
                 detailPageBringIntoViewSpec
@@ -3729,11 +3747,6 @@ private fun rememberLeftGradientBitmap(
         bmp.asImageBitmap()
     }
 
-private fun Modifier.drawStageShade(veil: stream.streammux.tv.look.Veil, alpha: () -> Float): Modifier = drawWithCache {
-    val floor = stream.streammux.tv.look.shadeBrushes(size, veil.left, veil.right)
-    onDrawBehind { floor.forEach { drawRect(it, alpha = alpha()) } }
-}
-
 private fun Modifier.drawLeftGradient(leftGradient: ImageBitmap, alpha: () -> Float): Modifier = drawBehind {
     val gradientAlpha = alpha()
     if (gradientAlpha <= 0f) return@drawBehind
@@ -3813,10 +3826,21 @@ private fun BackdropLayer(
         label = "trailerFade"
     )
     val gradientAlphaState = animateFloatAsState(
-        targetValue = if ((isTrailerPlaying && isTrailerShown) || isScrolledPastHero) 0f else 1f,
+        targetValue = when {
+            isScrolledPastHero -> 0f
+            !isTrailerPlaying || !isTrailerShown -> 1f
+            // What stays over the trailer still has to be seen on a bright scene.
+            com.nuvio.tv.BuildConfig.STREAMMUX && !showTrailerControls -> .6f
+            else -> 0f
+        },
         animationSpec = tween(durationMillis = if (isScrolledPastHero) 300 else 800),
         label = "gradientFade"
     )
+    val veil = if (com.nuvio.tv.BuildConfig.STREAMMUX) stream.streammux.tv.look.rememberVeil(
+        (heroBackdropRequest?.takeIf { showHeroBackdropUnderlay } ?: backdropRequest).data as? String
+    ) else null
+    // The picture and what lies over it are seen for the first time together.
+    val unveiled = animateFloatAsState(if (veil?.ready == false) 0f else 1f, tween(250), label = "unveiled")
     Box(modifier = Modifier.fillMaxSize()) {
         // Show hero backdrop from previous screen as persistent underlay
         // to prevent flash/re-render during navigation transition
@@ -3827,7 +3851,7 @@ private fun BackdropLayer(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        alpha = backdropAlphaState.value
+                        alpha = backdropAlphaState.value * unveiled.value
                         compositingStrategy = CompositingStrategy.ModulateAlpha
                     },
                 contentScale = ContentScale.Crop,
@@ -3840,14 +3864,13 @@ private fun BackdropLayer(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    alpha = backdropAlphaState.value
+                    alpha = backdropAlphaState.value * unveiled.value
                     compositingStrategy = CompositingStrategy.ModulateAlpha
                 },
             onSuccess = { showHeroBackdropUnderlay = false },
             contentScale = ContentScale.Crop,
             alignment = Alignment.TopEnd
         )
-        val veil = if (com.nuvio.tv.BuildConfig.STREAMMUX) stream.streammux.tv.look.rememberVeil(backdropRequest.data as? String) else null
         val away = animateFloatAsState(if (isScrolledPastHero) 1f else 0f, tween(300), label = "away")
         if (backgroundTrailerController != null) {
             val trailerOwner = remember { "details_backdrop_${System.identityHashCode(Any())}" }
@@ -3859,8 +3882,8 @@ private fun BackdropLayer(
                     videoUrl = trailerUrl,
                     audioUrl = trailerAudioUrl,
                     isPaused = isTrailerPlaybackPaused,
-                    cropToFill = isBackgroundTrailerPlaying,
-                    autoCropLetterbox = isBackgroundTrailerPlaying,
+                    cropToFill = trailerFills || isBackgroundTrailerPlaying,
+                    autoCropLetterbox = trailerFills || isBackgroundTrailerPlaying,
                     seekRequestToken = if (showTrailerControls) trailerSeekToken else 0,
                     seekDeltaMs = if (showTrailerControls) trailerSeekDeltaMs else 0L,
                     alpha = { trailerAlphaState.value },
@@ -3890,8 +3913,8 @@ private fun BackdropLayer(
                 onEnded = onTrailerEnded,
                 onError = onTrailerEnded,
                 onFirstFrameRendered = { isTrailerRendered = true },
-                cropToFill = isBackgroundTrailerPlaying,
-                autoCropLetterbox = isBackgroundTrailerPlaying,
+                cropToFill = trailerFills || isBackgroundTrailerPlaying,
+                autoCropLetterbox = trailerFills || isBackgroundTrailerPlaying,
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
@@ -3902,8 +3925,9 @@ private fun BackdropLayer(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .run { if (veil != null) drawStageShade(veil) { gradientAlphaState.value } else drawLeftGradient(leftGradient) { gradientAlphaState.value } }
+                .run { if (veil != null) this else drawLeftGradient(leftGradient) { gradientAlphaState.value } }
         )
+        if (veil != null) stream.streammux.tv.look.VeilOver(veil, { backdropAlphaState.value }) { gradientAlphaState.value }
         if (veil != null) stream.streammux.tv.look.Haze(veil) { away.value }
     }
 }

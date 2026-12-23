@@ -277,12 +277,38 @@ interface TmdbApi {
     ): Response<TmdbMovieNamesResponse>
 
     /** Shows whose names match [query]: other shows of a show's name. */
+    /** [type] is "movie" or "tv". */
+    @GET("search/{type}")
+    suspend fun searchByName(
+        @Path("type") type: String,
+        @Query("api_key") apiKey: String,
+        @Query("query") query: String,
+        @Query("language") language: String
+    ): Response<TmdbNamesakesResponse>
+
     @GET("search/tv")
     suspend fun searchTv(
         @Query("api_key") apiKey: String,
         @Query("query") query: String
     ): Response<TmdbTvSearchResponse>
 }
+
+@JsonClass(generateAdapter = true)
+data class TmdbNamesakesResponse(
+    @Json(name = "results") val results: List<TmdbNamesake>? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class TmdbNamesake(
+    @Json(name = "id") val id: Int,
+    @Json(name = "title") val title: String? = null,
+    @Json(name = "name") val name: String? = null,
+    @Json(name = "original_title") val originalTitle: String? = null,
+    @Json(name = "original_name") val originalName: String? = null,
+    @Json(name = "release_date") val releaseDate: String? = null,
+    @Json(name = "first_air_date") val firstAirDate: String? = null,
+    @Json(name = "vote_count") val voteCount: Int? = null
+)
 
 @JsonClass(generateAdapter = true)
 data class TmdbTvSearchResponse(

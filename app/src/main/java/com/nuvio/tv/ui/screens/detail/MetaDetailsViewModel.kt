@@ -1,5 +1,7 @@
 package com.nuvio.tv.ui.screens.detail
 
+import android.os.SystemClock
+import com.nuvio.tv.BuildConfig
 import android.util.Log
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
@@ -3308,6 +3310,7 @@ class MetaDetailsViewModel @Inject constructor(
         val meta = _uiState.value.meta ?: return
 
         trailerFetchJob?.cancel()
+        val began = SystemClock.elapsedRealtime()
         trailerFetchJob = viewModelScope.launch {
             _uiState.update { state ->
                 if (state.isTrailerLoading) state else state.copy(isTrailerLoading = true)
@@ -3329,7 +3332,8 @@ class MetaDetailsViewModel @Inject constructor(
                     title = meta.name,
                     year = year,
                     tmdbId = tmdbId,
-                    type = meta.apiType
+                    type = meta.apiType,
+                    thorough = true
                 ) ?: meta.trailerUrls.firstOrNull()?.let { url ->
                     com.nuvio.tv.data.trailer.TrailerPlaybackSource(videoUrl = url)
                 } ?: meta.trailerYtIds.firstOrNull()?.let { ytId ->
@@ -3378,12 +3382,15 @@ class MetaDetailsViewModel @Inject constructor(
             }
 
             if (url != null && isPlayButtonFocused && AppFeaturePolicy.inAppTrailerPlaybackEnabled && !trailerUrlIsExternal) {
-                startIdleTimer()
+                // Looking for the trailer took part of the wait already.
+                startIdleTimer(waited = if (BuildConfig.STREAMMUX) SystemClock.elapsedRealtime() - maxOf(began, playFocusedAt) else 0L)
             }
         }
     }
 
-    private fun startIdleTimer() {
+    private var playFocusedAt = 0L
+
+    private fun startIdleTimer(waited: Long = 0L) {
         idleTimerJob?.cancel()
         if (!AppFeaturePolicy.inAppTrailerPlaybackEnabled || trailerUrlIsExternal) return
 
@@ -3394,7 +3401,7 @@ class MetaDetailsViewModel @Inject constructor(
         if (!isPlayButtonFocused) return
 
         idleTimerJob = viewModelScope.launch {
-            delay(trailerDelayMs)
+            delay((trailerDelayMs - waited).coerceAtLeast(0L))
             setTrailerPlaybackState(
                 isPlaying = !trailerPlayInBackground,
                 showControls = false,
@@ -3407,6 +3414,7 @@ class MetaDetailsViewModel @Inject constructor(
     private fun handlePlayButtonFocused() {
         if (isPlayButtonFocused) return
         isPlayButtonFocused = true
+        playFocusedAt = SystemClock.elapsedRealtime()
         startIdleTimer()
     }
 

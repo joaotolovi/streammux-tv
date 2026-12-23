@@ -112,6 +112,7 @@ internal fun Spotlight(
     LaunchedEffect(Unit) {
         snapshotFlow { under() }.collectLatest { told ->
             if (told == null) return@collectLatest
+            Pictures.know(told.id, told.picture)
             if (at != null) delay(WORDS_MS)
             // The same title again, as after a refresh of its row: what was already looked up for it stays.
             if (at?.id != told.id || at?.line != told.line) at = told
@@ -120,7 +121,7 @@ internal fun Spotlight(
             // What is known is shown at once, and only what is missing is waited for.
             val known = full.picture?.also { picture(it) }
             if (full.type.isNotEmpty() && (full.synopsis == null || full.picture == null)) {
-                ask(full)?.let { full = full.with(it); at = full }
+                ask(full)?.let { full = full.with(it); at = full; Pictures.know(full.id, full.picture) }
             }
             if (known == null) picture(full.picture.orEmpty())
             delay(NEXT_MS)

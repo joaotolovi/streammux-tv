@@ -33,4 +33,19 @@
     <string name="smx_directing">Dirección</string>
     <string name="smx_films">Películas</string>
     <string name="smx_series">Series</string>
+    <string name="smx_home_shade">Inicio solo con sombra</string>
+    <string name="smx_home_shade_sub">Una sombra recta detrás del texto, sin desenfoque.</string>
+    <string name="smx_looks">Imagen de fondo</string>
+    <string name="smx_detail_look">Página de detalles</string>
+    <string name="smx_detail_look_sub">Pulsa OK para cambiar.</string>
+    <string name="smx_detail_look_soft">Sombra y desenfoque</string>
+    <string name="smx_detail_look_shade">Solo sombra</string>
+    <string name="smx_detail_look_blur">Solo desenfoque</string>
+    <string name="smx_shade_strength">Intensidad de la sombra</string>
+    <string name="smx_blur_strength">Intensidad del desenfoque</string>
+    <string name="smx_strength_sub">En la página de detalles. Pulsa OK para cambiar.</string>
+    <string name="smx_strength_light">Suave</string>
+    <string name="smx_strength_medium">Media</string>
+    <string name="smx_strength_strong">Fuerte</string>
+    <string name="smx_strength_most">Máxima</string>
 </resources>

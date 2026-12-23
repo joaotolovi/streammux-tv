@@ -128,11 +128,14 @@ class TrailerPlayerPool @Inject constructor(
         }
     }
 
+    fun voiceFor(streamUrl: String): String? = youTubeExtractor.voiceOf(streamUrl)
+
     /**
      * Resolves the subtitle track to sideload for [streamUrl], or null when trailer
      * subtitles are off, the trailer has no captions, or none of them match.
      */
     suspend fun subtitleFor(streamUrl: String): TrailerSubtitleTrack? {
+        youTubeExtractor.alwaysShown(streamUrl)?.let { return it }
         val settings = trailerSettingsDataStore.settings.first()
         if (!settings.subtitlesEnabled) return null
         val style = playerSettingsDataStore.playerSettings.first().subtitleStyle

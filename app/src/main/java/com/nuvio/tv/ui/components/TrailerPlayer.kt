@@ -17,7 +17,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import com.nuvio.tv.ui.theme.NuvioTheme
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -38,6 +42,8 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.FilteringMediaSource
+import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
 import com.nuvio.tv.core.player.LetterboxDetector
 import com.nuvio.tv.core.player.LetterboxSampler
@@ -46,6 +52,7 @@ import com.nuvio.tv.core.player.LocalTrailerPlayerPool
 import com.nuvio.tv.core.player.TrailerPlayerPool
 import com.nuvio.tv.data.local.SubtitleStyleSettings
 import com.nuvio.tv.data.trailer.TrailerSubtitleTrack
+import com.nuvio.tv.data.trailer.splitAhead
 import com.nuvio.tv.ui.screens.player.SUBTITLE_BASE_TEXT_SP
 import com.nuvio.tv.ui.screens.player.rememberSubtitleTypeface
 import android.graphics.Typeface
@@ -58,13 +65,15 @@ import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.SubtitleView
 import android.view.LayoutInflater
+import android.view.SurfaceView
 import android.view.TextureView
 import com.nuvio.tv.R
 import kotlinx.coroutines.delay
 
-private fun buildTrailerMediaItem(videoUrl: String, subtitle: TrailerSubtitleTrack?): MediaItem =
+private fun buildTrailerMediaItem(videoUrl: String, subtitle: TrailerSubtitleTrack?, startMs: Long = 0L): MediaItem =
     MediaItem.Builder()
         .setUri(videoUrl)
+        .setClippingConfiguration(MediaItem.ClippingConfiguration.Builder().setStartPositionMs(startMs).build())
         .apply {
             if (subtitle != null) {
                 setSubtitleConfigurations(
@@ -79,6 +88,17 @@ private fun buildTrailerMediaItem(videoUrl: String, subtitle: TrailerSubtitleTra
             }
         }
         .build()
+
+/** Picture and sound from their two addresses. Those of two copies of a trailer start together once the longer beginning is cut. */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+private fun buildTrailerSource(videoUrl: String, audioUrl: String, subtitle: TrailerSubtitleTrack?): MediaSource {
+    val factory = DefaultMediaSourceFactory(YoutubeChunkedDataSourceFactory())
+    val (sound, ahead) = splitAhead(audioUrl)
+    val video = factory.createMediaSource(buildTrailerMediaItem(videoUrl, subtitle, startMs = ahead.coerceAtLeast(0L)))
+    val audio = factory.createMediaSource(buildTrailerMediaItem(sound, null, startMs = (-ahead).coerceAtLeast(0L)))
+    if (sound == audioUrl) return MergingMediaSource(video, audio)
+    return MergingMediaSource(true, true, FilteringMediaSource(video, C.TRACK_TYPE_VIDEO), FilteringMediaSource(audio, C.TRACK_TYPE_AUDIO))
+}
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
@@ -102,7 +122,9 @@ fun TrailerPlayer(
     modifier: Modifier = Modifier,
     enter: EnterTransition = fadeIn(animationSpec = tween(800)),
     exit: ExitTransition = fadeOut(animationSpec = tween(500)),
-    trailerPlayerPool: TrailerPlayerPool? = null
+    trailerPlayerPool: TrailerPlayerPool? = null,
+    /** The video in a layer behind the window: sharper on a 4K panel, but it cannot fade. A cover over it does. */
+    ownLayer: Boolean = false
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -189,12 +211,16 @@ fun TrailerPlayer(
             subtitleTrack = subtitle
             player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
                 .setPreferredTextLanguage(subtitle?.languageCode)
+                .apply {
+                    if (com.nuvio.tv.BuildConfig.STREAMMUX) {
+                        setPreferredAudioLanguage(resolvedPool?.voiceFor(trailerUrl))
+                        // Half of the time YouTube only gives a stream of many sizes, and it would start at the smallest.
+                        setForceHighestSupportedBitrate(true)
+                    }
+                }
                 .build()
             if (!trailerAudioUrl.isNullOrBlank()) {
-                val mediaSourceFactory = DefaultMediaSourceFactory(YoutubeChunkedDataSourceFactory())
-                val videoSource = mediaSourceFactory.createMediaSource(buildTrailerMediaItem(trailerUrl, subtitle))
-                val audioSource = mediaSourceFactory.createMediaSource(MediaItem.fromUri(trailerAudioUrl))
-                player.setMediaSource(MergingMediaSource(videoSource, audioSource))
+                player.setMediaSource(buildTrailerSource(trailerUrl, trailerAudioUrl, subtitle))
             } else {
                 player.setMediaItem(buildTrailerMediaItem(trailerUrl, subtitle))
             }
@@ -234,16 +260,28 @@ fun TrailerPlayer(
         val player = trailerPlayer ?: return@LaunchedEffect
         val tracker = LetterboxTracker()
         val sampler = LetterboxSampler()
+        var wordsSeen = 0
         try {
             while (true) {
                 delay(LetterboxDetector.SAMPLE_INTERVAL_MS)
-                if (LetterboxDetector.isSampleWindowOver(player.currentPosition, player.duration)) break
+                val found = letterboxZoom > 1f
+                if (!found && LetterboxDetector.isSampleWindowOver(player.currentPosition, player.duration)) break
                 if (!player.isPlaying) continue
-                val textureView = playerViewRef.value?.videoSurfaceView as? TextureView ?: continue
-                val bar = sampler.sample(textureView) ?: continue
-                letterboxZoom = tracker.onSample(bar) ?: continue
+                val bar = when (val view = playerViewRef.value?.videoSurfaceView) {
+                    is TextureView -> sampler.sample(view)
+                    is SurfaceView -> sampler.sample(view)
+                    else -> null
+                } ?: continue
+                if (found) {
+                    // Seen twice: a single bright picture is a flash or a logo.
+                    wordsSeen = if (sampler.hasWordsOnBar(LetterboxDetector.barFor(letterboxZoom))) wordsSeen + 1 else 0
+                    if (wordsSeen < 2) continue
+                    letterboxZoom = 1f
+                } else {
+                    letterboxZoom = tracker.onSample(bar) ?: continue
+                }
                 resolvedPool?.onLetterboxZoomChanged(ownerToken, letterboxZoom)
-                break
+                if (!com.nuvio.tv.BuildConfig.STREAMMUX || found) break
             }
         } finally {
             sampler.release()
@@ -310,10 +348,7 @@ fun TrailerPlayer(
                     if (currentIsPlaying && !currentTrailerUrl.isNullOrBlank()) {
                         if (player.currentMediaItem == null && stoppedByLifecycle) {
                             if (!currentTrailerAudioUrl.isNullOrBlank()) {
-                                val mediaSourceFactory = DefaultMediaSourceFactory(YoutubeChunkedDataSourceFactory())
-                                val videoSource = mediaSourceFactory.createMediaSource(buildTrailerMediaItem(currentTrailerUrl!!, currentSubtitleTrack))
-                                val audioSource = mediaSourceFactory.createMediaSource(MediaItem.fromUri(currentTrailerAudioUrl!!))
-                                player.setMediaSource(MergingMediaSource(videoSource, audioSource))
+                                player.setMediaSource(buildTrailerSource(currentTrailerUrl!!, currentTrailerAudioUrl!!, currentSubtitleTrack))
                             } else {
                                 player.setMediaItem(buildTrailerMediaItem(currentTrailerUrl!!, currentSubtitleTrack))
                             }
@@ -348,12 +383,12 @@ fun TrailerPlayer(
     if (trailerPlayer != null) {
         AnimatedVisibility(
             visible = isPlaying,
-            enter = enter,
-            exit = exit
+            enter = if (ownLayer) EnterTransition.None else enter,
+            exit = if (ownLayer) ExitTransition.None else exit
         ) {
             AndroidView(
                 factory = { ctx ->
-                    (LayoutInflater.from(ctx).inflate(R.layout.trailer_player_view, null) as PlayerView).apply {
+                    (LayoutInflater.from(ctx).inflate(if (ownLayer) R.layout.trailer_player_surface else R.layout.trailer_player_view, null) as PlayerView).apply {
                         playerViewRef.value = this
                         player = trailerPlayer
                         isFocusable = false
@@ -382,6 +417,13 @@ fun TrailerPlayer(
                     if (view.player !== trailerPlayer) {
                         view.player = trailerPlayer
                     }
+                    if (ownLayer) {
+                        // Only the picture grows: captions would leave the screen with it.
+                        view.videoSurfaceView?.apply {
+                            scaleX = zoomScale * letterboxZoomState.value
+                            scaleY = scaleX
+                        }
+                    }
                     view.subtitleView?.applyTrailerSubtitleStyle(subtitleStyle, subtitleTypeface)
                     view.resizeMode = if (cropToFill) {
                         AspectRatioFrameLayout.RESIZE_MODE_ZOOM
@@ -402,11 +444,17 @@ fun TrailerPlayer(
                     }
                     .clipToBounds()
                     .graphicsLayer {
-                        alpha = playerAlphaState.value
-                        scaleX = zoomScale * letterboxZoomState.value
-                        scaleY = zoomScale * letterboxZoomState.value
+                        if (!ownLayer) alpha = playerAlphaState.value
+                        if (!ownLayer) {
+                            scaleX = zoomScale * letterboxZoomState.value
+                            scaleY = zoomScale * letterboxZoomState.value
+                        }
                     }
             )
+            if (ownLayer) {
+                val cover = NuvioTheme.colors.Background
+                Box(Modifier.fillMaxSize().drawBehind { drawRect(cover, alpha = 1f - playerAlphaState.value) })
+            }
         }
     }
 }

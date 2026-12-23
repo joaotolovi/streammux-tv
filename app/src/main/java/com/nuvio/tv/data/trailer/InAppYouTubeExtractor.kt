@@ -26,6 +26,9 @@ import javax.inject.Singleton
 
 private const val TAG = "InAppYouTubeExtractor"
 private const val EXTRACTOR_TIMEOUT_MS = 30_000L
+
+// A video few people watch is brought from far away, which takes its server a few seconds.
+private const val REACH_TIMEOUT_MS = 7_000L
 private const val DEFAULT_USER_AGENT =
     "Mozilla/5.0 (Linux; Android 12; Android TV) AppleWebKit/537.36 " +
         "(KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36"
@@ -77,6 +80,8 @@ internal data class StreamCandidate(
     // alternate-language dub track, not the video's original/default audio.
     // Always true for video/progressive candidates, so it never affects them.
     val isDefaultAudioTrack: Boolean = true,
+    // Audio of a video with several: its language, null for one a machine speaks.
+    val audioLanguage: String? = null,
     // Adaptive video only: the format's codecs string (e.g. "av01.0.12M.10"), null when unknown,
     // and whether it is HDR (PQ or HLG).
     val codecs: String? = null,
@@ -93,7 +98,8 @@ private data class ManifestBestVariant(
     val url: String,
     val width: Int,
     val height: Int,
-    val bandwidth: Long
+    val bandwidth: Long,
+    val dub: String? = null
 )
 
 private data class ManifestCandidate(
@@ -102,7 +108,9 @@ private data class ManifestCandidate(
     val manifestUrl: String,
     val selectedVariantUrl: String,
     val height: Int,
-    val bandwidth: Long
+    val bandwidth: Long,
+    val width: Int = 0,
+    val dub: String? = null
 )
 
 /** Streams collected from the clients asked so far. */
@@ -228,6 +236,36 @@ class InAppYouTubeExtractor internal constructor(
     )
 
     private val cachedConfig = AtomicReference<CachedConfig?>(null)
+
+    /** Keeps the session between runs of the app. A new one each time is what no browser does, and YouTube does not serve all of them alike. */
+    @Volatile
+    var sessionStore: SessionStore? = null
+
+    interface SessionStore { var session: String? }
+
+    /** A video server said no to this session, which is not the same as a video that is gone. */
+    @Volatile
+    private var refused = false
+
+    private fun keptConfig(): CachedConfig? {
+        val (at, key, visitor) = sessionStore?.session?.split('|', limit = 3)?.takeIf { it.size == 3 } ?: return null
+        return CachedConfig(key, visitor, at.toLongOrNull() ?: return null, KEPT_CONFIG_TTL_MS).takeUnless(::isConfigStale)
+    }
+
+    /** Only a session that gets the videos themselves is worth keeping. */
+    private fun keepConfig(works: Boolean) {
+        val store = sessionStore ?: return
+        val config = cachedConfig.get() ?: return
+        val visitor = config.visitorData?.takeIf { it.isNotBlank() } ?: return
+        val kept = store.session
+        val same = kept?.endsWith("|$visitor") == true
+        if (works && !same) {
+            store.session = "${config.fetchedAt}|${config.apiKey}|$visitor"
+            cachedConfig.compareAndSet(config, config.copy(ttlMs = KEPT_CONFIG_TTL_MS))
+        } else if (!works && same) {
+            store.session = null
+        }
+    }
     private val configMutex = Mutex()
 
     private val rateLimitGate = YouTubeRateLimitGate()
@@ -237,6 +275,9 @@ class InAppYouTubeExtractor internal constructor(
         private const val CONFIG_TTL_MS = 3 * 60 * 60 * 1000L // 3 hours
 
         /** How long the fallback key is used before the watch page is tried again. */
+        /** One that is known to work. */
+        private const val KEPT_CONFIG_TTL_MS = 7 * 24 * 60 * 60 * 1000L
+
         private const val FALLBACK_CONFIG_TTL_MS = 10 * 60 * 1000L // 10 minutes
     }
 
@@ -270,6 +311,8 @@ class InAppYouTubeExtractor internal constructor(
                     return@withLock current
                 }
             }
+
+            if (!forceRefresh && cachedConfig.get() == null) keptConfig()?.let { cachedConfig.set(it); return@withLock it }
 
             Log.d(TAG, "Fetching watch page for visitor_data (forceRefresh=$forceRefresh)")
             val watchUrl = "https://www.youtube.com/watch?v=dQw4w9WgXcQ&hl=en"
@@ -317,6 +360,17 @@ class InAppYouTubeExtractor internal constructor(
         return System.currentTimeMillis() - config.fetchedAt > config.ttlMs
     }
 
+    /** Captions that come with the trailer whatever the settings say: without them the user would not follow it. */
+    private val alwaysShown = java.util.concurrent.ConcurrentHashMap<String, TrailerSubtitleTrack>()
+
+    fun alwaysShow(streamUrl: String, captions: TrailerSubtitleTrack) { alwaysShown[streamUrl] = captions }
+    fun alwaysShown(streamUrl: String): TrailerSubtitleTrack? = alwaysShown[streamUrl]
+
+    /** The language to be heard in a video whose address brings several. */
+    private val voices = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    fun voiceOf(streamUrl: String): String? = voices[streamUrl]
+
     fun captionTracks(streamUrl: String): List<TrailerSubtitleTrack> =
         captionTracksByStreamUrl[streamUrl].orEmpty()
 
@@ -361,6 +415,7 @@ class InAppYouTubeExtractor internal constructor(
 
         Log.d(TAG, "Starting Kotlin extraction for ${summarizeUrl(youtubeUrl)}")
         var source: TrailerPlaybackSource? = null
+        refused = false
         try {
             source = try {
                 attemptExtraction(youtubeUrl, forceRefreshConfig = false, singleUrl, maxVideoHeight)
@@ -385,9 +440,11 @@ class InAppYouTubeExtractor internal constructor(
         }
 
         if (source == null) {
+            if (refused) keepConfig(works = false)
             Log.w(TAG, "Kotlin extraction returned no playable source for ${summarizeUrl(youtubeUrl)}")
         } else {
             rateLimitGate.onSuccess()
+            keepConfig(works = source.audioUrl != null)
             Log.d(
                 TAG,
                 "Kotlin extraction success for ${summarizeUrl(youtubeUrl)} " +
@@ -586,8 +643,8 @@ class InAppYouTubeExtractor internal constructor(
                 // expose each dub as a separate adaptiveFormats entry with an
                 // audioTrack.audioIsDefault flag. Formats with no audioTrack
                 // are the only audio for that video, so treat them as default.
-                val isDefaultAudioTrack = format.mapValue("audioTrack")
-                    ?.booleanValue("audioIsDefault") ?: true
+                val audioTrack = format.mapValue("audioTrack")
+                val isDefaultAudioTrack = audioTrack?.booleanValue("audioIsDefault") ?: true
 
                 streams.adaptiveAudio += StreamCandidate(
                     client = client.key,
@@ -599,7 +656,8 @@ class InAppYouTubeExtractor internal constructor(
                     height = 0,
                     fps = 0,
                     ext = if (mimeType.contains("webm")) "webm" else "m4a",
-                    isDefaultAudioTrack = isDefaultAudioTrack
+                    isDefaultAudioTrack = isDefaultAudioTrack,
+                    audioLanguage = audioTrack?.stringValue("id")?.let { spokenLanguage(it, url) }
                 )
             }
         }
@@ -622,16 +680,22 @@ class InAppYouTubeExtractor internal constructor(
                     if (bestVideo != null) {
                         Log.d(TAG, "Adaptive video: ${bestVideo.width}x${bestVideo.height} itag=${bestVideo.itag} codecs=${bestVideo.codecs} (maxHeight=$maxVideoHeight)")
                     }
-                    val bestAudio = pickBestForClient(streams.adaptiveAudio, PREFERRED_SEPARATE_CLIENT)
+                    val bestAudio = pickBestForClient(
+                        if (BuildConfig.STREAMMUX) audioInUserLanguage(streams.adaptiveAudio) else streams.adaptiveAudio,
+                        PREFERRED_SEPARATE_CLIENT
+                    )
                     val resolvedVideo = bestVideo?.url?.let { resolveReachableUrl(it) }
                     val resolvedAudio = if (resolvedVideo != null) bestAudio?.url?.let { resolveReachableUrl(it) } else null
-                    resolvedVideo?.let { TrailerPlaybackSource(videoUrl = it, audioUrl = resolvedAudio) }
+                    resolvedVideo?.let { TrailerPlaybackSource(videoUrl = it, audioUrl = resolvedAudio, audioLanguage = bestAudio?.audioLanguage, lines = maxOf(bestVideo.height, bestVideo.width * 9 / 16).takeIf { lines -> lines > 0 }) }
                 }
                 // HLS manifest (1080p, always works for COPPA/kids content). The manifests are
                 // only downloaded here, once the adaptive streams have failed.
                 PlaybackSourceKind.HLS_MANIFEST ->
                     pickBestManifest(streams.manifestUrls)
-                        ?.let { TrailerPlaybackSource(videoUrl = it.manifestUrl, audioUrl = null) }
+                        ?.let {
+                            it.dub?.let { language -> voices[it.manifestUrl] = language }
+                            TrailerPlaybackSource(videoUrl = it.manifestUrl, audioLanguage = it.dub, lines = maxOf(it.height, it.width * 9 / 16).takeIf { lines -> lines > 0 })
+                        }
                 // Progressive (combined video+audio, usually low quality)
                 PlaybackSourceKind.PROGRESSIVE ->
                     sortCandidates(streams.progressive).firstOrNull()?.url?.let { resolveReachableUrl(it) }
@@ -658,7 +722,9 @@ class InAppYouTubeExtractor internal constructor(
                     manifestUrl = manifestUrl,
                     selectedVariantUrl = variant.url,
                     height = variant.height,
-                    bandwidth = variant.bandwidth
+                    bandwidth = variant.bandwidth,
+                    width = variant.width,
+                    dub = variant.dub
                 )
                 if (
                     bestManifest == null ||
@@ -776,6 +842,7 @@ class InAppYouTubeExtractor internal constructor(
         if (!response.ok) {
             throw IllegalStateException("Failed to fetch HLS manifest (${response.status})")
         }
+        val dub = if (BuildConfig.STREAMMUX) stream.streammux.tv.trailer.HlsSound.dub(response.body, stream.streammux.tv.trailer.Tongue.ofUser()) else null
 
         val lines = response.body
             .lineSequence()
@@ -801,7 +868,8 @@ class InAppYouTubeExtractor internal constructor(
                 url = absolutizeUrl(manifestUrl, nextLine),
                 width = width,
                 height = height,
-                bandwidth = bandwidth
+                bandwidth = bandwidth,
+                dub = dub
             )
 
             if (
@@ -996,16 +1064,19 @@ class InAppYouTubeExtractor internal constructor(
             return if (isUrlReachable(candidates[0])) candidates[0] else null
         }
 
-        val result = CompletableDeferred<String>()
+        val result = CompletableDeferred<String?>()
         val probeScope = CoroutineScope(Dispatchers.IO)
+        val pending = java.util.concurrent.atomic.AtomicInteger(candidates.size)
         candidates.forEach { candidate ->
             probeScope.launch {
                 val reachable = isUrlReachable(candidate)
                 if (reachable) result.complete(candidate)
+                // Every server refused: nothing left to wait for.
+                if (pending.decrementAndGet() == 0) result.complete(null)
             }
         }
         return try {
-            withTimeoutOrNull(2_000L) { result.await() }
+            withTimeoutOrNull(REACH_TIMEOUT_MS) { result.await() }
         } finally {
             probeScope.cancel()
         }
@@ -1016,7 +1087,7 @@ class InAppYouTubeExtractor internal constructor(
             .dns(com.nuvio.tv.core.network.IPv4FirstDns())
             .socketFactory(com.nuvio.tv.core.network.NoDelaySocketFactory)
             .connectTimeout(2, TimeUnit.SECONDS)
-            .readTimeout(2, TimeUnit.SECONDS)
+            .readTimeout(REACH_TIMEOUT_MS, TimeUnit.MILLISECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
             .build()
@@ -1031,9 +1102,12 @@ class InAppYouTubeExtractor internal constructor(
                 .headers(buildHeaders(DEFAULT_HEADERS))
                 .build()
             probeClient.newCall(request).execute().use { response ->
-                response.code == 200 || response.code == 206
+                (response.code == 200 || response.code == 206).also { reached ->
+                    if (response.code == 403) refused = true
+                    if (!reached) Log.d(TAG, "Video server ${response.request.url.host} answered ${response.code}")
+                }
             }
-        }.getOrDefault(false)
+        }.onFailure { Log.d(TAG, "Video server did not answer: ${it.javaClass.simpleName}") }.getOrDefault(false)
     }
 
     private fun absolutizeUrl(baseUrl: String, maybeRelative: String): String {
@@ -1091,6 +1165,21 @@ class InAppYouTubeExtractor internal constructor(
         }
         return headers.build()
     }
+}
+
+/** `pt-BR.3` is a dub in pt-BR. One that YouTube's own machine speaks is marked in the address, and does not count. */
+internal fun spokenLanguage(trackId: String, url: String): String? =
+    trackId.substringBefore('.').takeIf { it.isNotBlank() && "dubbed-auto" !in url }
+
+/** The tracks in the user's language where the video has them, or all of them. */
+internal fun audioInUserLanguage(
+    items: List<StreamCandidate>,
+    tongue: stream.streammux.tv.trailer.Tongue? = stream.streammux.tv.trailer.Tongue.ofUser()
+): List<StreamCandidate> {
+    if (tongue == null) return items
+    val mine = items.filter { it.audioLanguage?.substringBefore('-')?.lowercase() == tongue.code }
+    val near = mine.filter { it.audioLanguage?.substringAfter('-', "")?.equals(tongue.region, ignoreCase = true) == true }
+    return near.ifEmpty { mine }.map { it.copy(isDefaultAudioTrack = true) }.ifEmpty { items }
 }
 
 private data class RequestResponse(

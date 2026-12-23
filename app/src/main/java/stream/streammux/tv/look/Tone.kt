@@ -23,6 +23,7 @@ internal object Tone {
     val Title = Color.White
     val Info = Color.White.copy(alpha = .92f)
     val Badge = Color.White.copy(alpha = .80f)
+    val Synopsis = Color.White.copy(alpha = .80f)
     val Control = Color.White.copy(alpha = .77f)
     val Body = Color.White.copy(alpha = .58f)
     val Row = Color.White.copy(alpha = .50f)

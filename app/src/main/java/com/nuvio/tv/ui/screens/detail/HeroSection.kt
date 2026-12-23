@@ -213,9 +213,12 @@ fun HeroContentSection(
     )
     // During a trailer the hero fills the screen so the logo sits at the bottom
     // on screens taller than the hero (lower-density TV boxes).
+    // Ours keeps its buttons over a trailer that began by itself, so nothing there changes its size.
+    val overTrailer = com.nuvio.tv.BuildConfig.STREAMMUX && !hideLogoDuringTrailer
+    val creditsAlpha by animateFloatAsState(if (isTrailerPlaying) 0f else 1f, tween(300), label = "creditsAlpha")
     val screenHeight = LocalConfiguration.current.screenHeightDp.dp
     val heroHeight by animateDpAsState(
-        targetValue = if (isTrailerPlaying) maxOf(540.dp, screenHeight) else if (com.nuvio.tv.BuildConfig.STREAMMUX) 512.dp else 540.dp,
+        targetValue = if (isTrailerPlaying && !overTrailer) maxOf(540.dp, screenHeight) else if (com.nuvio.tv.BuildConfig.STREAMMUX) 512.dp else 540.dp,
         animationSpec = tween(600),
         label = "heroHeight"
     )
@@ -229,9 +232,9 @@ fun HeroContentSection(
             modifier = Modifier
                 .fillMaxWidth()
                 .graphicsLayer { translationY = hideSlideOffset.toPx() }
-                .animateContentSize(
+                .then(if (com.nuvio.tv.BuildConfig.STREAMMUX) Modifier else Modifier.animateContentSize(
                     animationSpec = tween(600)
-                )
+                ))
                 .padding(start = NuvioTheme.spacing.xxxl, end = NuvioTheme.spacing.xxxl, bottom = if (com.nuvio.tv.BuildConfig.STREAMMUX) 8.dp else NuvioTheme.spacing.lg),
             verticalArrangement = Arrangement.Bottom
         ) {
@@ -270,7 +273,7 @@ fun HeroContentSection(
 
             // Everything below the logo fades out during trailer
             AnimatedVisibility(
-                visible = isTrailerPlaying && !hideLogoDuringTrailer,
+                visible = isTrailerPlaying && !hideLogoDuringTrailer && !overTrailer,
                 enter = fadeIn(tween(600)),
                 exit = fadeOut(tween(300))
             ) {
@@ -284,7 +287,7 @@ fun HeroContentSection(
 
             // Everything below the logo fades out during trailer
             AnimatedVisibility(
-                visible = !isTrailerPlaying,
+                visible = !isTrailerPlaying || overTrailer,
                 enter = EnterTransition.None,
                 exit = ExitTransition.None
             ) {
@@ -301,8 +304,9 @@ fun HeroContentSection(
                     val missingPlan = stream.streammux.tv.missingPlan()
                     val searching = stream.streammux.tv.searchesStream(meta, playVideo, !isSeriesApi || nextToWatch != null)
                     val locked = isPlayEnabled && missingPlan != null && !searching
+                    val waiting = isPlayEnabled && !locked && searching
                     if (com.nuvio.tv.BuildConfig.STREAMMUX) stream.streammux.tv.look.TitleWords(
-                        meta, playVideo, meta.imdbRating.takeUnless { hideMetaInfoImdb }, tmdbRating,
+                        meta, playVideo, meta.imdbRating.takeUnless { hideMetaInfoImdb }, tmdbRating, isTrailerPlaying,
                         playButtonFocusRequester,
                         onHeroActionFocused, onShowFullDescription, onTruncationChanged
                     )
@@ -315,7 +319,7 @@ fun HeroContentSection(
                             text = if (locked) stringResource(R.string.smx_plan_missing)
                                 else if (isPlayEnabled) nextToWatch?.displayText else stringResource(R.string.playback_unavailable),
                             enabled = isPlayEnabled,
-                            loading = isPlayEnabled && !locked && searching,
+                            loading = waiting,
                             locked = locked,
                             onClick = onPlayClick,
                             onLongPress = onPlayLongPress.takeUnless { locked },
@@ -395,7 +399,7 @@ fun HeroContentSection(
                             if (locked) Text(
                                 missingPlan?.hint().orEmpty(), style = stream.streammux.tv.look.Type.body,
                                 color = stream.streammux.tv.look.Tone.Body, modifier = Modifier.width(214.dp)
-                            ) else stream.streammux.tv.look.Credits(meta, Modifier.align(Alignment.Bottom))
+                            ) else stream.streammux.tv.look.Credits(meta, Modifier.align(Alignment.Bottom).graphicsLayer { alpha = creditsAlpha })
                         }
                     }
                     if (com.nuvio.tv.BuildConfig.STREAMMUX) {

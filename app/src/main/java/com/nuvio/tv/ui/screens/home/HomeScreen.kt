@@ -524,7 +524,7 @@ private fun ClassicHomeRoute(
             val membership = uiState.posterLibraryMembership
             remember(viewModel, membership, onPlay, onNavigateToDetail) {
                 stream.streammux.tv.look.StageActions(
-                    play = onPlay, details = { onNavigateToDetail(it.id, it.apiType, it.sourceAddonBaseUrl.orEmpty()) },
+                    play = onPlay, details = { stream.streammux.tv.look.Pictures.know(it.id, it.backdropUrl); onNavigateToDetail(it.id, it.apiType, it.sourceAddonBaseUrl.orEmpty()) },
                     library = { viewModel.togglePosterLibrary(it, it.sourceAddonBaseUrl) },
                     inLibrary = { membership[homeItemStatusKey(it.id, it.apiType)] == true },
                     meta = { id, type, source ->

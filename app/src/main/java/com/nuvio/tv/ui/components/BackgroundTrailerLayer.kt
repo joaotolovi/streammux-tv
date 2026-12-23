@@ -15,6 +15,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import com.nuvio.tv.ui.theme.NuvioTheme
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -33,6 +35,9 @@ import com.nuvio.tv.core.player.BackgroundTrailerRequest
 import kotlin.math.max
 
 private const val BOUNDS_ANIMATION_MS = 450
+
+// This layer is the lowest of the window, so the video can lie behind it.
+private val ownLayer = com.nuvio.tv.BuildConfig.STREAMMUX
 
 @Composable
 fun BackgroundTrailerLayer(
@@ -139,11 +144,18 @@ fun BackgroundTrailerLayer(
                     detectLetterbox = true,
                     modifier = Modifier
                         .fillMaxSize()
-                        .graphicsLayer {
-                            alpha = latestRequest.alpha()
-                            compositingStrategy = CompositingStrategy.ModulateAlpha
-                        }
+                        .run {
+                            if (ownLayer) this else graphicsLayer {
+                                alpha = latestRequest.alpha()
+                                compositingStrategy = CompositingStrategy.ModulateAlpha
+                            }
+                        },
+                    ownLayer = ownLayer
                 )
+                if (ownLayer) {
+                    val cover = NuvioTheme.colors.Background
+                    Box(Modifier.fillMaxSize().drawBehind { drawRect(cover, alpha = (1f - latestRequest.alpha()).coerceIn(0f, 1f)) })
+                }
             }
         }
     }

@@ -154,10 +154,7 @@ private fun StageWords(item: MetaPreview) {
  */
 @Composable
 internal fun TitleArt(logo: String?, name: String, modifier: Modifier = Modifier) = Lettering(logo, name, DpSize(212.dp, 64.dp), modifier) {
-    Text(
-        name, modifier.width(380.dp), style = Type.style(34f, 38f, FontWeight.Bold), color = Tone.Title,
-        maxLines = 2, overflow = TextOverflow.Ellipsis
-    )
+    TitleName(name, modifier)
 }
 
 @Composable

@@ -262,6 +262,42 @@ fun ThemeSettingsContent(
                 }
             }
 
+            if (com.nuvio.tv.BuildConfig.STREAMMUX) SettingsGroupCard(
+                modifier = Modifier.fillMaxWidth(),
+                title = stringResource(R.string.smx_looks)
+            ) {
+                val context = androidx.compose.ui.platform.LocalContext.current
+                SettingsToggleRow(
+                    title = stringResource(R.string.smx_home_shade),
+                    subtitle = stringResource(R.string.smx_home_shade_sub),
+                    checked = stream.streammux.tv.look.Looks.straightHome(context).value,
+                    onToggle = { stream.streammux.tv.look.Looks.turnHome(context) }
+                )
+                SettingsActionRow(
+                    title = stringResource(R.string.smx_detail_look),
+                    subtitle = stringResource(R.string.smx_detail_look_sub),
+                    value = stringResource(when (stream.streammux.tv.look.Looks.detail(context).value) {
+                        stream.streammux.tv.look.DetailLook.SOFT -> R.string.smx_detail_look_soft
+                        stream.streammux.tv.look.DetailLook.SHADE -> R.string.smx_detail_look_shade
+                        stream.streammux.tv.look.DetailLook.BLUR -> R.string.smx_detail_look_blur
+                    }),
+                    onClick = { stream.streammux.tv.look.Looks.nextDetail(context) }
+                )
+                val look = stream.streammux.tv.look.Looks.detail(context).value
+                if (look != stream.streammux.tv.look.DetailLook.BLUR) SettingsActionRow(
+                    title = stringResource(R.string.smx_shade_strength),
+                    subtitle = stringResource(R.string.smx_strength_sub),
+                    value = strengthName(stream.streammux.tv.look.Looks.shade(context).value),
+                    onClick = { stream.streammux.tv.look.Looks.nextShade(context) }
+                )
+                if (look != stream.streammux.tv.look.DetailLook.SHADE) SettingsActionRow(
+                    title = stringResource(R.string.smx_blur_strength),
+                    subtitle = stringResource(R.string.smx_strength_sub),
+                    value = strengthName(stream.streammux.tv.look.Looks.blur(context).value),
+                    onClick = { stream.streammux.tv.look.Looks.nextBlur(context) }
+                )
+            }
+
             SettingsGroupCard(
                 modifier = Modifier.fillMaxWidth(),
                 title = stringResource(R.string.appearance_settings_style),
@@ -607,3 +643,11 @@ private fun AppTheme.localizedName(): String = when (this) {
     AppTheme.ROSE -> stringResource(R.string.theme_color_rose)
     AppTheme.WHITE -> stringResource(R.string.theme_color_white)
 }
+
+@Composable
+private fun strengthName(strength: stream.streammux.tv.look.Strength) = stringResource(when (strength) {
+    stream.streammux.tv.look.Strength.LIGHT -> R.string.smx_strength_light
+    stream.streammux.tv.look.Strength.MEDIUM -> R.string.smx_strength_medium
+    stream.streammux.tv.look.Strength.STRONG -> R.string.smx_strength_strong
+    stream.streammux.tv.look.Strength.MOST -> R.string.smx_strength_most
+})
