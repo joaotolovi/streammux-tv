@@ -9,6 +9,7 @@ import com.google.gson.stream.JsonToken
 import com.nuvio.tv.BuildConfig
 import com.nuvio.tv.data.trailer.InAppYouTubeExtractor
 import com.nuvio.tv.core.network.IPv4FirstDns
+import com.nuvio.tv.core.player.LetterboxDetector
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.StringReader
 import java.util.concurrent.TimeUnit
@@ -163,6 +164,26 @@ class TrailerSearch @Inject constructor(@ApplicationContext private val context:
         picks.take(MOST_ORIGINALS).also { if (asked.none { it == null }) remember(key, it) }
     }
 
+    private val zooms = java.util.concurrent.ConcurrentHashMap<String, Float>()
+
+    /** By how much the picture of a video has to grow to leave its black bars out of the screen, told from three pictures YouTube keeps of it. */
+    internal suspend fun zoomOf(id: String): Float? = zooms[id] ?: withContext(Dispatchers.IO) {
+        val bars = coroutineScope { (1..3).map { async { barOf("https://i.ytimg.com/vi/$id/mq$it.jpg") } }.awaitAll() }
+        LetterboxDetector.barOfAll(bars)?.let(LetterboxDetector::zoomFor)?.also { zooms[id] = it }
+    }
+
+    private fun barOf(address: String): Float? = try {
+        val request = Request.Builder().url(address).header("User-Agent", "StreamMux-TV/${BuildConfig.VERSION_NAME}").build()
+        val bytes = client.newBuilder().callTimeout(3, TimeUnit.SECONDS).build().newCall(request).execute().use { if (it.isSuccessful) it.body?.bytes() else null }
+        bytes?.let { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size) }?.let { picture ->
+            val pixels = IntArray(picture.width * picture.height)
+            picture.getPixels(pixels, 0, picture.width, 0, 0, picture.width, picture.height)
+            LetterboxDetector.detectBar(pixels, picture.width, picture.height, padding = 0.004f).also { picture.recycle() }
+        }
+    } catch (e: java.io.IOException) {
+        null
+    }
+
     /** By how many milliseconds the picture of [picture] runs behind the sound of [dub]; null when they are not the same cut. */
     internal suspend fun shift(dub: Heard, picture: Heard): Int? = withContext(Dispatchers.Default) {
         val key = "cut|${dub.clip.id}|${picture.clip.id}"
@@ -209,7 +230,7 @@ class TrailerSearch @Inject constructor(@ApplicationContext private val context:
     }
 
     private fun keyOf(tongue: Tongue, title: String, year: Int?, series: Boolean, fourK: Boolean) =
-        listOf("5", tongue.code, tongue.region, tongue.ask.length, title, year, series, fourK, BuildConfig.TMDB_API_KEY.isNotBlank()).joinToString("|")
+        listOf("6", tongue.code, tongue.region, tongue.ask.length, title, year, series, fourK, BuildConfig.TMDB_API_KEY.isNotBlank()).joinToString("|")
 
     /** Null when YouTube did not answer, which says nothing about the title. */
     private fun ask(words: String, tongue: Tongue, onlyFourK: Boolean = false): List<Clip>? {

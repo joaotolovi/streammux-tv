@@ -298,6 +298,19 @@ class TrailerService(
         youtubeUrl: String,
         title: String? = null,
         year: String? = null
+    ): TrailerPlaybackSource? = coroutineScope {
+        val zoom = trailerSearch?.let { search -> extractYouTubeVideoId(youtubeUrl)?.let { id -> async { search.zoomOf(id) } } }
+        val source = sourceFromYouTubeUrl(youtubeUrl, title, year)
+        if (zoom == null) return@coroutineScope source
+        if (source == null) zoom.cancel()
+        else if (inAppYouTubeExtractor.framingOf(source.videoUrl) == null) zoom.await()?.let { inAppYouTubeExtractor.frame(source.videoUrl, TrailerFraming(it)) }
+        source
+    }
+
+    private suspend fun sourceFromYouTubeUrl(
+        youtubeUrl: String,
+        title: String?,
+        year: String?
     ): TrailerPlaybackSource? = withContext(Dispatchers.IO) {
         if (!AppFeaturePolicy.youTubeTrailerPlaybackEnabled) return@withContext null
         try {
@@ -468,6 +481,7 @@ class TrailerService(
         val found = hunt.best(picks)?.also {
             Log.i(TAG, "Trailer of $title: ${it.how}, ${it.source.youtubeKey}, ${it.source.lines} lines")
             it.caption?.let { caption -> inAppYouTubeExtractor.alwaysShow(it.source.videoUrl, caption) }
+            if (it.written) inAppYouTubeExtractor.framingOf(it.source.videoUrl)?.let { known -> inAppYouTubeExtractor.frame(it.source.videoUrl, known.copy(words = true)) }
         }
         names.cancel()
         found

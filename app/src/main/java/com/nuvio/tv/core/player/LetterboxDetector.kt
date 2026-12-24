@@ -13,6 +13,9 @@ import kotlin.math.abs
 object LetterboxDetector {
 
     const val SAMPLE_INTERVAL_MS = 400L
+
+    /** Each look holds up the drawing of the screen for a moment, so it is taken seldom once the bars are known. */
+    const val WORDS_INTERVAL_MS = 2_000L
     // Trailers full of logos and dark scenes need longer than Nuvio gives them.
     private val SAMPLE_WINDOW_FRACTION = if (com.nuvio.tv.BuildConfig.STREAMMUX) 0.6f else 0.2f
 
@@ -25,7 +28,7 @@ object LetterboxDetector {
     private const val MAX_BAR_FRACTION = 0.2f
     private const val EDGE_PADDING = 0.01f
 
-    fun detectBar(pixels: IntArray, width: Int, height: Int): Float? {
+    fun detectBar(pixels: IntArray, width: Int, height: Int, padding: Float = EDGE_PADDING): Float? {
         if (width <= 0 || height <= 0 || pixels.size < width * height) return null
         val top = (0 until height).firstOrNull { !isDarkRow(pixels, width, it) } ?: return null
         val bottom = (height - 1 downTo 0).first { !isDarkRow(pixels, width, it) }
@@ -33,9 +36,12 @@ object LetterboxDetector {
         return when {
             bar > MAX_BAR_FRACTION -> null
             bar < MIN_BAR_FRACTION -> 0f
-            else -> bar + EDGE_PADDING
+            else -> bar + padding
         }
     }
+
+    /** The bar of a video, from pictures of several of its moments; null when too few tell. A dark scene only makes it look larger. */
+    fun barOfAll(bars: List<Float?>): Float? = bars.filterNotNull().takeIf { it.size >= 2 }?.min()
 
     fun isSampleWindowOver(positionMs: Long, durationMs: Long): Boolean =
         durationMs > 0 && positionMs >= durationMs * SAMPLE_WINDOW_FRACTION

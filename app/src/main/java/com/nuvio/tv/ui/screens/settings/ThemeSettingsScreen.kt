@@ -274,6 +274,16 @@ fun ThemeSettingsContent(
                     onToggle = { stream.streammux.tv.look.Looks.turnHome(context) }
                 )
                 SettingsActionRow(
+                    title = stringResource(R.string.smx_behind),
+                    subtitle = stringResource(R.string.smx_behind_sub),
+                    value = stringResource(when (stream.streammux.tv.BehindChoice.of(context).value) {
+                        stream.streammux.tv.Behind.TRAILER -> R.string.smx_behind_trailer
+                        stream.streammux.tv.Behind.FILM -> R.string.smx_behind_film
+                        stream.streammux.tv.Behind.NOTHING -> R.string.smx_behind_nothing
+                    }),
+                    onClick = { stream.streammux.tv.BehindChoice.next(context) }
+                )
+                SettingsActionRow(
                     title = stringResource(R.string.smx_detail_look),
                     subtitle = stringResource(R.string.smx_detail_look_sub),
                     value = stringResource(when (stream.streammux.tv.look.Looks.detail(context).value) {

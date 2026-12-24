@@ -73,6 +73,7 @@ class StreamRepositoryImpl @Inject constructor(
     private val builtInUsenetService: BuiltInUsenetService,
     private val serverStreams: ServerStreams
 ) : StreamRepository {
+    @Inject internal lateinit var openTitle: stream.streammux.tv.OpenTitle
     private val streamSearchSessions = StreamSearchSessionCache()
     private val localPluginSearchPaused = MutableStateFlow(false)
 
@@ -783,7 +784,10 @@ class StreamRepositoryImpl @Inject constructor(
         val addonName = addon.displayName
         val addonLogo = addon.logo
 
-        return when (val result = safeApiCall(context) { api.getStreams(streamUrl) }) {
+        return when (val result = safeApiCall(context) {
+            val overPage = if (stream.streammux.tv.StreamMux.serves(streamUrl)) openTitle.streams(streamUrl, videoId) else null
+            overPage?.let { retrofit2.Response.success(it) } ?: api.getStreams(streamUrl)
+        }) {
             is NetworkResult.Success -> {
                 val answer = result.data.streams?.map { 
                     it.toDomain(addonName, addonLogo) 

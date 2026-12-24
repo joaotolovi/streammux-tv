@@ -998,6 +998,7 @@ internal fun PlayerRuntimeController.saveWatchProgressInternal(
     syncRemote: Boolean = true,
     naturalEnd: Boolean = false
 ) {
+    if (unwatched) return
     // Another title of the disc, an extra, is not the item's progress.
     if (isPlayingDiscExtra()) return
     if (contentType.equals("cloud", ignoreCase = true)) {
@@ -1131,6 +1132,7 @@ internal fun PlayerRuntimeController.emitAddonPlayerEvent(
     action: AddonPlayerAction,
     resend: Boolean = false
 ) {
+    if (unwatched) return
     if (isShortPlaceholderStream()) return
     val positionMs = currentPlaybackPositionMs() ?: 0L
     val durationMs = currentPlaybackDurationMs().takeIf { it > 0 } ?: lastKnownDuration
@@ -1158,6 +1160,7 @@ internal fun PlayerRuntimeController.emitAddonPlayerEvent(
 }
 
 internal fun PlayerRuntimeController.emitScrobbleStart() {
+    if (unwatched) return
     emitAddonPlayerEvent(AddonPlayerAction.START)
     logScrobbleDiagnostic("start_evaluated")
     if (isShortPlaceholderStream()) {
@@ -1254,6 +1257,7 @@ internal fun PlayerRuntimeController.emitScrobbleStart() {
  * above.
  */
 internal fun PlayerRuntimeController.emitScrobbleStartAboveCompletionBar(progressPercent: Float) {
+    if (unwatched) return
     if (!shouldSendStartAboveCompletionBar(hasSentStartAboveCompletionBarForCurrentItem, progressPercent)) {
         logScrobbleDiagnostic("start_skipped", "reason=above_completion_already_sent progress=$progressPercent")
         return
@@ -1292,6 +1296,7 @@ internal fun PlayerRuntimeController.emitScrobbleStartAboveCompletionBar(progres
 }
 
 internal fun PlayerRuntimeController.emitScrobbleStop(progressPercent: Float? = null) {
+    if (unwatched) return
     logScrobbleDiagnostic("stop_evaluated", "providedProgress=${progressPercent ?: "none"}")
     if (isShortPlaceholderStream()) {
         logScrobbleDiagnostic("stop_skipped", "reason=short_placeholder")
@@ -1356,6 +1361,7 @@ internal fun PlayerRuntimeController.emitScrobbleStop(progressPercent: Float? = 
 }
 
 internal fun PlayerRuntimeController.emitScrobblePause(progressPercent: Float? = null) {
+    if (unwatched) return
     logScrobbleDiagnostic("pause_evaluated", "providedProgress=${progressPercent ?: "none"}")
     if (isShortPlaceholderStream()) {
         logScrobbleDiagnostic("pause_skipped", "reason=short_placeholder")
@@ -1454,6 +1460,7 @@ internal fun PlayerRuntimeController.emitPauseScrobbleForCurrentProgress() {
 }
 
 internal fun PlayerRuntimeController.emitSeekScrobbleRestart(progressPercent: Float) {
+    if (unwatched) return
     if (progressPercent < 1f || progressPercent >= TRACKING_COMPLETION_BAR_PERCENT) return
     if (isShortPlaceholderStream()) return
     val item = currentScrobbleItem ?: return
@@ -2144,7 +2151,7 @@ fun PlayerRuntimeController.onEvent(
             switchToEpisodeStream(event.stream)
         }
         PlayerEvent.OnShowSourcesPanel -> {
-            showSourcesPanel()
+            if (!com.nuvio.tv.BuildConfig.STREAMMUX) showSourcesPanel()
         }
         PlayerEvent.OnDismissSourcesPanel -> {
             dismissSourcesPanel()
@@ -2192,7 +2199,7 @@ fun PlayerRuntimeController.onEvent(
             loadDiscTitleLanguages()
         }
         is PlayerEvent.OnSelectDiscTitle -> selectDiscTitle(event.name)
-        PlayerEvent.OnRetry -> {
+        PlayerEvent.OnRetry -> if (keeper?.retry() != true) {
             cancelStreamFallback()
             hasRenderedFirstFrame = false
             endDetectionArmed = false
@@ -2560,4 +2567,12 @@ private fun formatTorrentSpeed(context: android.content.Context, bytesPerSec: Lo
         bytesPerSec >= 1_024 -> context.getString(R.string.unit_speed_kb_s, String.format("%.0f", bytesPerSec / 1_024.0))
         else -> context.getString(R.string.unit_speed_b_s, bytesPerSec)
     }
+}
+
+/** Play was pressed on a film that already plays behind its title's page. */
+internal fun PlayerRuntimeController.onFilmWatched() {
+    val player = _exoPlayer ?: return
+    runCatching { installExoMediaSession(player) }
+    recordPlayedRelease()
+    if (player.isPlaying) emitScrobbleStart()
 }

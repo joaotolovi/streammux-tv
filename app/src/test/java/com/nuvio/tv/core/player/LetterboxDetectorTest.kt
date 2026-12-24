@@ -30,6 +30,14 @@ class LetterboxDetectorTest {
     }
 
     @Test
+    fun `the bars of a video are the smallest seen in its pictures`() {
+        assertEquals(0.128f, LetterboxDetector.barOfAll(listOf(0.128f, 0.19f, 0.128f)))
+        assertEquals(0f, LetterboxDetector.barOfAll(listOf(0.122f, 0f, 0f)))
+        assertEquals(0.128f, LetterboxDetector.barOfAll(listOf(null, 0.128f, 0.128f)))
+        assertNull(LetterboxDetector.barOfAll(listOf(null, null, 0.128f)))
+    }
+
+    @Test
     fun `compression noise inside bars is ignored`() {
         val pixels = frame { x, y ->
             val inBar = y < 15 || y >= height - 15

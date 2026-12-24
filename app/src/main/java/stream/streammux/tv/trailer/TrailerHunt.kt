@@ -21,7 +21,14 @@ internal class Heard(
 }
 
 /** [wanted] is false for what only serves when nothing else has a trailer. */
-internal class Found(val source: TrailerPlaybackSource, val caption: TrailerSubtitleTrack? = null, val wanted: Boolean = true, val how: String)
+internal class Found(
+    val source: TrailerPlaybackSource,
+    val caption: TrailerSubtitleTrack? = null,
+    val wanted: Boolean = true,
+    /** Its subtitles are in the picture. */
+    val written: Boolean = false,
+    val how: String
+)
 
 /**
  * Which trailer the user gets. The picture has to be sharp first; among the sharp ones, the user's language decides:
@@ -95,8 +102,8 @@ internal class TrailerHunt(
         first(plain.take(2)) { it.sharp && (it.surelyMine || it.caption != null) }?.let {
             return Found(it.source, if (it.surelyMine) null else it.caption, how = if (it.surelyMine) "original with a dub" else "original with captions")
         }
-        first(of(Voice.SUBTITLED).take(2)) { it.sharp }?.let { return Found(it.source, how = "subtitled") }
-        first(of(Voice.HOME).take(2)) { it.sharp }?.let { return Found(it.source, how = "subtitled, unsaid") }
+        first(of(Voice.SUBTITLED).take(2)) { it.sharp }?.let { return Found(it.source, written = true, how = "subtitled") }
+        first(of(Voice.HOME).take(2)) { it.sharp }?.let { return Found(it.source, written = true, how = "subtitled, unsaid") }
         first(plain) { it.sharp }?.let { return Found(it.source, how = "original") }
 
         val rest = asked.values.filterNotNull()

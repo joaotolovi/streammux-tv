@@ -306,7 +306,7 @@ internal val PlayerUiState.showEpisodeAutoPlayLoadingOverlay: Boolean
 internal fun PlayerUiState.finishEpisodeAutoPlaySearch(showStreamPicker: Boolean = false): PlayerUiState =
     copy(
         isEpisodeAutoPlaySearching = false,
-        showEpisodeStreams = showEpisodeStreams || (isEpisodeAutoPlaySearching && showStreamPicker),
+        showEpisodeStreams = showEpisodeStreams || (isEpisodeAutoPlaySearching && showStreamPicker && !com.nuvio.tv.BuildConfig.STREAMMUX),
         isLoadingEpisodeStreams = if (isEpisodeAutoPlaySearching && showStreamPicker) {
             false
         } else {

@@ -538,7 +538,15 @@ fun MetaDetailsScreen(
     ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> }
 ) {
     val playbackAvailability = LocalPlaybackAvailability.current
-    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val ownState by viewModel.uiState.collectAsStateWithLifecycle()
+    // The film under the page (StreamMux): the page looks over it as over a trailer.
+    val film = stream.streammux.tv.LocalFilmBehind.current
+    val uiState = if (film?.onScreen == true) ownState.copy(isTrailerPlaying = true, showTrailerControls = false, hideLogoDuringTrailer = false) else ownState
+    if (film != null) DisposableEffect(film, viewModel) {
+        film.endPreview = { viewModel.onEvent(MetaDetailsEvent.OnTrailerEnded) }
+        film.restPage = { viewModel.onEvent(MetaDetailsEvent.OnLifecyclePause) }
+        onDispose { film.endPreview = {}; film.restPage = {} }
+    }
     val posterCardCornerRadiusDp by viewModel.posterCardCornerRadiusDp.collectAsStateWithLifecycle()
     val effectiveAutoplayEnabled by viewModel.effectiveAutoplayEnabled.collectAsStateWithLifecycle(
         initialValue = false
@@ -569,14 +577,17 @@ fun MetaDetailsScreen(
     )
 
     val childOverlayVisible = LocalDetailChildOverlayVisible.current
-    BackHandler(enabled = !childOverlayVisible) {
+    BackHandler(enabled = !childOverlayVisible && film?.watched != true) {
         if (selectedComment != null) {
             commentOverlayDirection = 0
             viewModel.onEvent(MetaDetailsEvent.OnDismissCommentOverlay)
         } else if (uiState.isSharedTrailerOverlayVisible) {
             restoreSharedTrailerFocusToken += 1
             viewModel.onEvent(MetaDetailsEvent.OnDismissSharedTrailer)
+        } else if (film?.onScreen == true) {
+            film.close()
         } else if (uiState.isTrailerPlaying) {
+            film?.close()
             restorePlayFocusAfterTrailerBackToken += 1
             isTrailerPaused = false
             viewModel.onEvent(MetaDetailsEvent.OnTrailerBackPress)
@@ -655,6 +666,7 @@ fun MetaDetailsScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    if (com.nuvio.tv.BuildConfig.STREAMMUX) LaunchedEffect(viewModel) { viewModel.showPreviews() }
     val rootBackgroundTrailerController = LocalBackgroundTrailerController.current
     val rootBackgroundColor = NuvioTheme.colors.Background
     Box(
@@ -662,10 +674,13 @@ fun MetaDetailsScreen(
             .fillMaxSize()
             .drawBehind {
                 val ownTrailerRendering = (uiState.isTrailerPlaying || uiState.isBackgroundTrailerPlaying) &&
-                    rootBackgroundTrailerController?.isRendering(uiState.trailerUrl) == true
-                if (!ownTrailerRendering) drawRect(rootBackgroundColor)
+                    rootBackgroundTrailerController?.isRendering(uiState.behindUrl) == true
+                if (!ownTrailerRendering && film?.shown != true) drawRect(rootBackgroundColor)
             }
             .onPreviewKeyEvent { keyEvent ->
+                if (film != null && keyEvent.nativeKeyEvent.action == KeyEvent.ACTION_DOWN &&
+                    (keyEvent.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_UP || keyEvent.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_DOWN)
+                ) film.close()
                 if (currentIsTrailerPlaying) {
                     if (currentShowTrailerControls) {
                         if (keyEvent.nativeKeyEvent.action != KeyEvent.ACTION_DOWN) {
@@ -747,7 +762,9 @@ fun MetaDetailsScreen(
                         nativeEvent.repeatCount == 0 &&
                             (nativeEvent.eventTime - lastUserInteractionDispatchMs) >=
                             USER_INTERACTION_DISPATCH_DEBOUNCE_MS
-                    if (shouldDispatch) {
+                    // Between the buttons the page still rests: only leaving their line calls off what is to play.
+                    val leaves = !com.nuvio.tv.BuildConfig.STREAMMUX || nativeEvent.keyCode == KeyEvent.KEYCODE_DPAD_DOWN
+                    if (shouldDispatch && leaves) {
                         lastUserInteractionDispatchMs = nativeEvent.eventTime
                         viewModel.onEvent(MetaDetailsEvent.OnUserInteraction)
                     }
@@ -757,7 +774,7 @@ fun MetaDetailsScreen(
     ) {
         when {
             uiState.isLoading -> {
-                val loadingTrailerUrl = uiState.trailerUrl?.takeIf {
+                val loadingTrailerUrl = uiState.behindUrl?.takeIf {
                     uiState.isTrailerPlaying || uiState.isBackgroundTrailerPlaying
                 }
                 if (rootBackgroundTrailerController != null) {
@@ -768,7 +785,7 @@ fun MetaDetailsScreen(
                         request = loadingTrailerUrl?.let { url ->
                             BackgroundTrailerRequest(
                                 videoUrl = url,
-                                audioUrl = uiState.trailerAudioUrl,
+                                audioUrl = uiState.behindAudioUrl,
                                 isPaused = isTrailerPaused,
                                 cropToFill = trailerFills || uiState.isBackgroundTrailerPlaying,
                                 autoCropLetterbox = trailerFills || uiState.isBackgroundTrailerPlaying,
@@ -897,6 +914,7 @@ fun MetaDetailsScreen(
                         Toast.makeText(context, R.string.playback_unavailable_message, Toast.LENGTH_SHORT).show()
                         return@playEpisode
                     }
+                    val open = {
                     onPlayClick(
                         video.id,
                         meta.apiType,
@@ -913,12 +931,15 @@ fun MetaDetailsScreen(
                         video.runtime,
                         meta.resolveContentLanguage()
                     )
+                    }
+                    if (film?.watch(video.id, open) != true) open()
                 }
                 val playEpisodeManually: (Video) -> Unit = playEpisodeManually@{ video ->
                     if (!playbackAvailability.canStream(meta.apiType, video.id, meta.id, video)) {
                         Toast.makeText(context, R.string.playback_unavailable_message, Toast.LENGTH_SHORT).show()
                         return@playEpisodeManually
                     }
+                    film?.close()
                     onPlayManuallyClick(
                         video.id,
                         meta.apiType,
@@ -941,6 +962,7 @@ fun MetaDetailsScreen(
                         Toast.makeText(context, R.string.playback_unavailable_message, Toast.LENGTH_SHORT).show()
                         return@playTitle
                     }
+                    val open = {
                     onPlayClick(
                         videoId,
                         meta.apiType,
@@ -957,12 +979,15 @@ fun MetaDetailsScreen(
                         null,
                         meta.resolveContentLanguage()
                     )
+                    }
+                    if (film?.watch(videoId, open) != true) open()
                 }
                 val playTitleManually: (String) -> Unit = playTitleManually@{ videoId ->
                     if (!playbackAvailability.canStream(meta.apiType, videoId, meta.id)) {
                         Toast.makeText(context, R.string.playback_unavailable_message, Toast.LENGTH_SHORT).show()
                         return@playTitleManually
                     }
+                    film?.close()
                     onPlayManuallyClick(
                         videoId,
                         meta.apiType,
@@ -1107,6 +1132,7 @@ fun MetaDetailsScreen(
                             Toast.makeText(context, R.string.playback_unavailable_message, Toast.LENGTH_SHORT).show()
                             return@onEpisodeStartFromBeginningClick
                         }
+                        film?.close()
                         onPlayStartFromBeginningClick(
                             video.id,
                             meta.apiType,
@@ -1129,6 +1155,7 @@ fun MetaDetailsScreen(
                             Toast.makeText(context, R.string.playback_unavailable_message, Toast.LENGTH_SHORT).show()
                             return@onPlayStartFromBeginningClick
                         }
+                        film?.close()
                         onPlayStartFromBeginningClick(
                             videoId,
                             meta.apiType,
@@ -1175,15 +1202,15 @@ fun MetaDetailsScreen(
                     isSeasonFullyWatched = { season ->
                         viewModel.isSeasonFullyWatched(season)
                     },
-                    trailerUrl = uiState.trailerUrl,
-                    trailerAudioUrl = uiState.trailerAudioUrl,
+                    trailerUrl = uiState.behindUrl,
+                    trailerAudioUrl = uiState.behindAudioUrl,
                     isTrailerPlaying = uiState.isTrailerPlaying,
                     isBackgroundTrailerPlaying = uiState.isBackgroundTrailerPlaying,
                     pauseBackgroundTrailerOnScroll = uiState.pauseBackgroundTrailerOnScroll,
                     isTrailerPaused = isTrailerPaused,
                     showTrailerControls = uiState.showTrailerControls,
                     hideLogoDuringTrailer = uiState.hideLogoDuringTrailer,
-                    trailerButtonEnabled = uiState.trailerButtonEnabled,
+                    trailerButtonEnabled = uiState.trailerButtonEnabled && !uiState.trailerUrl.isNullOrBlank(),
                     isSharedTrailerOverlayVisible = uiState.isSharedTrailerOverlayVisible,
                     isSharedTrailerLoading = uiState.isSharedTrailerLoading,
                     sharedTrailerUrl = uiState.sharedTrailerUrl,
@@ -1254,7 +1281,7 @@ fun MetaDetailsScreen(
                         isTrailerPaused = false
                         viewModel.onEvent(MetaDetailsEvent.OnTrailerEnded)
                     },
-                    onTrailerButtonClick = { viewModel.onEvent(MetaDetailsEvent.OnTrailerButtonClick) },
+                    onTrailerButtonClick = { film?.close(); viewModel.onEvent(MetaDetailsEvent.OnTrailerButtonClick) },
                     onSharedTrailerSelected = { viewModel.onEvent(MetaDetailsEvent.OnSharedTrailerSelected(it)) },
                     onDismissSharedTrailer = { viewModel.onEvent(MetaDetailsEvent.OnDismissSharedTrailer) },
                     onRetrySharedTrailer = { viewModel.onEvent(MetaDetailsEvent.OnRetrySharedTrailer) },
@@ -2628,6 +2655,7 @@ private fun MetaDetailsContent(
     // Always-composed bottom gradient alpha (avoids add/remove during scroll)
 
     val contentBackgroundTrailerController = LocalBackgroundTrailerController.current
+    val film = stream.streammux.tv.LocalFilmBehind.current
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -2635,7 +2663,7 @@ private fun MetaDetailsContent(
                 if (!drawBackground) return@drawBehind
                 val ownTrailerRendering = (isTrailerPlaying || isBackgroundTrailerPlaying) &&
                     contentBackgroundTrailerController?.isRendering(trailerUrl) == true
-                if (!ownTrailerRendering) drawRect(backgroundColor)
+                if (!ownTrailerRendering && film?.shown != true) drawRect(backgroundColor)
             }
             .onPreviewKeyEvent { randomEpisodePlaybackPending }
     ) {
@@ -2643,7 +2671,7 @@ private fun MetaDetailsContent(
         BackdropLayer(
             backdropRequest = backdropRequest,
             heroBackdropRequest = if (shouldShowSeedBackdropUnderlay) heroBackdropRequest else null,
-            trailerUrl = trailerUrl,
+            trailerUrl = trailerUrl.takeUnless { film?.onScreen == true },
             trailerAudioUrl = trailerAudioUrl,
             isTrailerPlaying = isTrailerPlaying,
             isBackgroundTrailerPlaying = isBackgroundTrailerPlaying,
@@ -2879,6 +2907,8 @@ private fun MetaDetailsContent(
                                 }
                             }
                             initialHeroFocusRequested = true
+                            // Back on the buttons, the page rests again.
+                            if (com.nuvio.tv.BuildConfig.STREAMMUX) onPlayButtonFocused()
                             if (pendingRestoreType != RestoreTarget.HERO) {
                                 clearPendingRestore()
                             }
@@ -3803,8 +3833,10 @@ private fun BackdropLayer(
     var isTrailerRendered by remember(isAnyTrailerPlaying, trailerUrl) {
         mutableStateOf(isAnyTrailerPlaying && backgroundTrailerController?.isRendering(trailerUrl) == true)
     }
-    val isTrailerShown = isTrailerRendered ||
-        (isAnyTrailerPlaying && backgroundTrailerController?.isRendering(trailerUrl) == true)
+    val film = stream.streammux.tv.LocalFilmBehind.current
+    val covering = film?.covering == true
+    val isTrailerShown = film?.shown == true || !covering && (isTrailerRendered ||
+        (isAnyTrailerPlaying && backgroundTrailerController?.isRendering(trailerUrl) == true))
     val backdropAlphaState = animateFloatAsState(
         targetValue = when {
             isTrailerPlaying && isTrailerShown -> 0f
@@ -3812,7 +3844,8 @@ private fun BackdropLayer(
             isScrolledPastHero -> 0.15f
             else -> 1f
         },
-        animationSpec = tween(durationMillis = if (isScrolledPastHero) 300 else 800),
+        // From the preview to the film the picture only passes by.
+        animationSpec = tween(durationMillis = if (covering) 240 else if (isScrolledPastHero || film?.shown == true) 300 else 800),
         label = "backdropFade"
     )
     val trailerAlphaState = animateFloatAsState(

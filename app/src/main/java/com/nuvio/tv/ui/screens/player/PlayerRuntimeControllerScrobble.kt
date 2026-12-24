@@ -111,6 +111,11 @@ internal fun PlayerRuntimeController.preparePlaybackBeforeStart(
         } else if (partyPositionMs != null) {
             pendingResumeProgress = null
             _uiState.update { it.copy(pendingSeekPosition = partyPositionMs) }
+        } else if (unwatched && contentId != null) {
+            // The scene the preview shows, which is already where the person stopped.
+            pendingResumeProgress = currentWatchProgress(
+                contentId!!, contentType ?: "movie", filmGate?.startAtMs ?: 0L, 0L, System.currentTimeMillis()
+            )
         } else if (loadSavedProgress) {
             recordLoadingDiagnosticEvent(
                 phase = "loading_saved_progress",

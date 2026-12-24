@@ -130,6 +130,9 @@ class TrailerPlayerPool @Inject constructor(
 
     fun voiceFor(streamUrl: String): String? = youTubeExtractor.voiceOf(streamUrl)
 
+    /** What is known of the black bars of a trailer before it plays. */
+    fun framingFor(streamUrl: String) = youTubeExtractor.framingOf(streamUrl)
+
     /**
      * Resolves the subtitle track to sideload for [streamUrl], or null when trailer
      * subtitles are off, the trailer has no captions, or none of them match.
@@ -207,6 +210,9 @@ class TrailerPlayerPool @Inject constructor(
         ownerLetterboxZoom = null
         ownerBounds = null
     }
+
+    /** Where [videoUrl] plays now; null when it is not what plays. */
+    fun positionOf(videoUrl: String): Long? = _player?.takeIf { loadedVideoUrl == videoUrl }?.currentPosition
 
     fun isLoadedBy(token: Any, videoUrl: String): Boolean = owner === token && loadedVideoUrl == videoUrl
 

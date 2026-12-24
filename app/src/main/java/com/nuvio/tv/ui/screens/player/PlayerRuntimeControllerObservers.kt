@@ -376,7 +376,7 @@ internal fun PlayerRuntimeController.observeSubtitleSettings() {
                     internalPlayerEngine = resolvedInternalPlayerEngine,
                     frameRateMatchingMode = settings.frameRateMatchingMode,
                     tunnelingEnabled = settings.effectiveTunnelingEnabled &&
-                            !tunnelingBlockedByUsbAudio &&
+                            !tunnelingBlockedByUsbAudio && filmGate == null &&
                             resolvedInternalPlayerEngine != InternalPlayerEngine.MVP_PLAYER,
                     persistAudioAmplification = settings.persistAudioAmplification,
                     audioAmplificationDb = resolvedAudioAmplificationDb,
@@ -902,7 +902,8 @@ internal fun PlayerRuntimeController.maybeScheduleStallWatchdog(isInitialLoad: B
                         playheadMs = livePlayer.currentPosition,
                         durationMs = livePlayer.duration,
                         stalledForMs = stalledForMs,
-                        isInBackground = isInBackground,
+                        // A film held behind its title's page waits on purpose.
+                        isInBackground = isInBackground || filmGate?.held == true,
                         isLoading = livePlayer.isLoading,
                         isInitialLoad = isInitialLoad,
                         lastRebuildPositionMs = stallRebuildPositionMs
@@ -1036,6 +1037,7 @@ internal fun PlayerRuntimeController.handleVc1PlaybackFailure(errorMessage: Stri
         ?: _exoPlayer?.playerError?.toDisplayMessage(context)
         ?: return
     if (returnToFeatureAfterExtraFailure(displayMessage)) return
+    if (_exoPlayer?.playerError?.let { keeper?.caught(it) } == true) return
     if (tryNextStream(displayMessage)) return
     cancelFirstFrameWatchdog()
     cancelStallWatchdog()

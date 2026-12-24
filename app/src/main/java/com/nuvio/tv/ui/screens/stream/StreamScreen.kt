@@ -435,7 +435,11 @@ fun StreamScreen(
         }
     }
 
-    val showOverlay = uiState.showDirectAutoPlayOverlay || uiState.externalPlayerOverlayVisible
+    // StreamMux chose the stream: its sources are never listed, and nothing found is searched again.
+    val searching = com.nuvio.tv.BuildConfig.STREAMMUX && stream.streammux.tv.keepsSearching(
+        uiState, dialogOpen = showPlayerChoiceDialog || showP2pConsentDialog, again = viewModel::searchAgain, leave = onBackPress
+    )
+    val showOverlay = uiState.showDirectAutoPlayOverlay || uiState.externalPlayerOverlayVisible || searching
 
     Box(
         modifier = Modifier.fillMaxSize()
@@ -1016,6 +1020,7 @@ private fun RightStreamSection(
                             LoadingState(showAddonLogo = showAddonLogo)
                         }
                         sharedStream == null && streams.isEmpty() && missingPlan != null -> stream.streammux.tv.NoPlan(missingPlan)
+                        com.nuvio.tv.BuildConfig.STREAMMUX -> ErrorState(stringResource(R.string.smx_nothing_found), onRetry)
                         sharedStream == null && error != null -> {
                             ErrorState(
                                 message = error,

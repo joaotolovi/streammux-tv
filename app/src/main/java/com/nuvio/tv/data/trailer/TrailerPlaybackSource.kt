@@ -10,6 +10,9 @@ data class TrailerPlaybackSource(
     val lines: Int? = null
 )
 
+/** How the picture of a trailer is shown: [zoom] leaves its black bars out, unless there are [words] written on them. */
+data class TrailerFraming(val zoom: Float, val words: Boolean = false)
+
 /**
  * The sound at [audioUrl], from another copy of the trailer than the picture, in which every moment comes [ms]
  * milliseconds earlier. It travels with the address, after a mark that is never sent.

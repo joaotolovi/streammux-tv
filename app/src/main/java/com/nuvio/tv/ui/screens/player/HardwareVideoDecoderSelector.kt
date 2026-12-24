@@ -180,7 +180,11 @@ internal class HardwareVideoStartupGate(
 internal class HardwareFirstVideoRenderer(
     builder: MediaCodecVideoRenderer.Builder,
     private val isInBackgroundProvider: () -> Boolean = { false },
+    /** True while the preview of this film still needs the decoder: only the download goes on. */
+    private val isHeld: () -> Boolean = { false },
 ) : MediaCodecVideoRenderer(builder) {
+    override fun shouldInitCodec(codecInfo: MediaCodecInfo): Boolean = !isHeld() && super.shouldInitCodec(codecInfo)
+
     private val startupGate = HardwareVideoStartupGate(
         onSurfaceWaitTimeout = { waitedMs ->
             Log.w(
@@ -270,6 +274,7 @@ internal class HardwareFirstVideoRenderer(
     }
 
     override fun isReady(): Boolean {
+        if (isHeld()) return false
         if (!startupGate.isAwaitingRealSurface) {
             return super.isReady()
         }

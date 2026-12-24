@@ -104,14 +104,18 @@ class PlayerViewModel @Inject constructor(
     private val serverStreams: com.nuvio.tv.data.mediaserver.ServerStreams,
     private val usenetSourceSettings: com.nuvio.tv.core.usenet.UsenetSourceSettings,
     partyRepository: com.nuvio.tv.core.party.PartyRepository,
+    @javax.inject.Named("addonPermissive") streamMuxHttp: okhttp3.OkHttpClient,
     profileManager: com.nuvio.tv.core.profile.ProfileManager,
     savedStateHandle: SavedStateHandle
 ) : ViewModel() {
 
+    // Set for a film that starts behind its title's page (FilmBehind); null for every other playback.
+    private val filmGate = stream.streammux.tv.FilmGate.take(savedStateHandle.get<String>("streamUrl"))
+
     init {
         // Release trailer player codec resources so the full-screen player can
         // claim hardware decoders without contention (prevents black screen).
-        trailerPlayerPool.yield()
+        if (filmGate == null) trailerPlayerPool.yield()
     }
 
     internal val controller = PlayerRuntimeController(
@@ -158,11 +162,42 @@ class PlayerViewModel @Inject constructor(
         profileId = savedStateHandle.get<String>("profileId")?.toIntOrNull()
             ?: profileManager.activeProfileId.value,
         savedStateHandle = savedStateHandle,
-        scope = viewModelScope
+        scope = viewModelScope,
+        filmGate = filmGate
     )
 
     init {
+        if (filmGate == null) controller.bindParty()
+    }
+
+    private var appAway = false
+
+    private val session = filmGate?.session ?: stream.streammux.tv.PlayerPresence.newSession()
+
+    private val keeper = stream.streammux.tv.FilmKeeper(streamMuxHttp, session, controller, viewModelScope).also {
+        if (com.nuvio.tv.BuildConfig.STREAMMUX) {
+            controller.keeper = it
+            it.start()
+        }
+    }
+
+    /** StreamMux hears whether the film plays, is paused or was left. */
+    private val presence = stream.streammux.tv.PlayerPresence(
+        streamMuxHttp, session, decides = { !controller.isUsingMpvEngine() }, heard = keeper::hear
+    ) {
+        controller.currentStreamUrl.takeIf { it.isNotEmpty() && !appAway }?.let { url ->
+            url to when {
+                filmGate?.watched == false -> stream.streammux.tv.Says.PAGE
+                controller.pausedByViewer -> stream.streammux.tv.Says.PAUSED
+                else -> stream.streammux.tv.Says.PLAYING
+            }
+        }
+    }.also { if (com.nuvio.tv.BuildConfig.STREAMMUX) it.start() }
+
+    /** Play was pressed on the film behind the page: it is a playback from here on. */
+    fun onFilmWatched() {
         controller.bindParty()
+        controller.onFilmWatched()
     }
 
     val party: com.nuvio.tv.core.party.PartyRepository
@@ -289,6 +324,7 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun releaseForBackground() {
+        appAway = true
         controller.releaseForBackground()
     }
 
@@ -297,6 +333,7 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun resumeForLifecycle() {
+        appAway = false
         controller.resumeForLifecycle()
     }
 
@@ -322,9 +359,11 @@ class PlayerViewModel @Inject constructor(
 
     override fun onCleared() {
         postPlayRecommendationController.stop()
+        presence.stop(handedOver = filmGate?.handedOver == true)
         controller.onCleared()
         // Allow the trailer player to be re-created when returning to home screen.
-        trailerPlayerPool.reclaim()
+        // A film that never took the preview's place has nothing to give back.
+        if (filmGate?.held != true) trailerPlayerPool.reclaim()
         super.onCleared()
     }
 

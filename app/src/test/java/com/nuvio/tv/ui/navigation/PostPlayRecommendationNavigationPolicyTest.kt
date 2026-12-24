@@ -35,6 +35,7 @@ class PostPlayRecommendationNavigationPolicyTest {
         )
 
         assertTrue(route.contains("playOnLoad=true"))
-        assertTrue(route.contains("manualSelection=true"))
+        // StreamMux has no manual choice of a source.
+        assertTrue(route.contains("manualSelection=${!com.nuvio.tv.BuildConfig.STREAMMUX}"))
     }
 }

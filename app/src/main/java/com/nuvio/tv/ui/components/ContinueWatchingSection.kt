@@ -1207,7 +1207,7 @@ fun ContinueWatchingOptionsDialog(
             Text(stringResource(R.string.cw_action_go_to_details))
         }
 
-        if (showPlayManually && isPlayEnabled) {
+        if (showPlayManually && isPlayEnabled && !com.nuvio.tv.BuildConfig.STREAMMUX) {
             Button(
                 onClick = onPlayManually,
                 colors = ButtonDefaults.colors(

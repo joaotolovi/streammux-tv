@@ -42,7 +42,8 @@ class EpisodeAutoPlayLoadingTest {
         assertFalse(failed.showEpisodeAutoPlayLoadingOverlay)
         assertFalse(failed.isLoadingEpisodeStreams)
         assertTrue(failed.showEpisodesPanel)
-        assertTrue(failed.showEpisodeStreams)
+        // StreamMux searches again instead of listing sources.
+        org.junit.Assert.assertEquals(!com.nuvio.tv.BuildConfig.STREAMMUX, failed.showEpisodeStreams)
     }
 
     @Test

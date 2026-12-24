@@ -38,6 +38,8 @@ data class MetaDetailsUiState(
     val episodeProgressMap: Map<Pair<Int, Int>, WatchProgress> = emptyMap(),
     val trailerUrl: String? = null,
     val trailerAudioUrl: String? = null,
+    /** A piece of the film itself, which plays where the trailer would. */
+    val previewUrl: String? = null,
     val isTrailerPlaying: Boolean = false,
     val isBackgroundTrailerPlaying: Boolean = false,
     val pauseBackgroundTrailerOnScroll: Boolean = true,
@@ -102,7 +104,11 @@ data class MetaDetailsUiState(
     val selectedComment: TraktCommentReview? = null,
     val userMessage: String? = null,
     val userMessageIsError: Boolean = false
-)
+) {
+    /** What plays behind the page: the preview of the film, or the trailer, which its button always asks for. */
+    val behindUrl: String? get() = previewUrl?.takeUnless { showTrailerControls } ?: trailerUrl
+    val behindAudioUrl: String? get() = trailerAudioUrl.takeIf { behindUrl == trailerUrl }
+}
 
 sealed class MetaDetailsEvent {
     data class OnSeasonSelected(val season: Int) : MetaDetailsEvent()

@@ -293,6 +293,9 @@ open class MainActivity : ComponentActivity() {
     lateinit var liveTvRepository: stream.streammux.tv.live.LiveTvRepository
 
     @Inject
+    lateinit var speedTest: stream.streammux.tv.SpeedTest
+
+    @Inject
     lateinit var themeDataStore: ThemeDataStore
 
     @Inject
@@ -315,6 +318,7 @@ open class MainActivity : ComponentActivity() {
 
     @Inject
     lateinit var startupSyncService: StartupSyncService
+    private var filmWasWatched = false
 
     @Inject
     lateinit var profileSyncService: ProfileSyncService
@@ -1018,6 +1022,13 @@ open class MainActivity : ComponentActivity() {
                         }
                     }
 
+                    // The film watched on its title's page never leaves the page's route.
+                    val watchesFilm = stream.streammux.tv.FilmBehind.watching
+                    LaunchedEffect(watchesFilm) {
+                        if (watchesFilm) filmWasWatched = true
+                        else if (filmWasWatched) { filmWasWatched = false; startupSyncService.requestNavigationSync() }
+                    }
+
                     // Auto-play next episode for EXTERNAL players: the tracker resolves the
                     // next episode and we navigate into the same Screen.Stream auto-play route
                     // the internal onPlaybackEnded path uses. Collected from the root composable
@@ -1315,8 +1326,10 @@ open class MainActivity : ComponentActivity() {
 
                     val updateViewModel: UpdateViewModel = hiltViewModel(this@MainActivity)
                     val updateState by updateViewModel.uiState.collectAsState()
+                    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_START) { updateViewModel.onAppShown() }
                     val updateBannerState = updateState.copy(
-                        showBanner = updateState.showBanner && currentRoute?.startsWith("player/") != true
+                        showBanner = updateState.showBanner && currentRoute?.startsWith("player/") != true &&
+                            !stream.streammux.tv.FilmBehind.watching
                     )
 
                     UpdateBannerHost(
@@ -1419,7 +1432,7 @@ open class MainActivity : ComponentActivity() {
                                 controller = ambientIdleController,
                                 allowed = currentRoute?.startsWith("player/") != true && currentRoute != Screen.LiveTv.route &&
                                     autoNextOverlay == null &&
-                                    !isTrailerPlaying,
+                                    !isTrailerPlaying && !stream.streammux.tv.FilmBehind.playing,
                                 onShown = { trailerPlayerPool.stop() }
                             )
                         }
@@ -1580,6 +1593,7 @@ open class MainActivity : ComponentActivity() {
         externalPlaybackTracker.raiseAutoNextOverlayOnReturn()
         super.onStart()
         startupSyncService.startPeriodicSurfacePulls()
+        speedTest.look()
     }
 
     override fun onStop() {

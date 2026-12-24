@@ -448,7 +448,7 @@ fun PostPlayRecommendationOverlay(
         }
     }
 
-    if (state.isVisible && !opensDetails && showManualPlayOption && showPlayOptionsDialog) {
+    if (state.isVisible && !opensDetails && showManualPlayOption && showPlayOptionsDialog && !com.nuvio.tv.BuildConfig.STREAMMUX) {
         PlayManualOverrideDialog(
             title = recommendation.title,
             subtitle = stringResource(R.string.hero_play),

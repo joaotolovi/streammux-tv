@@ -25,9 +25,11 @@ object DeviceHeaders {
 
     fun Request.Builder.withDevice(context: Context, url: HttpUrl): Request.Builder {
         if (!StreamMux.serves(url)) return this
+        if (url.pathSegments.any { it == "stream" || it == "open" }) SpeedTest.awaitFirst()
         return header("X-StreamMux-Device", installationId(context))
             .header("X-StreamMux-Device-Name", headerText(currentDeviceClientMetadata(context).deviceName))
             .header("X-StreamMux-Plays", plays(context))
+            .apply { Speedometer.known(context)?.let { header("X-StreamMux-Speed", it) } }
     }
 
     @Synchronized

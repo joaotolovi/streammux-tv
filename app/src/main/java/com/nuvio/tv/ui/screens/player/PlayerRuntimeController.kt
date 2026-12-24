@@ -114,8 +114,18 @@ class PlayerRuntimeController(
     internal val party: com.nuvio.tv.core.party.PartyRepository,
     internal val profileId: Int,
     internal val savedStateHandle: SavedStateHandle,
-    internal val scope: CoroutineScope
+    internal val scope: CoroutineScope,
+    internal val filmGate: stream.streammux.tv.FilmGate? = null
 ) {
+
+    /** Nobody pressed Play on this film yet: it leaves no trace. */
+    internal val unwatched: Boolean get() = filmGate?.watched == false
+    /** Decides what a film of StreamMux plays from; null in every other flavor. */
+    internal var keeper: stream.streammux.tv.FilmKeeper? = null
+    /** The film began and stands still: somebody paused it, or it failed. */
+    internal val pausedByViewer: Boolean
+        get() = _uiState.value.error != null || hasRenderedFirstFrame && !(_exoPlayer?.playWhenReady ?: !userPausedManually)
+
 
     /** Resolved once so every `context.getString(...)` here follows the app language. */
     internal val context: Context = context.withAppLocale()

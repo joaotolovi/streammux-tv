@@ -160,7 +160,8 @@ fun TrailerPlayer(
         label = "trailerFirstFrameAlpha"
     )
     val playerViewRef = remember { mutableStateOf<PlayerView?>(null) }
-    var letterboxZoom by remember(trailerUrl) { mutableFloatStateOf(incomingHandoff?.letterboxZoom ?: 1f) }
+    val framing = remember(trailerUrl) { trailerUrl?.let { resolvedPool?.framingFor(it) } }
+    var letterboxZoom by remember(trailerUrl) { mutableFloatStateOf(incomingHandoff?.letterboxZoom ?: framing?.zoom ?: 1f) }
     var letterboxZoomLocked by remember(trailerUrl) { mutableStateOf(incomingHandoff?.letterboxZoom != null) }
     val letterboxZoomState = animateFloatAsState(
         targetValue = if (autoCropLetterbox) letterboxZoom else 1f,
@@ -201,7 +202,7 @@ fun TrailerPlayer(
             }
             val claimedHandoff = resolvedPool?.claimHandoff(ownerToken, trailerUrl)
             if (claimedHandoff != null) {
-                letterboxZoom = claimedHandoff.letterboxZoom ?: 1f
+                letterboxZoom = claimedHandoff.letterboxZoom ?: framing?.zoom ?: 1f
                 letterboxZoomLocked = claimedHandoff.letterboxZoom != null
                 player.playWhenReady = true
                 return@LaunchedEffect
@@ -255,15 +256,19 @@ fun TrailerPlayer(
     val letterboxDetectionEnabled = autoCropLetterbox || detectLetterbox
     LaunchedEffect(letterboxDetectionEnabled, hasRenderedFirstFrame, trailerPlayer) {
         if (letterboxZoomLocked) return@LaunchedEffect
-        letterboxZoom = 1f
+        letterboxZoom = framing?.zoom ?: 1f
         if (!letterboxDetectionEnabled || !hasRenderedFirstFrame) return@LaunchedEffect
         val player = trailerPlayer ?: return@LaunchedEffect
+        if (framing != null) {
+            resolvedPool?.onLetterboxZoomChanged(ownerToken, framing.zoom)
+            if (!framing.words || framing.zoom <= 1f) return@LaunchedEffect
+        }
         val tracker = LetterboxTracker()
         val sampler = LetterboxSampler()
         var wordsSeen = 0
         try {
             while (true) {
-                delay(LetterboxDetector.SAMPLE_INTERVAL_MS)
+                delay(if (letterboxZoom > 1f) LetterboxDetector.WORDS_INTERVAL_MS else LetterboxDetector.SAMPLE_INTERVAL_MS)
                 val found = letterboxZoom > 1f
                 if (!found && LetterboxDetector.isSampleWindowOver(player.currentPosition, player.duration)) break
                 if (!player.isPlaying) continue

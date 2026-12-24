@@ -148,6 +148,8 @@ class MetaDetailsViewModel @Inject constructor(
     private val simklTrackingHistoryWriter: com.nuvio.tv.data.simkl.SimklTrackingHistoryWriter,
     savedStateHandle: SavedStateHandle
 ) : ViewModel() {
+    @Inject internal lateinit var openTitle: stream.streammux.tv.OpenTitle
+    private val behind get() = if (BuildConfig.STREAMMUX) stream.streammux.tv.BehindChoice.of(context).value else stream.streammux.tv.Behind.TRAILER
     private val itemId: String = savedStateHandle["itemId"] ?: ""
     private val isServerItem = ServerItemRef.isServerId(itemId)
     private val itemType: String = savedStateHandle["itemType"] ?: ""
@@ -384,6 +386,7 @@ class MetaDetailsViewModel @Inject constructor(
                 )
             }
         }
+        if (showControls || !isPlaying && !isBackgroundPlaying) endPreview()
     }
 
     private fun updateNextToWatch(nextToWatch: NextToWatch) {
@@ -3390,18 +3393,52 @@ class MetaDetailsViewModel @Inject constructor(
 
     private var playFocusedAt = 0L
 
+    /** Shows the piece of the film as soon as StreamMux has one, if the page still rests on Play. */
+    fun showPreviews() {
+        if (previewJob != null) return
+        previewJob = viewModelScope.launch {
+            openTitle.preview.collectLatest { preview ->
+                val state = _uiState.value
+                if (preview == null || preview.metaId != state.meta?.id) return@collectLatest
+                if (trailerHasPlayed || trailerHandoffActive || state.isTrailerPlaying || state.isBackgroundTrailerPlaying) return@collectLatest openTitle.previewOver()
+                _uiState.update { it.copy(previewUrl = preview.url) }
+                startPreview()
+            }
+        }
+    }
+
+    private var previewJob: Job? = null
+
+    private fun startPreview() {
+        if (_uiState.value.previewUrl == null || trailerHasPlayed || !isPlayButtonFocused) return
+        setTrailerPlaybackState(
+            isPlaying = !trailerPlayInBackground,
+            showControls = false,
+            hideLogo = false,
+            isBackgroundPlaying = trailerPlayInBackground
+        )
+    }
+
+    /** It plays once: whatever ends it lets its source go. */
+    private fun endPreview() {
+        if (_uiState.value.previewUrl == null) return
+        _uiState.update { it.copy(previewUrl = null) }
+        openTitle.previewOver()
+    }
+
     private fun startIdleTimer(waited: Long = 0L) {
         idleTimerJob?.cancel()
         if (!AppFeaturePolicy.inAppTrailerPlaybackEnabled || trailerUrlIsExternal) return
 
         val state = _uiState.value
         if (state.trailerUrl == null || state.isTrailerPlaying || state.isBackgroundTrailerPlaying) return
-        if (!trailerAutoplayEnabled) return
+        if (!trailerAutoplayEnabled || behind != stream.streammux.tv.Behind.TRAILER) return
         if (trailerHasPlayed) return
         if (!isPlayButtonFocused) return
 
         idleTimerJob = viewModelScope.launch {
-            delay((trailerDelayMs - waited).coerceAtLeast(0L))
+            // StreamMux: a trailer that is ready starts, as the preview of the film does.
+            if (!BuildConfig.STREAMMUX) delay((trailerDelayMs - waited).coerceAtLeast(0L))
             setTrailerPlaybackState(
                 isPlaying = !trailerPlayInBackground,
                 showControls = false,
@@ -3416,6 +3453,7 @@ class MetaDetailsViewModel @Inject constructor(
         isPlayButtonFocused = true
         playFocusedAt = SystemClock.elapsedRealtime()
         startIdleTimer()
+        startPreview()
     }
 
     private fun handleUserInteraction() {
@@ -3442,6 +3480,8 @@ class MetaDetailsViewModel @Inject constructor(
     private fun handleLifecyclePause() {
         idleTimerJob?.cancel()
         isPlayButtonFocused = false
+        // The player that opens now needs the source the preview reads.
+        if (BuildConfig.STREAMMUX) openTitle.leave()
         dismissSharedTrailerOverlay()
         val state = _uiState.value
         if ((state.isTrailerPlaying && !state.showTrailerControls) || state.isBackgroundTrailerPlaying) {

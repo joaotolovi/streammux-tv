@@ -80,6 +80,7 @@ import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -219,9 +220,20 @@ fun PlayerScreen(
     onPlaybackEnded: ((nextVideoId: String?, nextSeason: Int?, nextEpisode: Int?, exitReason: PlayerExitReason?) -> Unit)? = null,
     onPlayRecommendation: (PostPlayRecommendation, manualSelection: Boolean) -> Unit = { _, _ -> },
     onOpenRecommendationDetails: (PostPlayRecommendation) -> Unit = {},
-    onOpenPartyMedia: (PartyMedia) -> Unit = {}
+    onOpenPartyMedia: (PartyMedia) -> Unit = {},
+    film: stream.streammux.tv.FilmBehind? = null
 ) {
     val uiState by viewModel.uiState.collectAsState()
+    // A film behind its title's page: only its picture, and the remote belongs to the page.
+    val unwatched = film != null && !film.watched
+    if (film != null) {
+        DisposableEffect(film, viewModel) {
+            film.attach({ viewModel.exoPlayer }, viewModel::onFilmWatched)
+            onDispose {}
+        }
+        LaunchedEffect(uiState.showLoadingOverlay, film.onScreen) { if (!uiState.showLoadingOverlay && film.onScreen) film.firstPicture() }
+        LaunchedEffect(uiState.error) { if (uiState.error != null) film.failed() }
+    }
     val playerBadges = rememberPlayerBadges(viewModel, uiState)
     val partyState by viewModel.party.state.collectAsState()
     val partyPlayback by viewModel.party.playback.collectAsState()
@@ -431,17 +443,19 @@ fun PlayerScreen(
         }
     }
 
-    BackHandler {
+    BackHandler(enabled = !unwatched) {
         handleBackPress()
     }
 
     LaunchedEffect(
+        unwatched,
         uiState.playbackEnded,
         uiState.error,
         uiState.pendingExitReason,
         shouldConfirmNextEpisodeOnEnd,
         postPlayRecommendationState.blocksNaturalCompletion
     ) {
+        if (unwatched) return@LaunchedEffect
         val explicitReason = uiState.pendingExitReason
         val shouldDispatchNatural = uiState.playbackEnded &&
             uiState.error == null &&
@@ -579,6 +593,7 @@ fun PlayerScreen(
 
     // Request focus for key events when controls visibility or panel state changes
     LaunchedEffect(
+        unwatched,
         uiState.showControls,
         uiState.showEpisodesPanel,
         uiState.showSourcesPanel,
@@ -593,7 +608,7 @@ fun PlayerScreen(
         shouldConfirmNextEpisodeOnEnd,
         postPlayRecommendationState.isVisible,
     ) {
-        if (shouldConfirmNextEpisodeOnEnd || postPlayRecommendationState.isVisible) return@LaunchedEffect
+        if (unwatched || shouldConfirmNextEpisodeOnEnd || postPlayRecommendationState.isVisible) return@LaunchedEffect
         if (uiState.error != null) return@LaunchedEffect
         if (uiState.showPartyPanel) return@LaunchedEffect
         if (uiState.showControls && !uiState.showEpisodesPanel && !uiState.showSourcesPanel && !uiState.showChaptersPanel &&
@@ -625,9 +640,9 @@ fun PlayerScreen(
     }
 
     // Initial focus on container - the LaunchedEffect above will handle focusing controls
-    LaunchedEffect(Unit) {
-        if (uiState.error == null) {
-            containerFocusRequester.requestFocus()
+    LaunchedEffect(unwatched) {
+        if (uiState.error == null && !unwatched) {
+            containerFocusRequester.requestFocusAfterFrames(frames = 1)
         }
     }
     LaunchedEffect(uiState.showSubtitleDelayOverlay) {
@@ -675,9 +690,9 @@ fun PlayerScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .then(if (transparentLetterbox) Modifier else Modifier.background(Color.Black))
+            .then(if (transparentLetterbox || film?.onScreen == false) Modifier else Modifier.background(Color.Black))
             .focusRequester(containerFocusRequester)
-            .focusable(enabled = uiState.error == null)
+            .focusable(enabled = uiState.error == null && !unwatched)
             .onPreviewKeyEvent { keyEvent ->
                 // Consume the confirm KEY_UP that opened the subtitle timing dialog before
                 // the newly focused "Sync" button can treat it as a second click. Preview
@@ -1120,8 +1135,11 @@ fun PlayerScreen(
             }
         }
         val fallbackSubtitleLiftPx = with(LocalDensity.current) { SUBTITLE_CONTROLS_LIFT.toPx() }
+        // Behind the page a wide film covers the screen, as the preview did; the player shows all of it.
+        val filmZoom = animateFloatAsState(if (unwatched) film.cover(viewModel) else 1f, tween(450), label = "filmZoom")
         val playerSurfaceModifier = Modifier
             .align(Alignment.TopEnd)
+            .run { if (film == null) this else graphicsLayer { scaleX = filmZoom.value; scaleY = filmZoom.value } }
             .padding(end = postPlayRecommendationPlayerPadding, top = postPlayRecommendationPlayerPadding)
             .fillMaxWidth(postPlayRecommendationPlayerWidth)
             .aspectRatio(16f / 9f)
@@ -1142,7 +1160,7 @@ fun PlayerScreen(
                 }
             )
 
-        if (!exitDispatched &&
+        if (!exitDispatched && film?.onScreen != false &&
             !postPlayRecommendationState.isTrailerPlaying &&
             (!postPlayRecommendationState.isVisible || !postPlayRecommendationState.hasAutoPlayedTrailer)
         ) {
@@ -1223,7 +1241,7 @@ fun PlayerScreen(
                     }
                 }
 
-                if (!postPlayRecommendationState.isVisible) {
+                if (!postPlayRecommendationState.isVisible && !unwatched) {
                     val fallbackSubtitleTextSizePx = with(LocalDensity.current) {
                         (SUBTITLE_BASE_TEXT_SP * renderedSubtitleStyle.size / 100f).sp.toPx()
                     }
@@ -1252,6 +1270,8 @@ fun PlayerScreen(
                 }
             }
         }
+
+        if (unwatched) return@Box
 
         if (!exitDispatched) {
             PostPlayRecommendationOverlay(
@@ -1406,7 +1426,9 @@ fun PlayerScreen(
 
         // Error state
         if (uiState.error != null) {
-            ErrorOverlay(
+            if (com.nuvio.tv.BuildConfig.STREAMMUX) stream.streammux.tv.look.CannotPlay(uiState.error!!) {
+                viewModel.onEvent(PlayerEvent.OnRetry)
+            } else ErrorOverlay(
                 message = uiState.error!!,
                 showPlayWithoutAudioAction = uiState.canPlayWithoutAudio,
                 onPlayWithoutAudio = { viewModel.onEvent(PlayerEvent.OnPlayWithoutAudio) },
@@ -2293,6 +2315,8 @@ private fun ExoPlayerSurface(
             resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
             setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
             enableComposeSurfaceSyncWorkaroundIfAvailable()
+            // The last picture stays while the film passes to another link.
+            if (com.nuvio.tv.BuildConfig.STREAMMUX) setKeepContentOnPlayerReset(true)
             this.player = player
         }
     }
@@ -3239,7 +3263,7 @@ private fun PlayerControlsOverlay(
                         )
                     }
 
-                    ControlButton(
+                    if (!com.nuvio.tv.BuildConfig.STREAMMUX) ControlButton(
                         icon = Icons.Default.SwapHoriz,
                         iconPainter = customSourcePainter,
                         contentDescription = stringResource(R.string.cd_sources),

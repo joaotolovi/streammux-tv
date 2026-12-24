@@ -26,6 +26,8 @@ fun PlayManualOverrideDialog(
     showStartFromBeginning: Boolean = false,
     onStartFromBeginning: () -> Unit = {}
 ) {
+    @Suppress("NAME_SHADOWING")
+    val showPlayManually = showPlayManually && !com.nuvio.tv.BuildConfig.STREAMMUX
     val primaryFocusRequester = remember { FocusRequester() }
 
     LaunchedEffect(Unit) {

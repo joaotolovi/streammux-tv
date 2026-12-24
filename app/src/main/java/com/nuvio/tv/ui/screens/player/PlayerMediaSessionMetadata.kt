@@ -107,6 +107,7 @@ internal fun PlayerRuntimeController.releaseMediaSession() {
 }
 
 internal fun PlayerRuntimeController.installExoMediaSession(player: ExoPlayer) {
+    if (unwatched) return
     releaseMediaSession()
     if (player.canAdvertiseSession()) {
         currentMediaSession = MediaSession.Builder(context, SafeMediaSessionPlayer(player)).build()

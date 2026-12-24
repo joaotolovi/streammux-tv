@@ -60,7 +60,7 @@ class TrailerChoiceTest {
     }
 
     @Test
-    fun `dubbed in 4K first, then dubbed, then subtitled`() {
+    fun `dubbed first, and what the studio sent before what a stranger did`() {
         fun clip(id: String, title: String, fourK: Boolean = false, verified: Boolean = false, listed: Boolean = false) =
             Clip(id, title, 140, fourK, verified, listed)
         val clips = listOf(
@@ -72,8 +72,21 @@ class TrailerChoiceTest {
             clip("tmdb", "Trailer Oficial Dublado", listed = true)
         )
         fun order(fourK: Boolean) = TrailerChoice.order(clips, listOf("WeCrashed"), 2022, true, pt, fourK).map { it.clip.id }
-        assertEquals(listOf("uhd", "tmdb", "hd", "s2", "teaser", "leg"), order(fourK = true))
+        assertEquals(listOf("tmdb", "hd", "uhd", "s2", "teaser", "leg"), order(fourK = true))
         assertEquals("tmdb", order(fourK = false).first())
+    }
+
+    @Test
+    fun `a stranger's 4K does not pass before the studio's own`() {
+        val clips = listOf(
+            Clip("fan", "Como Treinar o Seu Dragão | Trailer Teaser Dublado 4K", 74, fourK = true, channel = "Diego"),
+            Clip("teaser", "Como Treinar o Seu Dragão - Trailer Teaser Oficial Dublado | (Universal Pictures) - HD", 78, verified = true),
+            Clip("larger", "Como Treinar o Seu Dragão | Trailer Dublado 4K", 142, fourK = true),
+            Clip("full", "Como Treinar o Seu Dragão - Trailer 1 Oficial Dublado | (Universal Pictures) - HD", 142, verified = true)
+        )
+        fun order(clips: List<Clip>) = TrailerChoice.order(clips, listOf("Como Treinar o Seu Dragão"), 2025, false, pt, true).map { it.clip.id }
+        assertEquals(listOf("full", "larger", "teaser", "fan"), order(clips))
+        assertEquals("uhd", order(clips + Clip("uhd", "Como Treinar o Seu Dragão | Trailer Dublado", 142, fourK = true, verified = true)).first())
     }
 
     @Test

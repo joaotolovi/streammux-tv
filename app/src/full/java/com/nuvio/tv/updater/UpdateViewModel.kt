@@ -3,6 +3,7 @@ package com.nuvio.tv.updater
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import androidx.lifecycle.ViewModel
@@ -25,6 +26,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private const val TAG = "UpdateInstall"
+private const val RETURN_CHECK_MS = 60 * 60 * 1000L
 
 data class UpdateUiState(
     val isChecking: Boolean = false,
@@ -62,6 +64,7 @@ class UpdateViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(UpdateUiState())
     val uiState: StateFlow<UpdateUiState> = _uiState.asStateFlow()
     private var updateCheckJob: Job? = null
+    private var lastCheck = 0L
 
     init {
         viewModelScope.launch {
@@ -88,9 +91,18 @@ class UpdateViewModel @Inject constructor(
         }
     }
 
+    /** The app can stay open behind others for days: coming back to it looks for a new version too. */
+    fun onAppShown() {
+        val state = _uiState.value
+        if (BuildConfig.IS_DEBUG_BUILD || lastCheck == 0L || SystemClock.elapsedRealtime() - lastCheck < RETURN_CHECK_MS) return
+        if (state.isChecking || state.isDownloading || state.showBanner) return
+        checkForUpdates(force = false, showNoUpdateFeedback = false)
+    }
+
     fun checkForUpdates(force: Boolean, showNoUpdateFeedback: Boolean) {
         if (!force && !_uiState.value.updateBannerEnabled) return
 
+        lastCheck = SystemClock.elapsedRealtime()
         updateCheckJob?.cancel()
         updateCheckJob = viewModelScope.launch {
             val channel = _uiState.value.updateChannel

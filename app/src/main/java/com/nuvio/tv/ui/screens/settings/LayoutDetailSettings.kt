@@ -89,7 +89,7 @@ internal fun LayoutDetailPageSection(
                     }
                 )
             }
-            SliderSettingsItem(
+            if (!com.nuvio.tv.BuildConfig.STREAMMUX) SliderSettingsItem(
                 title = stringResource(R.string.audio_trailer_delay),
                 value = uiState.detailPageTrailerAutoplayDelaySeconds,
                 valueText = "${uiState.detailPageTrailerAutoplayDelaySeconds}s",

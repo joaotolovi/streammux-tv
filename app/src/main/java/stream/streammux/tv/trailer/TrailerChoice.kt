@@ -164,7 +164,7 @@ internal object TrailerChoice {
         }
 
         val dubbed = tongue.dubbed.containsMatchIn(flat)
-        val teaser = !aFullTrailer.containsMatchIn(flat.replace("teaser trailer", "teaser")) && "teaser" in flat
+        val teaser = !aFullTrailer.containsMatchIn(flat.replace("teaser trailer", "teaser").replace("trailer teaser", "teaser")) && "teaser" in flat
         val voice = when {
             tongue.fans.containsMatchIn(flat) -> Voice.FAN_DUB
             // "Sub Ita" and "VOST Deutsch" name the language of the subtitles.
@@ -180,6 +180,12 @@ internal object TrailerChoice {
         return Pick(clip, voice, season, stray)
     }
 
+    /** What strangers send in 4K is most often a small copy made larger, with less to see in it than the studio's own in 1080p. */
+    private fun grade(clip: Clip, fourK: Boolean): Int {
+        val large = fourK && clip.fourK
+        return if (clip.verified || clip.listed) (if (large) 0 else 1) else (if (large) 2 else 3)
+    }
+
     /** [clips] in the order YouTube gave them. A first season comes before others, which tell what happened in it. */
     fun order(
         clips: List<Clip>,
@@ -193,13 +199,13 @@ internal object TrailerChoice {
     ): List<Pick> = clips
         .groupBy { it.id }
         // The same video found twice: what one of the searches knew about it holds for both.
-        .map { (_, same) -> same.first().copy(fourK = same.any { it.fourK }, listed = same.any { it.listed }, seconds = same.maxOf { it.seconds }) }
+        .map { (_, same) -> same.first().copy(fourK = same.any { it.fourK }, listed = same.any { it.listed }, verified = same.any { it.verified }, seconds = same.maxOf { it.seconds }) }
         .mapNotNull { judge(it, names, year, series, tongue, foreign, rivals) }
         .sortedWith(
             compareBy<Pick> { it.voice }
                 .thenBy { if (it.stray) 1 else 0 }
                 .thenBy { if (it.season > 1) 1 else 0 }
-                .thenBy { if (fourK && it.clip.fourK) 0 else 1 }
+                .thenBy { grade(it.clip, fourK) }
                 .thenBy { if (it.clip.listed) 0 else 1 }
                 .thenBy { if (it.clip.verified) 0 else 1 }
         )

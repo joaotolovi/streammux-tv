@@ -371,6 +371,11 @@ class InAppYouTubeExtractor internal constructor(
 
     fun voiceOf(streamUrl: String): String? = voices[streamUrl]
 
+    private val framings = java.util.concurrent.ConcurrentHashMap<String, TrailerFraming>()
+
+    fun frame(streamUrl: String, framing: TrailerFraming) { framings[streamUrl] = framing }
+    fun framingOf(streamUrl: String): TrailerFraming? = framings[streamUrl]
+
     fun captionTracks(streamUrl: String): List<TrailerSubtitleTrack> =
         captionTracksByStreamUrl[streamUrl].orEmpty()
 

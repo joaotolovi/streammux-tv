@@ -340,6 +340,13 @@ class StreamScreenViewModel @Inject constructor(
         loadStreams()
     }
 
+    /** Asks for the title's stream from the start, to play what comes. */
+    fun searchAgain() {
+        autoPlayHandledForSession = false
+        directAutoPlayModeInitializedForSession = false
+        loadStreams(forceRefresh = true)
+    }
+
     private fun SavedStateHandle.getOptionalString(key: String): String? {
         return get<String>(key)?.takeIf { it.isNotBlank() }
     }
@@ -384,7 +391,7 @@ class StreamScreenViewModel @Inject constructor(
                 }
                 loadStreams(forceRefresh = true)
             }
-            StreamScreenEvent.OnRetry -> loadStreams()
+            StreamScreenEvent.OnRetry -> if (com.nuvio.tv.BuildConfig.STREAMMUX) searchAgain() else loadStreams()
             StreamScreenEvent.OnBackPress -> { /* Handle in screen */ }
             StreamScreenEvent.OnResume -> {
                 hostInForeground.value = true

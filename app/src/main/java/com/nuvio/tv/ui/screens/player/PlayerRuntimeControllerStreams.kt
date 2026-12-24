@@ -157,14 +157,14 @@ internal fun PlayerRuntimeController.buildSourceRequestKey(type: String, videoId
     return "$type|$videoId|${season ?: -1}|${episode ?: -1}"
 }
 
-private data class SourceStreamsRequest(
+internal data class SourceStreamsRequest(
     val type: String,
     val videoId: String,
     val season: Int?,
     val episode: Int?
 )
 
-private fun PlayerRuntimeController.currentSourceStreamsRequest(): SourceStreamsRequest? =
+internal fun PlayerRuntimeController.currentSourceStreamsRequest(): SourceStreamsRequest? =
     if (contentType in listOf("series", "tv") && currentSeason != null && currentEpisode != null) {
         SourceStreamsRequest(
             type = contentType ?: return null,
@@ -1308,7 +1308,8 @@ internal fun PlayerRuntimeController.loadStreamsForEpisode(video: Video, forceRe
 internal fun PlayerRuntimeController.loadStreamsForEpisode(
     video: Video,
     forceRefresh: Boolean,
-    manualSelection: Boolean
+    manualSelection: Boolean,
+    attempt: Int = 0
 ) {
     streamRepository.setLocalPluginSearchPaused(false)
     val type = contentType
@@ -1330,7 +1331,7 @@ internal fun PlayerRuntimeController.loadStreamsForEpisode(
     episodeStreamsScope = newScope
     episodeStreamsJob = newScope.launch {
         val playerSettings = when {
-            manualSelection -> null
+            manualSelection && !com.nuvio.tv.BuildConfig.STREAMMUX -> null
             hasObservedPlayerSettings -> currentPlayerSettingsForReport
             else -> playerSettingsDataStore.playerSettings.first()
         }
@@ -1355,6 +1356,7 @@ internal fun PlayerRuntimeController.loadStreamsForEpisode(
                     return@launch
                 }
             }
+            if (com.nuvio.tv.BuildConfig.STREAMMUX) return@launch searchEpisodeAgain(video, attempt)
             _uiState.update {
                 it.copy(
                     showEpisodeStreams = true,
@@ -1479,6 +1481,8 @@ internal fun PlayerRuntimeController.loadStreamsForEpisode(
                     isAutoPlay = true,
                     autoSelection = SourceFallbackHandoff.TriedSources.None
                 )
+            } else if (com.nuvio.tv.BuildConfig.STREAMMUX) {
+                searchEpisodeAgain(video, attempt)
             } else {
                 _uiState.update {
                     it.finishEpisodeAutoPlaySearch(showStreamPicker = true).copy(
@@ -1489,6 +1493,18 @@ internal fun PlayerRuntimeController.loadStreamsForEpisode(
             }
         }
     }
+}
+
+/** Nothing came for the episode: it is searched again a few times, then the viewer hears of it. */
+private suspend fun PlayerRuntimeController.searchEpisodeAgain(video: Video, attempt: Int) {
+    val wait = stream.streammux.tv.SearchAgain.waitMs(attempt, failed = _uiState.value.episodeStreamsError != null)
+    if (wait != null) {
+        kotlinx.coroutines.delay(wait)
+        scope.launch { loadStreamsForEpisode(video, forceRefresh = true, manualSelection = false, attempt = attempt + 1) }
+        return
+    }
+    _uiState.update { it.finishEpisodeAutoPlaySearch().copy(isLoadingEpisodeStreams = false, showEpisodeStreams = false) }
+    android.widget.Toast.makeText(context, com.nuvio.tv.R.string.smx_nothing_found, android.widget.Toast.LENGTH_LONG).show()
 }
 
 private suspend fun PlayerRuntimeController.selectEpisodeAutoPlayStream(
@@ -1963,6 +1979,7 @@ private fun PlayerRuntimeController.switchToEpisodeStreamCommon(
 }
 
 internal fun PlayerRuntimeController.showEpisodeStreamPicker(video: Video, forceRefresh: Boolean = true) {
+    if (com.nuvio.tv.BuildConfig.STREAMMUX) return loadStreamsForEpisode(video, forceRefresh, manualSelection = false)
     _uiState.update {
         it.copy(
             showEpisodesPanel = true,

@@ -18,8 +18,14 @@ import androidx.media3.exoplayer.audio.ForwardingAudioSink
 internal class PlaybackSpeedAwareAudioSink(
     sink: AudioSink,
     initialForcePcm: Boolean = false,
-    forcePcmForBluetooth: Boolean = false
+    forcePcmForBluetooth: Boolean = false,
+    /** True while the preview of this film still sounds. */
+    private val isHeld: () -> Boolean = { false }
 ) : ForwardingAudioSink(sink) {
+
+    override fun handleBuffer(buffer: java.nio.ByteBuffer, presentationTimeUs: Long, encodedAccessUnitCount: Int): Boolean =
+        !isHeld() && super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
+
 
     // Set when the sink is built with forcePcm (error recovery). Don't clear on speed reset.
     private val startedWithForcedPcm: Boolean = initialForcePcm

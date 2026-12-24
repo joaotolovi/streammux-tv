@@ -72,6 +72,7 @@ internal suspend fun PlayerRuntimeController.resolveSelectedStreamWithFallback(
 
 /** A Usenet release showed its first frame: results label it and fallback prefers it. */
 internal fun PlayerRuntimeController.recordPlayedRelease() {
+    if (unwatched) return
     val stream = streamFallbackSession?.current ?: return
     if (!stream.isUsenet() || !UsenetSidecar.isSessionUrl(currentStreamUrl)) return
     runCatching { UnplayableReleases.get(context).recordPlayed(stream) }
@@ -80,7 +81,7 @@ internal fun PlayerRuntimeController.recordPlayedRelease() {
 
 /** Called only once the existing same-source/decoder recovery ladder has given up. */
 internal fun PlayerRuntimeController.tryNextStream(detailedError: String): Boolean {
-    if (isInBackground || isReleasingPlayer || contentType.equals("cloud", ignoreCase = true)) return false
+    if (unwatched || isInBackground || isReleasingPlayer || contentType.equals("cloud", ignoreCase = true)) return false
     val session = streamFallbackSession ?: return false
     val failedUrl = currentStreamUrl
     if (!session.canFallbackFrom(failedUrl)) return false

@@ -456,6 +456,7 @@ private fun PlaybackNavHost(
                 episode = detailArgs?.getString("entryEpisode")
             )
             DetailChildHost(parentNavController = navController) { childNav ->
+            WithFilmBehind(navController, savedState, ::openPartyMedia) {
             MetaDetailsScreen(
                 entryEpisodeFocus = entryEpisodeFocus,
                 returnFocusSeason = returnFocusSeason,
@@ -567,6 +568,7 @@ private fun PlaybackNavHost(
                     )
                 }
             )
+            }
             }
         }
 
@@ -1277,7 +1279,12 @@ private fun PlaybackNavHost(
                     )
                 },
                 onOpenPartyMedia = ::openPartyMedia,
-                onPlaybackErrorBack = {
+                onPlaybackErrorBack = onPlaybackErrorBack@{
+                    if (com.nuvio.tv.BuildConfig.STREAMMUX) {
+                        val overSearch = navController.previousBackStackEntry?.destination?.route?.startsWith("stream/") == true
+                        if (overSearch) navController.popBackStack(Screen.Stream.route, inclusive = true) else navController.popBackStack()
+                        return@onPlaybackErrorBack
+                    }
                     val returnedToStream = popBackToStream()
                     if (!returnedToStream) {
                         val args = backStackEntry.arguments
@@ -1685,4 +1692,69 @@ private fun PlaybackNavHost(
             )
         }
     }
+}
+
+/** The title's page with its film under it. What the player does at its end leads back to the page, which is still there. */
+@Composable
+private fun WithFilmBehind(
+    navController: NavHostController,
+    pageState: androidx.lifecycle.SavedStateHandle,
+    openPartyMedia: (PartyMedia) -> Unit,
+    page: @Composable () -> Unit
+) {
+    if (!com.nuvio.tv.BuildConfig.STREAMMUX) return page()
+    val film: stream.streammux.tv.FilmBehind = androidx.hilt.navigation.compose.hiltViewModel()
+    fun backToPage() {
+        film.finish()
+        pageState["heroRestoreToken"] = (pageState.get<Int>("heroRestoreToken") ?: 0) + 1
+    }
+    fun openRecommendation(recommendation: PostPlayRecommendation, play: Boolean, manually: Boolean = false) {
+        film.finish()
+        navController.navigate(
+            Screen.Detail.createRoute(
+                itemId = recommendation.id,
+                itemType = recommendation.contentType,
+                addonBaseUrl = recommendation.sourceAddonBaseUrl,
+                heroBackdropUrl = recommendation.backdrop,
+                playOnLoad = play,
+                manualSelection = manually
+            )
+        )
+    }
+    stream.streammux.tv.FilmUnderPage(
+        film = film,
+        player = { entry ->
+            PlayerScreen(
+                film = film,
+                onBackPress = { _, _, _, _, _ -> backToPage() },
+                onPlaybackErrorBack = ::backToPage,
+                onPlaybackEnded = { nextVideoId, nextSeason, nextEpisode, _ ->
+                    val args = entry.arguments
+                    backToPage()
+                    if (nextVideoId != null && nextSeason != null && nextEpisode != null) {
+                        val type = args?.getString("contentType").orEmpty()
+                        navController.navigate(
+                            Screen.Stream.createRoute(
+                                videoId = nextVideoId,
+                                contentType = type,
+                                title = args?.getString("title").orEmpty(),
+                                poster = args?.getString("poster"),
+                                backdrop = args?.getString("backdrop"),
+                                logo = args?.getString("logo"),
+                                season = nextSeason,
+                                episode = nextEpisode,
+                                contentId = args?.getString("contentId"),
+                                contentName = args?.getString("contentName"),
+                                returnToDetailOnBack = type.equals("series", ignoreCase = true)
+                            )
+                        )
+                    }
+                },
+                onPlayRecommendation = { recommendation, manually -> openRecommendation(recommendation, play = true, manually = manually) },
+                onOpenRecommendationDetails = { openRecommendation(it, play = false) },
+                onOpenPartyMedia = { film.finish(); openPartyMedia(it) }
+            )
+        },
+        page = page
+    )
 }
