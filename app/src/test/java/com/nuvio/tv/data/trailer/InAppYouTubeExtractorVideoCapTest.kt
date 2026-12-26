@@ -5,7 +5,7 @@ import org.junit.Test
 
 class InAppYouTubeExtractorVideoCapTest {
 
-    private val extractor = InAppYouTubeExtractor()
+    private val extractor = InAppYouTubeExtractor { _, _, _, _ -> true }
 
     @Test
     fun `cap drops streams above 1080p`() {

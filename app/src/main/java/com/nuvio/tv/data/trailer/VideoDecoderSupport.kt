@@ -1,5 +1,6 @@
 package com.nuvio.tv.data.trailer
 
+import android.content.Context
 import androidx.annotation.OptIn
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
@@ -38,7 +39,7 @@ internal object VideoDecoderSupport {
     private val cache = ConcurrentHashMap<String, Boolean>()
 
     @OptIn(UnstableApi::class)
-    fun canDecode(codecs: String, width: Int, height: Int, fps: Int): Boolean =
+    fun canDecode(context: Context, codecs: String, width: Int, height: Int, fps: Int): Boolean =
         cache.getOrPut("$codecs|$width|$height|$fps") {
             val mimeType = videoCodecMimeType(codecs) ?: return@getOrPut true
             val format = Format.Builder()
@@ -51,7 +52,7 @@ internal object VideoDecoderSupport {
                 .build()
             try {
                 MediaCodecUtil.getDecoderInfos(mimeType, /* secure= */ false, /* tunneling= */ false)
-                    .any { it.isFormatSupported(format) }
+                    .any { it.isFormatSupported(context, format) }
             } catch (e: Exception) {
                 // If the device can't be asked, don't drop streams on a guess.
                 true

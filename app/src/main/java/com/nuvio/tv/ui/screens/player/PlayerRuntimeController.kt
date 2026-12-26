@@ -674,6 +674,15 @@ class PlayerRuntimeController(
     internal var currentAudioOutputRoute: AudioOutputRoute? = null
     /** USB audio has no hardware A/V sync output, so tunneled playback is skipped while it plays. */
     internal var tunnelingBlockedByUsbAudio: Boolean = false
+    // StreamMux (Tunnel): films of this player go the ordinary way; one is on trial; its picture was shown.
+    internal var tunnelLeft: Boolean = false
+    internal var tunnelSuspected: Boolean = false
+    internal var pictureSeen: Boolean = false
+    internal var tunnelWatch: Job? = null
+    // StreamMux (AfterSkip): the watch over the picture after a skip; jumping by itself; jumping again does not help.
+    internal var skipWatch: Job? = null
+    internal var mendingSkip: Boolean = false
+    internal var skipMendUseless: Boolean = false
     internal var audioOutputRouteCallback: AudioDeviceCallback? = null
     internal var audioRouteChangeJob: Job? = null
 

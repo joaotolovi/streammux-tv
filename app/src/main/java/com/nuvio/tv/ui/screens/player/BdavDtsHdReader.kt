@@ -71,10 +71,13 @@ internal class BdavDtsHdReader(
         packetLength += length
     }
 
-    override fun packetFinished(isEndOfInput: Boolean) {
+    override fun packetFinished() {
         readPacket()
         packetLength = 0
-        if (isEndOfInput) flushFrame()
+    }
+
+    override fun endOfInputReached() {
+        flushFrame()
     }
 
     private fun readPacket() {

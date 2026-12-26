@@ -237,7 +237,7 @@ data class UsenetSourceConfiguration(
             updated.copy(sortPriority = sortPriority + key) else updated
     }
 
-    val ready: Boolean get() = enabled && providers.any { it.enabled } && indexers.any { it.enabled }
+    val ready: Boolean get() = !com.nuvio.tv.BuildConfig.STREAMMUX && enabled && providers.any { it.enabled } && indexers.any { it.enabled }
 
     /** Has a provider and an indexer, so it can be listed among the addons even while switched off. */
     val configured: Boolean get() = providers.isNotEmpty() && indexers.isNotEmpty()

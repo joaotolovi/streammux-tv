@@ -602,7 +602,15 @@ fun StreamScreen(
             )
         }
 
-        if (showP2pConsentDialog && pendingTorrentPlaybackInfo != null) {
+        if (com.nuvio.tv.BuildConfig.STREAMMUX && showP2pConsentDialog) {
+            val context = LocalContext.current
+            LaunchedEffect(Unit) {
+                android.widget.Toast.makeText(context, R.string.torrent_not_in_app, android.widget.Toast.LENGTH_LONG).show()
+                showP2pConsentDialog = false
+                pendingTorrentPlaybackInfo = null
+                viewModel.onEvent(StreamScreenEvent.OnAutoPlayConsumed)
+            }
+        } else if (showP2pConsentDialog && pendingTorrentPlaybackInfo != null) {
             P2pConsentDialog(
                 onEnableP2p = {
                     viewModel.enableP2p()

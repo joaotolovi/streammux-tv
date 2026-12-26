@@ -1162,7 +1162,7 @@ private fun IntegrationSettingsContent(
                                     }
                                 )
                             }
-                            item(key = "integration_hub_usenet") {
+                            if (!com.nuvio.tv.BuildConfig.STREAMMUX) item(key = "integration_hub_usenet") {
                                 SettingsActionRow(
                                     title = stringResource(R.string.usenet_title),
                                     subtitle = stringResource(R.string.settings_usenet_subtitle),

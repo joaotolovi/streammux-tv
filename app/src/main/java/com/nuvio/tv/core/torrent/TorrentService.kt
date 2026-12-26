@@ -89,6 +89,7 @@ class TorrentService @Inject constructor(
         filename: String? = null,
         trackers: List<String> = emptyList()
     ): String = withContext(Dispatchers.IO) {
+        check(!com.nuvio.tv.BuildConfig.STREAMMUX) { context.getString(com.nuvio.tv.R.string.torrent_not_in_app) }
         startMutex.withLock { startStreamLocked(infoHash, fileIdx, filename, trackers) }
     }
 

@@ -1,14 +1,18 @@
 package com.nuvio.tv.ui.screens.player
 
+import android.content.Context
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
 import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
+import io.mockk.mockk
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HardwareVideoDecoderSelectorTest {
+
+    private val context = mockk<Context>()
 
     private fun decoder(name: String, mimeType: String, softwareOnly: Boolean): MediaCodecInfo =
         MediaCodecInfo.newInstance(
@@ -27,7 +31,7 @@ class HardwareVideoDecoderSelectorTest {
     private fun format(mimeType: String): Format = Format.Builder().setSampleMimeType(mimeType).build()
 
     private fun names(format: Format, vararg decoders: MediaCodecInfo): List<String> =
-        hardwareFirstVideoDecoders(format, decoders.filter { it.mimeType == format.sampleMimeType }).map { it.name }
+        hardwareFirstVideoDecoders(context, format, decoders.filter { it.mimeType == format.sampleMimeType }).map { it.name }
 
     private data class FakeDecoder(val name: String, val software: Boolean, val vp9Profiles: Set<Int>)
 
@@ -66,7 +70,7 @@ class HardwareVideoDecoderSelectorTest {
             decoder("c2.amlogic.hevc.decoder", MimeTypes.VIDEO_H265, softwareOnly = false),
             decoder("c2.android.hevc.decoder", MimeTypes.VIDEO_H265, softwareOnly = true),
         )
-        assertEquals(decoders.map { it.name }, hardwareFirstVideoDecoders(sized, decoders).map { it.name })
+        assertEquals(decoders.map { it.name }, hardwareFirstVideoDecoders(context, sized, decoders).map { it.name })
     }
 
     @Test
@@ -140,7 +144,7 @@ class HardwareVideoDecoderSelectorTest {
 
     @Test
     fun `empty list stays empty`() {
-        assertTrue(hardwareFirstVideoDecoders(format(MimeTypes.VIDEO_H265), emptyList()).isEmpty())
+        assertTrue(hardwareFirstVideoDecoders(context, format(MimeTypes.VIDEO_H265), emptyList()).isEmpty())
     }
 
     @Test

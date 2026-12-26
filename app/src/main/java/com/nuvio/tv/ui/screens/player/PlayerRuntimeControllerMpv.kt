@@ -701,6 +701,7 @@ internal fun PlayerRuntimeController.seekPlaybackTo(
 }
 
 internal fun PlayerRuntimeController.setPlaybackSpeedInternal(speed: Float) {
+    if (speed != 1f) stream.streammux.tv.Tunnel.leave(this)
     if (isUsingMpvEngine()) {
         mpvView?.setPlaybackSpeed(speed)
     } else {

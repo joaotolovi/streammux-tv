@@ -1,5 +1,6 @@
 package com.nuvio.tv.ui.screens.player
 
+import android.content.Context
 import android.media.MediaCodecList
 import android.os.Build
 import android.util.Log
@@ -37,9 +38,13 @@ internal fun <T> hardwareFirstVideoDecoders(
     return if (hardware.any(supportsFormat)) hardware else decoders
 }
 
-internal fun hardwareFirstVideoDecoders(format: Format, decoders: List<MediaCodecInfo>): List<MediaCodecInfo> =
+internal fun hardwareFirstVideoDecoders(
+    context: Context,
+    format: Format,
+    decoders: List<MediaCodecInfo>,
+): List<MediaCodecInfo> =
     hardwareFirstVideoDecoders(format.sampleMimeType, decoders, ::isSoftwareDecoder) {
-        runCatching { it.isFormatSupported(format) }.getOrDefault(false)
+        runCatching { it.isFormatSupported(context, format) }.getOrDefault(false)
     }
 
 /**
@@ -178,6 +183,7 @@ internal class HardwareVideoStartupGate(
  * surface.
  */
 internal class HardwareFirstVideoRenderer(
+    private val context: Context,
     builder: MediaCodecVideoRenderer.Builder,
     private val isInBackgroundProvider: () -> Boolean = { false },
     /** True while the preview of this film still needs the decoder: only the download goes on. */
@@ -200,7 +206,7 @@ internal class HardwareFirstVideoRenderer(
         format: Format,
         requiresSecureDecoder: Boolean,
     ): List<MediaCodecInfo> =
-        hardwareFirstVideoDecoders(format, super.getDecoderInfos(mediaCodecSelector, format, requiresSecureDecoder))
+        hardwareFirstVideoDecoders(context, format, super.getDecoderInfos(mediaCodecSelector, format, requiresSecureDecoder))
 
     override fun onEnabled(joining: Boolean, mayRenderStartOfStream: Boolean) {
         super.onEnabled(joining, mayRenderStartOfStream)

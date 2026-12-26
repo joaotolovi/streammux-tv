@@ -23,4 +23,5 @@
     <string name="subtitle_tab_addons">StreamMux</string>
     <string name="subtitle_loading_addon">Carregando legendas…</string>
     <string name="stream_info_subtitle_source_addon">StreamMux</string>
+    <string name="torrent_not_in_app">Esta ligação é um torrent, e a aplicação não abre torrents. Escolha outra.</string>
 </resources>

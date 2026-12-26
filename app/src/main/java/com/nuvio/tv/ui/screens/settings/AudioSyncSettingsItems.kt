@@ -34,7 +34,7 @@ internal fun audioSyncSettingsItems(enabled: Boolean) {
     if (autoSyncOn && fallbackOn) {
         val model by SubtitleSyncStatus.speechModel.collectAsStateWithLifecycle()
         val sampling by AudioSyncSettings.samplingMode.collectAsStateWithLifecycle()
-        SettingsActionRow(
+        if (!com.nuvio.tv.BuildConfig.STREAMMUX) SettingsActionRow(
             title = stringResource(R.string.audio_sync_model_title, model.sizeMb),
             subtitle = when {
                 model.downloading -> stringResource(R.string.audio_sync_model_downloading, (model.progress * 100).toInt())

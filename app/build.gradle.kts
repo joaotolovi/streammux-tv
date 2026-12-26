@@ -547,14 +547,15 @@ dependencies {
     implementation(libs.media3.decoder)
     implementation(libs.media3.session)
     implementation(libs.media3.container)
-    implementation("androidx.media3:media3-effect:1.8.0")
+    implementation("androidx.media3:media3-effect:1.11.2")
+    implementation("androidx.media3:media3-inspector:1.11.2")
 
     // Transitive dependencies required by forked local AARs (not bundled in AARs):
     // - Guava: needed by lib-common (ImmutableList/ImmutableSet in Tracks, Player API)
     // - media3-database: needed by lib-datasource (cache/storage layer)
     // - annotation-experimental: needed by lib-common (OptIn annotations)
     implementation("com.google.guava:guava:33.3.1-android")
-    implementation("androidx.media3:media3-database:1.8.0")
+    implementation("androidx.media3:media3-database:1.11.2")
     implementation("androidx.annotation:annotation-experimental:1.3.1")
 
     // Nuvio Engine local AARs (replaces lib-exoplayer, lib-common, lib-datasource, lib-datasource-okhttp, lib-exoplayer-hls, lib-extractor)

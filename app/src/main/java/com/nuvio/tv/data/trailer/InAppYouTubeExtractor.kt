@@ -1,5 +1,7 @@
 package com.nuvio.tv.data.trailer
 
+import android.content.Context
+import dagger.hilt.android.qualifiers.ApplicationContext
 import android.net.Uri
 import android.util.Log
 import com.google.gson.Gson
@@ -200,7 +202,9 @@ class InAppYouTubeExtractor internal constructor(
     private val canDecodeVideo: (codecs: String, width: Int, height: Int, fps: Int) -> Boolean
 ) {
     @Inject
-    constructor() : this(VideoDecoderSupport::canDecode)
+    constructor(@ApplicationContext context: Context) : this({ codecs, width, height, fps ->
+        VideoDecoderSupport.canDecode(context, codecs, width, height, fps)
+    })
 
     private val gson = Gson()
 

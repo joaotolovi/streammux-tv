@@ -60,7 +60,8 @@ class BdavTrueHdReaderTest {
     private fun BdavTrueHdReader.pes(timeUs: Long, vararg payload: ByteArray, end: Boolean = false) {
         packetStarted(timeUs, 0)
         payload.forEach { consume(ParsableByteArray(it)) }
-        packetFinished(end)
+        packetFinished()
+        if (end) endOfInputReached()
     }
 
     @Test fun `major sync sets the track format`() {

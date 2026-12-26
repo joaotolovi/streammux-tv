@@ -1954,6 +1954,7 @@ fun PlayerRuntimeController.onEvent(
             if (isUsingMpvEngine()) {
                 setPlaybackSpeedInternal(event.speed)
             } else {
+                if (event.speed != 1f) stream.streammux.tv.Tunnel.leave(this)
                 _exoPlayer?.let { player ->
                     player.setPlaybackSpeed(event.speed)
                     player.trackSelectionParameters = player.trackSelectionParameters
@@ -2072,7 +2073,7 @@ fun PlayerRuntimeController.onEvent(
         }
         PlayerEvent.OnShowSpeedDialog -> {
             val state = _uiState.value
-            if (state.tunnelingEnabled) {
+            if (state.tunnelingEnabled && !com.nuvio.tv.BuildConfig.STREAMMUX) {
                 _uiState.update {
                     it.copy(
                         showAspectRatioIndicator = true,
@@ -2366,6 +2367,7 @@ fun PlayerRuntimeController.onEvent(
             }
         }
         PlayerEvent.OnToggleAspectRatio -> {
+            if (com.nuvio.tv.BuildConfig.STREAMMUX) stream.streammux.tv.Tunnel.leave(this)
             val state = _uiState.value
             if (state.tunnelingEnabled) {
                 val fill = !state.tunneledSurfaceFill

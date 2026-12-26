@@ -212,11 +212,30 @@ internal fun playerBackOpensCurrentEpisodeStreams(
     autoPlayEnabled: Boolean
 ): Boolean = episodeChangedInPlace && !autoPlayEnabled
 
+/** Whether the player moved on to another episode since it opened on [initialSeason] / [initialEpisode]. */
+internal fun playerEpisodeChangedInPlace(
+    initialSeason: Int?,
+    initialEpisode: Int?,
+    currentSeason: Int?,
+    currentEpisode: Int?
+): Boolean = (currentSeason != null || currentEpisode != null) &&
+    (currentSeason != initialSeason || currentEpisode != initialEpisode)
+
+/**
+ * Whether Back from a playback error opens the streams of the episode now playing, rather than the
+ * Stream screen below the player, which lists the episode playback started with.
+ */
+internal fun playerErrorBackOpensCurrentEpisodeStreams(
+    currentVideoId: String?,
+    episodeChangedInPlace: Boolean
+): Boolean = episodeChangedInPlace && !currentVideoId.isNullOrBlank()
+
 @Composable
 fun PlayerScreen(
     viewModel: PlayerViewModel = hiltViewModel(),
     onBackPress: (currentVideoId: String?, currentSeason: Int?, currentEpisode: Int?, autoPlayEnabled: Boolean, playbackCompleted: Boolean) -> Unit,
-    onPlaybackErrorBack: () -> Unit = { onBackPress(null, null, null, false, false) },
+    onPlaybackErrorBack: (currentVideoId: String?, currentSeason: Int?, currentEpisode: Int?) -> Unit =
+        { _, _, _ -> onBackPress(null, null, null, false, false) },
     onPlaybackEnded: ((nextVideoId: String?, nextSeason: Int?, nextEpisode: Int?, exitReason: PlayerExitReason?) -> Unit)? = null,
     onPlayRecommendation: (PostPlayRecommendation, manualSelection: Boolean) -> Unit = { _, _ -> },
     onOpenRecommendationDetails: (PostPlayRecommendation) -> Unit = {},
@@ -231,7 +250,11 @@ fun PlayerScreen(
             film.attach({ viewModel.exoPlayer }, viewModel::onFilmWatched)
             onDispose {}
         }
-        LaunchedEffect(uiState.showLoadingOverlay, film.onScreen) { if (!uiState.showLoadingOverlay && film.onScreen) film.firstPicture() }
+        LaunchedEffect(uiState.showLoadingOverlay, film.onScreen) {
+            if (uiState.showLoadingOverlay || !film.onScreen) return@LaunchedEffect
+            stream.streammux.tv.Tunnel.awaitPicture(viewModel.controller)
+            film.firstPicture()
+        }
         LaunchedEffect(uiState.error) { if (uiState.error != null) film.failed() }
     }
     val playerBadges = rememberPlayerBadges(viewModel, uiState)
@@ -304,7 +327,7 @@ fun PlayerScreen(
         if (exitDispatched) return@exitPlayerFromError
         exitDispatched = true
         viewModel.stopAndRelease()
-        onPlaybackErrorBack()
+        onPlaybackErrorBack(uiState.currentVideoId, uiState.currentSeason, uiState.currentEpisode)
     }
     val dismissStreamInfoOverlay = {
         viewModel.onEvent(PlayerEvent.OnDismissStreamInfo)
@@ -1432,7 +1455,7 @@ fun PlayerScreen(
                 message = uiState.error!!,
                 showPlayWithoutAudioAction = uiState.canPlayWithoutAudio,
                 onPlayWithoutAudio = { viewModel.onEvent(PlayerEvent.OnPlayWithoutAudio) },
-                showSwitchToMpvAction = uiState.showSwitchToMpvErrorAction &&
+                showSwitchToMpvAction = !com.nuvio.tv.BuildConfig.STREAMMUX && uiState.showSwitchToMpvErrorAction &&
                     uiState.internalPlayerEngine != InternalPlayerEngine.MVP_PLAYER,
                 onSwitchToMpv = { viewModel.onEvent(PlayerEvent.OnSwitchToMpvPlayer) },
                 showReportAction = uiState.playbackIssueReportsEnabled,
@@ -3348,7 +3371,7 @@ private fun PlayerControlsOverlay(
                                 onDownKey = onHideControls,
                                 onFocused = onResetHideTimer
                             )
-                            ControlButton(
+                            if (!com.nuvio.tv.BuildConfig.STREAMMUX) ControlButton(
                                 icon = Icons.Default.SwapHoriz,
                                 contentDescription = stringResource(R.string.cd_switch_player_engine),
                                 onClick = { showEngineSwitchConfirm = true },

@@ -258,8 +258,12 @@ internal fun PlayerRuntimeController.initializePlayer(
                     "Tunneled playback skipped: media audio goes to USB (route=${currentAudioOutputRoute?.key})"
                 )
             }
-            // A film that takes its preview's place (StreamMux) has its sound held until then, which a tunnel cannot.
-            val tunnelingActive = playerSettings.effectiveTunnelingEnabled && !tunnelingBlockedByUsbAudio && filmGate == null
+            if (com.nuvio.tv.BuildConfig.STREAMMUX) {
+                pictureSeen = false
+                skipMendUseless = false
+                if (!stream.streammux.tv.Tunnel.worksOn(context) || !stream.streammux.tv.Tunnel.fits(_uiState.value.playbackSpeed, deviceLocalPlayerPreferences.aspectMode.first())) tunnelLeft = true
+            }
+            val tunnelingActive = playerSettings.effectiveTunnelingEnabled && !tunnelingBlockedByUsbAudio && !tunnelLeft
             if (rememberAudioDelayPerDeviceEnabled) {
                 applyStoredAudioDelayForCurrentRouteIfEnabled()
             }
@@ -713,11 +717,12 @@ internal fun PlayerRuntimeController.initializePlayer(
             )
             trackSelector = object : DefaultTrackSelector(context, adaptiveTrackSelectionFactory) {
                 override fun selectAllTracks(
+                    definitions: Array<ExoTrackSelection.Definition?>,
                     mappedTrackInfo: MappedTrackInfo,
                     rendererFormatSupports: Array<out Array<out IntArray>>,
                     rendererMixedMimeTypeAdaptationSupports: IntArray,
                     params: Parameters
-                ): Array<ExoTrackSelection.Definition?> {
+                ) {
                     val streamMime = currentStreamMimeType
                     val isHls = streamMime != null && (
                         streamMime.equals(MimeTypes.APPLICATION_M3U8, ignoreCase = true) ||
@@ -802,7 +807,8 @@ internal fun PlayerRuntimeController.initializePlayer(
                     } else {
                         params
                     }
-                    return super.selectAllTracks(
+                    super.selectAllTracks(
+                        definitions,
                         mappedTrackInfo,
                         rendererFormatSupports,
                         rendererMixedMimeTypeAdaptationSupports,
@@ -1073,7 +1079,7 @@ internal fun PlayerRuntimeController.initializePlayer(
                     .setRenderersFactory(renderersFactory)
                     .setLoadControl(loadControl)
                     .setReleaseTimeoutMs(PLAYER_RELEASE_TIMEOUT_MS)
-                    .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF)
+                    .setVideoChangeFrameRateStrategy(stream.streammux.tv.Tunnel.rateHint(playerSettings.frameRateMatchingMode != FrameRateMatchingMode.OFF))
                     .build()
             }
 
@@ -1109,7 +1115,7 @@ internal fun PlayerRuntimeController.initializePlayer(
                     .setTrackSelector(trackSelector!!)
                     .setMediaSourceFactory(DefaultMediaSourceFactory(playerDataSourceFactory, effectiveExtractorsFactory))
                     .setReleaseTimeoutMs(PLAYER_RELEASE_TIMEOUT_MS)
-                    .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF)
+                    .setVideoChangeFrameRateStrategy(stream.streammux.tv.Tunnel.rateHint(playerSettings.frameRateMatchingMode != FrameRateMatchingMode.OFF))
                     .buildWithAssSupportCompat(
                         context = context,
                         playerMediaSourceFactory = mediaSourceFactory,
@@ -1241,6 +1247,7 @@ internal fun PlayerRuntimeController.initializePlayer(
                         reason: Int
                     ) {
                         if (isReleasingPlayer || reason != Player.DISCONTINUITY_REASON_SEEK) return
+                        if (com.nuvio.tv.BuildConfig.STREAMMUX) _exoPlayer?.let { stream.streammux.tv.AfterSkip.watch(this@initializePlayer, it) }
                         // Holding the seek button emits a discontinuity per step, and reading the
                         // span set on each one is real work on a cache holding thousands of spans.
                         val seekedToMs = newPosition.positionMs
@@ -1393,6 +1400,7 @@ internal fun PlayerRuntimeController.initializePlayer(
                             }
                             when (val action = readyTransition.action) {
                                 is PlayerStartupPlaybackPolicy.ReadyAction.TunneledFirstReady -> {
+                                    if (com.nuvio.tv.BuildConfig.STREAMMUX) stream.streammux.tv.Tunnel.watch(this@initializePlayer, this@apply)
                                     mediaSourceFactory.unlockStartupPrefetch()
                                     playbackAnalyticsDiagnostics.onSyntheticFirstFrame(this@apply)
                                     if (_uiState.value.postPlayDismissedForCurrentEpisode) {
@@ -1546,6 +1554,7 @@ internal fun PlayerRuntimeController.initializePlayer(
                         hasRenderedFirstFrame = true
                         if (isFirstFrame) recordPlayedRelease()
                         tunneledFirstFrameAssumed = false
+                        stream.streammux.tv.Tunnel.firstPicture(this@initializePlayer)
                         mediaSourceFactory.unlockStartupPrefetch()
                         if (isFirstFrame && _uiState.value.postPlayDismissedForCurrentEpisode) {
                             _uiState.update { it.copy(postPlayDismissedForCurrentEpisode = false) }
@@ -1638,6 +1647,8 @@ internal fun PlayerRuntimeController.initializePlayer(
                             }
                             return
                         }
+
+                        if (com.nuvio.tv.BuildConfig.STREAMMUX && stream.streammux.tv.Tunnel.startsAgain(this@initializePlayer, error, currentPosition)) return
 
                         // Error handlers: DV codec failures, audio decoder issues, codec state errors.
                         if (error.isDolbyVisionDecoderFailure() && !isMapDv7ToHevcActiveForCurrentPlayback) {
@@ -2391,7 +2402,7 @@ private class SubtitleOffsetRenderersFactory(
                     .setEventListener(eventListener)
                     .setMaxDroppedFramesToNotify(DefaultRenderersFactory.MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY)
                     .setMapDV7ToHevc(mapDv7ToHevc)
-                out.add(HardwareFirstVideoRenderer(builder, isInBackgroundProvider, isHeld))
+                out.add(HardwareFirstVideoRenderer(context, builder, isInBackgroundProvider, isHeld))
             } else {
                 out.add(renderer)
             }

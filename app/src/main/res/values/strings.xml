@@ -3291,6 +3291,7 @@
     <string name="network_fast_error_token_missing">fast.com: token not found in bundle</string>
 
     <!-- Torrent service errors -->
+    <string name="torrent_not_in_app">This link is a torrent, and this app does not open torrents. Choose another one.</string>
     <string name="torrent_error_start_timeout">Torrent stream did not start within %1$ds</string>
 
     <!-- Player runtime: stream / external link errors -->

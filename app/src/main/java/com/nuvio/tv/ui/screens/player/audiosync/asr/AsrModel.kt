@@ -56,6 +56,12 @@ internal object AsrModel {
     /** Registers the Settings actions and publishes the current state. Call once at app start. */
     fun initialize(context: Context) {
         appContext = context.applicationContext
+        if (com.nuvio.tv.BuildConfig.STREAMMUX) {
+            // The recogniser does not ship in our app: a model downloaded before only takes space.
+            val models = File(context.applicationContext.filesDir, "audiosync/asr")
+            Thread({ models.deleteRecursively() }, "NuvioAsrModelRemoval").start()
+            return
+        }
         SubtitleSyncStatus.modelActions = object : SpeechModelActions {
             override fun download() {
                 val ctx = appContext ?: return
@@ -85,8 +91,10 @@ internal object AsrModel {
     }
 
     fun isReady(context: Context): Boolean =
-        AsrModelFiles.isComplete(ortDirectory(context), AsrModelFiles.optimized) ||
-            AsrModelFiles.isComplete(onnxDirectory(context), AsrModelFiles.legacy)
+        !com.nuvio.tv.BuildConfig.STREAMMUX && (
+            AsrModelFiles.isComplete(ortDirectory(context), AsrModelFiles.optimized) ||
+                AsrModelFiles.isComplete(onnxDirectory(context), AsrModelFiles.legacy)
+            )
 
     fun isUnmetered(context: Context): Boolean {
         val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false

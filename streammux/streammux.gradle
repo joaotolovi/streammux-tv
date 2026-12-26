@@ -39,14 +39,46 @@ android {
     }
     sourceSets {
         streammux {
-            java.srcDir("src/full/java")
+            // The updater of the full version, and the Play Store version's empty place for plugins:
+            // our server runs them.
+            java.srcDirs("src/full/java/com/nuvio/tv/updater", "src/full/java/com/nuvio/tv/core/build",
+                         "src/playstore/java/com/nuvio/tv/core/plugin", "src/playstore/java/com/nuvio/tv/core/runtime",
+                         "src/playstore/java/com/nuvio/tv/di")
             manifest.srcFile("src/full/AndroidManifest.xml")
             res.srcDir(layout.buildDirectory.dir("generated/streammux/res"))
         }
     }
 }
 
-configurations.named("streammuxImplementation") { extendsFrom(configurations.getByName("fullImplementation")) }
+// Our server opens torrents and Usenet itself, and ExoPlayer plays everything it sends. The code of
+// the other engines and of the English speech recogniser stays, so that upstream merges cleanly;
+// their native parts do not go in the app.
+def unusedEngines = ["libnuvio_engine", "libnuvio_usenet", "libmpv", "libplayer", "libavcodec", "libavdevice",
+                     "libavfilter", "libavformat", "libavutil", "libswscale", "libswresample",
+                     "libonnxruntime", "libsherpa-onnx-jni"]
+androidComponents {
+    onVariants(selector().withFlavor("distribution", "streammux")) { variant ->
+        // Upstream keeps mpv's FFmpeg by "pickFirsts", which wins over "excludes".
+        variant.packaging.jniLibs.pickFirsts.set(["lib/*/libc++_shared.so"])
+        variant.packaging.jniLibs.excludes.addAll(unusedEngines.collect { "**/${it}.so".toString() })
+        // mpv's subtitle font and certificates.
+        variant.androidResources.ignoreAssetsPatterns.addAll(["!subfont.ttf", "!cacert.pem"])
+    }
+}
+
+// Of the full version's own libraries, all but this one belong to the plugins.
+dependencies {
+    streammuxImplementation(files("libs/lib-decoder-iamf-release.aar"))
+    // The plugins' libraries raised these; the shared code is written for the raised versions.
+    streammuxImplementation("com.squareup.okhttp3:okhttp:5.3.2")
+    streammuxImplementation("com.squareup.retrofit2:retrofit:2.11.0")
+    streammuxImplementation("com.google.code.gson:gson:2.11.0")
+    // A TV brings its own; the tests run without one.
+    testStreammuxImplementation("org.json:json:20250517")
+}
+
+// The plugins' own tests have nothing to test here.
+tasks.configureEach { if (it.name ==~ /compileStreammux\w+UnitTestKotlin/) it.exclude("**/core/plugin/**") }
 
 // Every upstream text that names the app, with our name in it. Generated on each build,
 // so texts that upstream adds or rewords follow by themselves.
