@@ -13,11 +13,13 @@ import com.nuvio.tv.BuildConfig
 import com.nuvio.tv.domain.model.Meta
 import com.nuvio.tv.domain.model.Stream
 import com.nuvio.tv.domain.model.Video
+import com.nuvio.tv.domain.model.WatchProgress
 import com.nuvio.tv.domain.repository.StreamRepository
 import com.nuvio.tv.domain.repository.WatchProgressRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.withTimeoutOrNull
@@ -47,11 +49,7 @@ class TitleSearch @Inject constructor(
     private suspend fun stoppedAt(meta: Meta, video: Video?): Long? {
         val season = video?.season
         val episode = video?.episode
-        val saved = withTimeoutOrNull(1_000L) {
-            if (season != null && episode != null) progress.getEpisodeProgress(meta.id, season, episode).firstOrNull()
-            else progress.getProgress(meta.id).firstOrNull()
-        }?.takeIf { it.isInProgress() } ?: return 0L
-        return saved.position.takeIf { it > 0L }
+        return (if (season != null && episode != null) progress.getEpisodeProgress(meta.id, season, episode) else progress.getProgress(meta.id)).stoppedAt()
     }
     fun again(meta: Meta, video: Video?) = open.again(video?.id ?: meta.id)
     fun leave(meta: Meta, video: Video?) = open.leave(video?.id ?: meta.id)
@@ -74,6 +72,12 @@ class TitleSearch @Inject constructor(
     ).collect()
 }
 
+/** Where the person stopped: 0 at the start, null when only a part of the title is known. */
+internal suspend fun Flow<WatchProgress?>.stoppedAt(): Long? {
+    val saved = withTimeoutOrNull(1_000L) { firstOrNull() }?.takeIf { it.isInProgress() } ?: return 0L
+    return saved.position.takeIf { it > 0L }
+}
+
 /** True while StreamMux still looks for the stream that Play would open. */
 @Composable
 fun searchesStream(meta: Meta, video: Video?, nextEpisodeKnown: Boolean): Boolean {
@@ -94,7 +98,7 @@ fun searchesStream(meta: Meta, video: Video?, nextEpisodeKnown: Boolean): Boolea
             search.again(meta, video)
         }
         searching = false
-        if (film != null) search.play(meta, video)?.let { film.offer(meta, video, it) }
+        if (film != null) search.play(meta, video).let { if (it != null) film.offer(meta, video, it) else film.nothing(id) }
     }
     return searching
 }

@@ -113,6 +113,9 @@ internal enum class SeasonSelectionMode {
         if (this == ENTRY_EPISODE) FOLLOW_PROGRESS else this
 }
 
+/** How long a page with the trailer keeps the preview, and its source, waiting for Play. */
+private const val KEPT_PREVIEW_MS = 120_000L
+
 @HiltViewModel
 class MetaDetailsViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
@@ -1362,7 +1365,14 @@ class MetaDetailsViewModel @Inject constructor(
             } catch (error: Exception) {
                 Log.w(TAG, "Failed to load more Trakt comments for ${meta.id}: ${error.message}")
                 _uiState.update { current ->
-                    if (current.meta?.id != meta.id) current else current.copy(isCommentsLoadingMore = false)
+                    if (current.meta?.id != meta.id) {
+                        current
+                    } else {
+                        current.copy(
+                            isCommentsLoadingMore = false,
+                            commentsPageCount = current.commentsCurrentPage
+                        )
+                    }
                 }
             }
         }
@@ -3396,11 +3406,19 @@ class MetaDetailsViewModel @Inject constructor(
     /** Shows the piece of the film as soon as StreamMux has one, if the page still rests on Play. */
     fun showPreviews() {
         if (previewJob != null) return
+        // The page of a title without a light version shows its trailer instead.
+        viewModelScope.launch { openTitle.none.collect { if (it != null) startIdleTimer() } }
         previewJob = viewModelScope.launch {
             openTitle.preview.collectLatest { preview ->
                 val state = _uiState.value
-                if (preview == null || preview.metaId != state.meta?.id) return@collectLatest
-                if (trailerHasPlayed || trailerHandoffActive || state.isTrailerPlaying || state.isBackgroundTrailerPlaying) return@collectLatest openTitle.previewOver()
+                if (preview == null || preview.play || preview.metaId != state.meta?.id) return@collectLatest
+                val trailerShows = trailerHasPlayed || trailerHandoffActive || state.isTrailerPlaying || state.isBackgroundTrailerPlaying
+                if (behind == stream.streammux.tv.Behind.TRAILER || trailerShows) {
+                    // It waits for Play, but its source is not held for a page left open.
+                    delay(KEPT_PREVIEW_MS)
+                    if (_uiState.value.previewUrl == null) openTitle.previewOver()
+                    return@collectLatest
+                }
                 _uiState.update { it.copy(previewUrl = preview.url) }
                 startPreview()
             }
@@ -3408,6 +3426,15 @@ class MetaDetailsViewModel @Inject constructor(
     }
 
     private var previewJob: Job? = null
+
+    /** Play was pressed on a page with the trailer: the preview kept for it plays in the trailer's place. */
+    fun playKeptPreview() {
+        val preview = openTitle.preview.value ?: return
+        idleTimerJob?.cancel()
+        trailerHasPlayed = true
+        _uiState.update { it.copy(previewUrl = preview.url) }
+        setTrailerPlaybackState(isPlaying = true, showControls = false, hideLogo = false)
+    }
 
     private fun startPreview() {
         if (_uiState.value.previewUrl == null || trailerHasPlayed || !isPlayButtonFocused) return
@@ -3432,7 +3459,8 @@ class MetaDetailsViewModel @Inject constructor(
 
         val state = _uiState.value
         if (state.trailerUrl == null || state.isTrailerPlaying || state.isBackgroundTrailerPlaying) return
-        if (!trailerAutoplayEnabled || behind != stream.streammux.tv.Behind.TRAILER) return
+        if (!trailerAutoplayEnabled || behind == stream.streammux.tv.Behind.NOTHING) return
+        if (behind == stream.streammux.tv.Behind.FILM && openTitle.none.value == null) return
         if (trailerHasPlayed) return
         if (!isPlayButtonFocused) return
 

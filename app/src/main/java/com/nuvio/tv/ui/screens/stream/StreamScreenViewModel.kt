@@ -45,6 +45,7 @@ import com.nuvio.tv.domain.model.flattenInSearchOrder
 import com.nuvio.tv.domain.repository.AddonRepository
 import com.nuvio.tv.domain.repository.MetaRepository
 import com.nuvio.tv.domain.repository.StreamRepository
+import com.nuvio.tv.domain.model.WatchProgress
 import com.nuvio.tv.domain.repository.WatchProgressRepository
 import com.nuvio.tv.ui.components.SourceChipItem
 import com.nuvio.tv.ui.components.SourceChipStatus
@@ -71,11 +72,13 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+import stream.streammux.tv.stoppedAt
 
 private const val TAG = "StreamScreenViewModel"
 private const val DIRECT_AUTOPLAY_HARD_TIMEOUT_MS = 60_000L
@@ -108,7 +111,9 @@ class StreamScreenViewModel @Inject constructor(
     private val usenetSourceSettings: com.nuvio.tv.core.usenet.UsenetSourceSettings,
     private val serverStreams: ServerStreams,
     private val serverPlayback: ServerPlayback,
-    party: com.nuvio.tv.core.party.PartyRepository,
+    private val party: com.nuvio.tv.core.party.PartyRepository,
+    private val openTitle: stream.streammux.tv.OpenTitle,
+    val light: stream.streammux.tv.LightStart,
     profileManager: com.nuvio.tv.core.profile.ProfileManager,
     savedStateHandle: SavedStateHandle
 ) : ViewModel() {
@@ -160,6 +165,7 @@ class StreamScreenViewModel @Inject constructor(
     private val manualSelection: Boolean = savedStateHandle.get<String>("manualSelection")
         ?.toBooleanStrictOrNull()
         ?: false
+    private val startFromBeginning: Boolean = savedStateHandle.get<String>("startFromBeginning")?.toBooleanStrictOrNull() == true
     private val streamCacheKey: String = "${contentType.lowercase()}|$videoId"
     private val partyKey: String = com.nuvio.tv.core.party.partyMediaKey(
         metaType = contentType,
@@ -863,6 +869,8 @@ class StreamScreenViewModel @Inject constructor(
                     }
                 }
             }
+
+            if (com.nuvio.tv.BuildConfig.STREAMMUX && directFlowActive && !autoPlayHandledForSession) expectLight()
 
             val streamLoadInner = launch {
                 streamRepository.getStreamsFromAllAddons(
@@ -2016,7 +2024,36 @@ class StreamScreenViewModel @Inject constructor(
         }
     }
 
+    /** The title may start with its light version, which comes over the same connection as the search. */
+    private suspend fun expectLight() {
+        val id = contentId ?: return
+        if (contentType.lowercase() !in listOf("movie", "series") || party.state.value.party != null) return
+        val saved = if (season != null && episode != null) watchProgressRepository.getEpisodeProgress(id, season, episode, playbackProfileId)
+        else watchProgressRepository.getProgress(id, playbackProfileId)
+        val asked = light.expect(this, id, videoId, { position -> saveLightLeftAt(id, position, kotlinx.coroutines.withTimeoutOrNull(1_000L) { saved.firstOrNull() }?.duration ?: 0L) }) {
+            if (startFromBeginning) 0L else saved.stoppedAt()
+        }
+        // With the answer still at hand nothing is searched, and only the light version is asked for.
+        if (asked && !streamRepository.getCachedStreamsFromAllAddons(contentType, videoId, season, episode).isNullOrEmpty()) openTitle.again(videoId)
+    }
+
+    /** The person left the light version at [position], before any player opened. */
+    private suspend fun saveLightLeftAt(id: String, position: Long, knownDuration: Long) {
+        val duration = knownDuration.takeIf { it > 0L } ?: ((_uiState.value.runtime ?: 0) * 60_000L)
+        watchProgressRepository.saveProgress(
+            WatchProgress(
+                contentId = watchProgressRepository.normalizeParentContentId(id, videoId, playbackProfileId),
+                contentType = contentType, name = contentName ?: title, poster = poster, backdrop = backdrop, logo = logo,
+                videoId = videoId, season = season, episode = episode, episodeTitle = episodeName,
+                position = position, duration = duration, lastWatched = System.currentTimeMillis(),
+                progressPercent = if (duration > 0L) null else 5f
+            ),
+            profileId = playbackProfileId
+        )
+    }
+
     override fun onCleared() {
+        light.left(this)
         usenetPlayerLaunchJob?.cancel()
         abandonPendingUsenetPlayback()
         pendingUsenetPlayback.externalPlayerReturned()

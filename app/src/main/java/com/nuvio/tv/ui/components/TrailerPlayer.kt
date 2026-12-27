@@ -395,6 +395,7 @@ fun TrailerPlayer(
                 factory = { ctx ->
                     (LayoutInflater.from(ctx).inflate(if (ownLayer) R.layout.trailer_player_surface else R.layout.trailer_player_view, null) as PlayerView).apply {
                         playerViewRef.value = this
+                        if (ownLayer) resolvedPool?.surface = java.lang.ref.WeakReference(videoSurfaceView)
                         player = trailerPlayer
                         isFocusable = false
                         isFocusableInTouchMode = false

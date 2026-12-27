@@ -304,7 +304,12 @@ fun HeroContentSection(
                     val missingPlan = stream.streammux.tv.missingPlan()
                     val searching = stream.streammux.tv.searchesStream(meta, playVideo, !isSeriesApi || nextToWatch != null)
                     val locked = isPlayEnabled && missingPlan != null && !searching
-                    val waiting = isPlayEnabled && !locked && searching
+                    // The preview goes on as the film, so a press need not wait for the search.
+                    val film = stream.streammux.tv.LocalFilmBehind.current
+                    val goesOn = missingPlan == null && film?.canContinue(playVideo?.id ?: meta.id) == true
+                    // Pressed, and the preview kept behind the trailer is about to show.
+                    val starting = film?.continuing == true && !film.previewSeen
+                    val waiting = isPlayEnabled && !locked && (starting || searching && !goesOn)
                     if (com.nuvio.tv.BuildConfig.STREAMMUX) stream.streammux.tv.look.TitleWords(
                         meta, playVideo, meta.imdbRating.takeUnless { hideMetaInfoImdb }, tmdbRating, isTrailerPlaying,
                         playButtonFocusRequester,

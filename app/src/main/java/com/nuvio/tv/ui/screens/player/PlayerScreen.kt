@@ -240,14 +240,16 @@ fun PlayerScreen(
     onPlayRecommendation: (PostPlayRecommendation, manualSelection: Boolean) -> Unit = { _, _ -> },
     onOpenRecommendationDetails: (PostPlayRecommendation) -> Unit = {},
     onOpenPartyMedia: (PartyMedia) -> Unit = {},
-    film: stream.streammux.tv.FilmBehind? = null
+    film: stream.streammux.tv.FilmAhead? = null
 ) {
+    @Suppress("NAME_SHADOWING")
+    val film = film ?: viewModel.light
     val uiState by viewModel.uiState.collectAsState()
     // A film behind its title's page: only its picture, and the remote belongs to the page.
     val unwatched = film != null && !film.watched
     if (film != null) {
         DisposableEffect(film, viewModel) {
-            film.attach({ viewModel.exoPlayer }, viewModel::onFilmWatched)
+            film.attach({ viewModel.exoPlayer }, viewModel.controller::saveLightLeftAt, viewModel::onFilmWatched)
             onDispose {}
         }
         LaunchedEffect(uiState.showLoadingOverlay, film.onScreen) {
@@ -717,6 +719,10 @@ fun PlayerScreen(
             .focusRequester(containerFocusRequester)
             .focusable(enabled = uiState.error == null && !unwatched)
             .onPreviewKeyEvent { keyEvent ->
+                if (film != null && !unwatched && film.continuing) return@onPreviewKeyEvent stream.streammux.tv.keyWhileContinuing(film, keyEvent.nativeKeyEvent) {
+                    viewModel.light?.giveUp()
+                    exitPlayer()
+                }
                 // Consume the confirm KEY_UP that opened the subtitle timing dialog before
                 // the newly focused "Sync" button can treat it as a second click. Preview
                 // is required: after open, focus moves into the dialog so onKeyEvent on
@@ -1294,7 +1300,9 @@ fun PlayerScreen(
             }
         }
 
-        if (unwatched) return@Box
+        viewModel.light?.let { Box(Modifier.fillMaxSize().zIndex(3f)) { stream.streammux.tv.LightOver(it, exitPlayer) } }
+        // Until its picture is out, a film whose light version plays shows nothing of its own.
+        if (unwatched || film?.continuing == true) return@Box
 
         if (!exitDispatched) {
             PostPlayRecommendationOverlay(

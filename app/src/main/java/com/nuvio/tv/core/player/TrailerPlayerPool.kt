@@ -72,6 +72,20 @@ class TrailerPlayerPool @Inject constructor(
     }
 
     private var _player: ExoPlayer? = null
+
+    /** Where the shared player draws, when it has a layer of its own. */
+    var surface: java.lang.ref.WeakReference<android.view.View>? = null
+
+    /** Lowers the sound of [videoUrl] to nothing over [overMs] and leaves it paused. */
+    suspend fun fadeOut(videoUrl: String, overMs: Long) {
+        val player = _player?.takeIf { loadedVideoUrl == videoUrl } ?: return
+        val steps = 8
+        for (step in steps - 1 downTo 0) {
+            runCatching { player.volume = step / steps.toFloat() }
+            delay(overMs / steps)
+        }
+        runCatching { player.playWhenReady = false }
+    }
     private var owner: Any? = null
     private var loadedVideoUrl: String? = null
     private var ownerLetterboxZoom: Float? = null

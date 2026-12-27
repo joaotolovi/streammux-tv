@@ -104,6 +104,7 @@ class PlayerViewModel @Inject constructor(
     private val serverStreams: com.nuvio.tv.data.mediaserver.ServerStreams,
     private val usenetSourceSettings: com.nuvio.tv.core.usenet.UsenetSourceSettings,
     partyRepository: com.nuvio.tv.core.party.PartyRepository,
+    private val lightStart: stream.streammux.tv.LightStart,
     @javax.inject.Named("addonPermissive") streamMuxHttp: okhttp3.OkHttpClient,
     profileManager: com.nuvio.tv.core.profile.ProfileManager,
     savedStateHandle: SavedStateHandle
@@ -111,6 +112,9 @@ class PlayerViewModel @Inject constructor(
 
     // Set for a film that starts behind its title's page (FilmBehind); null for every other playback.
     private val filmGate = stream.streammux.tv.FilmGate.take(savedStateHandle.get<String>("streamUrl"))
+
+    /** Set when Play opened this player and the title's light version may start before it. */
+    internal val light = lightStart.takeIf { filmGate?.play == true }
 
     init {
         // Release trailer player codec resources so the full-screen player can
@@ -167,7 +171,7 @@ class PlayerViewModel @Inject constructor(
     )
 
     init {
-        if (filmGate == null) controller.bindParty()
+        if (filmGate?.watched != false) controller.bindParty()
     }
 
     private var appAway = false
@@ -359,6 +363,7 @@ class PlayerViewModel @Inject constructor(
 
     override fun onCleared() {
         postPlayRecommendationController.stop()
+        lightStart.left(filmGate)
         presence.stop(handedOver = filmGate?.handedOver == true)
         controller.onCleared()
         // Allow the trailer player to be re-created when returning to home screen.

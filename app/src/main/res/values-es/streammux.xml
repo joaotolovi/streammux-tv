@@ -51,8 +51,9 @@
     <string name="smx_behind">Al abrir un título</string>
     <string name="smx_behind_sub">Se reproduce solo detrás de la página. Pulsa OK para cambiar.</string>
     <string name="smx_behind_trailer">Tráiler</string>
-    <string name="smx_behind_film">Vista previa de la película</string>
+    <string name="smx_behind_film">Película</string>
     <string name="smx_behind_nothing">Desactivado</string>
     <string name="smx_cannot_play">No se pudo reproducir este título ahora.</string>
     <string name="smx_nothing_found">Nada para reproducir de este título ahora.</string>
+    <string name="smx_film_coming">Preparando la mejor calidad…</string>
 </resources>

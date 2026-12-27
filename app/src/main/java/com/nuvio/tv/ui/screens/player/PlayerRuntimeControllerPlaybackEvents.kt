@@ -29,6 +29,7 @@ import com.nuvio.tv.data.repository.SkipInterval
 import com.nuvio.tv.domain.model.WatchProgress
 import java.io.IOException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -895,6 +896,23 @@ internal fun PlayerRuntimeController.saveWatchProgress(naturalEnd: Boolean = fal
     saveWatchProgressInternal(currentPosition, duration, naturalEnd = naturalEnd)
 }
 
+/** The person left the light version of this film at [position]. */
+internal fun PlayerRuntimeController.saveLightLeftAt(position: Long) {
+    val duration = getEffectiveDuration(position)
+    if (isShortPlaceholderDuration(duration)) return
+    if (duration > 0L) return saveWatchProgressInternal(position, duration, lightLeft = true)
+    // The film has told no length yet: the one known from before goes on.
+    val id = contentId?.takeIf { it.isNotEmpty() } ?: return
+    val season = currentSeason
+    val episode = currentEpisode
+    scope.launch(kotlinx.coroutines.NonCancellable) {
+        val saved = if (season != null && episode != null) watchProgressRepository.getEpisodeProgress(id, season, episode, profileId)
+        else watchProgressRepository.getProgress(id, profileId)
+        val known = kotlinx.coroutines.withTimeoutOrNull(1_000L) { saved.firstOrNull() }?.duration ?: 0L
+        saveWatchProgressInternal(position, known, lightLeft = true)
+    }
+}
+
 internal fun PlayerRuntimeController.getEffectiveDuration(position: Long): Long {
     val playerDuration = currentPlaybackDurationMs()
     val effectiveDuration = maxOf(playerDuration, lastKnownDuration)
@@ -996,9 +1014,11 @@ internal fun PlayerRuntimeController.saveWatchProgressInternal(
     position: Long,
     duration: Long,
     syncRemote: Boolean = true,
-    naturalEnd: Boolean = false
+    naturalEnd: Boolean = false,
+    // The light version was left before the film took over.
+    lightLeft: Boolean = false
 ) {
-    if (unwatched) return
+    if (unwatched && !lightLeft) return
     // Another title of the disc, an extra, is not the item's progress.
     if (isPlayingDiscExtra()) return
     if (contentType.equals("cloud", ignoreCase = true)) {

@@ -545,7 +545,8 @@ fun MetaDetailsScreen(
     if (film != null) DisposableEffect(film, viewModel) {
         film.endPreview = { viewModel.onEvent(MetaDetailsEvent.OnTrailerEnded) }
         film.restPage = { viewModel.onEvent(MetaDetailsEvent.OnLifecyclePause) }
-        onDispose { film.endPreview = {}; film.restPage = {} }
+        film.startPreview = viewModel::playKeptPreview
+        onDispose { film.endPreview = {}; film.restPage = {}; film.startPreview = {} }
     }
     val posterCardCornerRadiusDp by viewModel.posterCardCornerRadiusDp.collectAsStateWithLifecycle()
     val effectiveAutoplayEnabled by viewModel.effectiveAutoplayEnabled.collectAsStateWithLifecycle(
@@ -1207,7 +1208,7 @@ fun MetaDetailsScreen(
                     isTrailerPlaying = uiState.isTrailerPlaying,
                     isBackgroundTrailerPlaying = uiState.isBackgroundTrailerPlaying,
                     pauseBackgroundTrailerOnScroll = uiState.pauseBackgroundTrailerOnScroll,
-                    isTrailerPaused = isTrailerPaused,
+                    isTrailerPaused = isTrailerPaused || film?.paused == true,
                     showTrailerControls = uiState.showTrailerControls,
                     hideLogoDuringTrailer = uiState.hideLogoDuringTrailer,
                     trailerButtonEnabled = uiState.trailerButtonEnabled && !uiState.trailerUrl.isNullOrBlank(),

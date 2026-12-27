@@ -105,16 +105,17 @@ internal fun PlayerRuntimeController.preparePlaybackBeforeStart(
         // seek to be silently skipped — the player would start from 0:00
         // or hang in buffering after a late seek.
         val partyPositionMs = partyResumePositionMs()
+        var startAt = 0L
         if (streamFallbackResumePosition != null) {
             pendingResumeProgress = null
             _uiState.update { it.copy(pendingSeekPosition = streamFallbackResumePosition) }
         } else if (partyPositionMs != null) {
             pendingResumeProgress = null
             _uiState.update { it.copy(pendingSeekPosition = partyPositionMs) }
-        } else if (unwatched && contentId != null) {
-            // The scene the preview shows, which is already where the person stopped.
+        } else if (contentId != null && filmGate?.start()?.also { startAt = it } != null) {
+            // Ahead of the scene the light version shows, which began where the person stopped.
             pendingResumeProgress = currentWatchProgress(
-                contentId!!, contentType ?: "movie", filmGate?.startAtMs ?: 0L, 0L, System.currentTimeMillis()
+                contentId!!, contentType ?: "movie", startAt, 0L, System.currentTimeMillis()
             )
         } else if (loadSavedProgress) {
             recordLoadingDiagnosticEvent(

@@ -631,6 +631,7 @@ internal fun PlayerRuntimeController.initializePlayer(
                 )
                 DefaultLoadControl.Builder()
                     .setBackBuffer(1_500, /* retainBackBufferFromKeyframe = */ true)
+                    .apply { stream.streammux.tv.bufferBytes()?.let(::setTargetBufferBytes) }
                     .build()
             }
             _loadControl = loadControl

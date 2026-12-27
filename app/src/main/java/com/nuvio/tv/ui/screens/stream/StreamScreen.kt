@@ -137,6 +137,10 @@ fun StreamScreen(
     onStreamSelected: (StreamPlaybackInfo) -> Unit,
     onAutoPlayResolved: (StreamPlaybackInfo) -> Unit
 ) {
+    val openPlayer: (StreamPlaybackInfo) -> Unit = { info ->
+        viewModel.light.hand(viewModel, info.url)
+        onAutoPlayResolved(info)
+    }
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val watchProgress by viewModel.watchProgress.collectAsStateWithLifecycle()
     val resumeProgress = streamResumeProgress(watchProgress, startFromBeginning)
@@ -300,7 +304,7 @@ fun StreamScreen(
                 else -> {
                     scope.coroutineLaunch {
                         viewModel.onInternalPlayerLaunching(playbackInfo)
-                        onAutoPlayResolved(playbackInfo)
+                        openPlayer(playbackInfo)
                     }
                 }
             }
@@ -404,7 +408,7 @@ fun StreamScreen(
                 }
                 else -> {
                     viewModel.onInternalPlayerLaunching(playbackInfo)
-                    onAutoPlayResolved(playbackInfo)
+                    openPlayer(playbackInfo)
                     viewModel.onEvent(StreamScreenEvent.OnAutoPlayConsumed)
                 }
             }
@@ -440,6 +444,8 @@ fun StreamScreen(
         uiState, dialogOpen = showPlayerChoiceDialog || showP2pConsentDialog, again = viewModel::searchAgain, leave = onBackPress
     )
     val showOverlay = uiState.showDirectAutoPlayOverlay || uiState.externalPlayerOverlayVisible || searching
+
+    if (viewModel.light.continuing) return stream.streammux.tv.LightOnly(viewModel.light, onBackPress)
 
     Box(
         modifier = Modifier.fillMaxSize()
