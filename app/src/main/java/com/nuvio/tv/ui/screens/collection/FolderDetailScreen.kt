@@ -923,6 +923,9 @@ private fun RowsContent(
                             },
                             showSeeAll = catalogRow.hasMore && !catalogRow.isLoading,
                             seeAllLabel = loadMoreLabel,
+                            onLoadMore = if (com.nuvio.tv.BuildConfig.STREAMMUX) {
+                                { onLoadMoreCatalog(catalogRow.catalogId, catalogRow.addonId, catalogRow.apiType) }
+                            } else null,
                             showPosterLabels = true,
                             showAddonName = false,
                             showCatalogTypeSuffix = uiState.catalogTypeSuffixEnabled,

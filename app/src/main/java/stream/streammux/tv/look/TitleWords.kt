@@ -164,7 +164,7 @@ private fun minutesIn(raw: String): Int? {
     return (if (hours != null || minutes != null) (hours ?: 0) * 60 + (minutes ?: 0) else raw.filter(Char::isDigit).toIntOrNull())?.takeIf { it > 0 }
 }
 
-private fun hoursAndMinutes(total: Int): String? = when {
+internal fun hoursAndMinutes(total: Int): String? = when {
     total <= 0 -> null
     total < 60 -> "$total min"
     total % 60 == 0 -> "${total / 60} h"

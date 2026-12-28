@@ -547,6 +547,9 @@ private fun ClassicHomeRoute(
         onContinueWatchingPlayManually = onContinueWatchingPlayManually,
         showContinueWatchingManualPlayOption = showContinueWatchingManualPlayOption,
         onNavigateToCatalogSeeAll = onNavigateToCatalogSeeAll,
+        onLoadMoreCatalog = if (com.nuvio.tv.BuildConfig.STREAMMUX) remember(viewModel) {
+            { catalogId: String, addonId: String, type: String -> viewModel.onEvent(HomeEvent.OnLoadMoreCatalog(catalogId, addonId, type)) }
+        } else null,
         onNavigateToFolderDetail = onNavigateToFolderDetail,
         onMarkContinueWatchingWatched = remember(viewModel) {
             { item -> viewModel.onEvent(HomeEvent.OnMarkContinueWatchingWatched(item)) }

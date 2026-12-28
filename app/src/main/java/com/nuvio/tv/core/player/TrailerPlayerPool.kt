@@ -76,12 +76,24 @@ class TrailerPlayerPool @Inject constructor(
     /** Where the shared player draws, when it has a layer of its own. */
     var surface: java.lang.ref.WeakReference<android.view.View>? = null
 
+    /** Brings the sound of [videoUrl] up from nothing over [overMs]. */
+    suspend fun fadeIn(videoUrl: String, overMs: Long) {
+        val steps = 20
+        for (step in 1..steps) {
+            val player = _player?.takeIf { loadedVideoUrl == videoUrl } ?: return
+            // The ear hears the first steps most.
+            runCatching { player.volume = (step / steps.toFloat()).let { it * it } }
+            delay(overMs / steps)
+        }
+    }
+
     /** Lowers the sound of [videoUrl] to nothing over [overMs] and leaves it paused. */
     suspend fun fadeOut(videoUrl: String, overMs: Long) {
         val player = _player?.takeIf { loadedVideoUrl == videoUrl } ?: return
         val steps = 8
+        val from = player.volume
         for (step in steps - 1 downTo 0) {
-            runCatching { player.volume = step / steps.toFloat() }
+            runCatching { player.volume = from * step / steps }
             delay(overMs / steps)
         }
         runCatching { player.playWhenReady = false }

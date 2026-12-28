@@ -80,6 +80,7 @@ import com.nuvio.tv.domain.model.PosterShape
 import com.nuvio.tv.ui.util.formatAddonTypeLabel
 import com.nuvio.tv.ui.util.localizedContentType
 import com.nuvio.tv.ui.util.contentTextDirection
+import stream.streammux.tv.look.goesOn
 import androidx.compose.ui.platform.LocalContext
 
 @OptIn(ExperimentalTvMaterial3Api::class, ExperimentalComposeUiApi::class, ExperimentalFoundationApi::class)
@@ -90,6 +91,8 @@ fun CatalogRowSection(
     onSeeAll: () -> Unit = {},
     showSeeAll: Boolean = catalogRow.hasMore || catalogRow.items.size >= 15,
     seeAllLabel: String? = null,
+    /** Given, the row goes on by itself as its end comes near, and there is no "see all" card. */
+    onLoadMore: (() -> Unit)? = null,
     posterCardStyle: PosterCardStyle = PosterCardDefaults.Style,
     showPosterLabels: Boolean = true,
     showImdbRatings: Boolean = true,
@@ -125,6 +128,8 @@ fun CatalogRowSection(
     upFocusRequester: FocusRequester? = null,
     listState: LazyListState = rememberLazyListState(initialFirstVisibleItemIndex = initialScrollIndex)
 ) {
+    val offersSeeAll = showSeeAll && onLoadMore == null
+    if (onLoadMore != null) stream.streammux.tv.look.EndlessRow(listState, catalogRow, onLoadMore)
     val catalogRowKey = remember(catalogRow) { catalogRow.stableKey() }
     val rowItemIdentities = remember(catalogRow.items) { catalogRow.stableItemKeys() }
 
@@ -475,6 +480,8 @@ fun CatalogRowSection(
                         .then(directionalFocusModifier)
                         .then(
                             if (isNonFirstPlaceholder) Modifier.focusProperties { canFocus = false }
+                            // While the next titles come, the remote waits here instead of falling into another row.
+                            else if (onLoadMore != null && index == catalogRow.items.lastIndex) Modifier.focusProperties { right = FocusRequester.Cancel }
                             else Modifier
                         )
                         .then(
@@ -484,7 +491,7 @@ fun CatalogRowSection(
                 )
             }
 
-            if (!showSeeAll && catalogRow.isLoading) {
+            if (!offersSeeAll && (catalogRow.isLoading || onLoadMore != null && catalogRow.goesOn)) {
                 item(key = "${catalogRow.type}_${catalogRow.catalogId}_loading") {
                     val cardDepthStyle = LocalCardDepthStyle.current
                     val globalLandscape = LocalLandscapePosterMode.current
@@ -519,7 +526,7 @@ fun CatalogRowSection(
                     }
                 }
             }
-            if (showSeeAll) {
+            if (offersSeeAll) {
                 item(key = "${catalogRow.type}_${catalogRow.catalogId}_see_all") {
                     val cardDepthStyle = LocalCardDepthStyle.current
                     val globalLandscape = LocalLandscapePosterMode.current

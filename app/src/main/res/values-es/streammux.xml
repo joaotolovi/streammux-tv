@@ -56,4 +56,20 @@
     <string name="smx_cannot_play">No se pudo reproducir este título ahora.</string>
     <string name="smx_nothing_found">Nada para reproducir de este título ahora.</string>
     <string name="smx_film_coming">Preparando la mejor calidad…</string>
+    <string name="smx_search">Buscar</string>
+    <string name="smx_trending_today">Tendencias de hoy</string>
+    <string name="smx_genres">Géneros</string>
+    <string name="smx_hints">Sugerencias</string>
+    <string name="smx_space">espacio</string>
+    <string name="smx_erase">Borrar</string>
+    <string name="smx_with">Con %1$s</string>
+    <string name="smx_listening">Escuchando…</string>
+    <string name="smx_search_failed">No se pudo cargar. Intentando de nuevo…</string>
+    <string name="smx_search_nothing">Todavía no hay nada aquí.</string>
+    <string name="smx_search_nothing_for">No se encontró nada para “%1$s”</string>
+    <plurals name="smx_seasons">
+        <item quantity="one">%1$d temporada</item>
+        <item quantity="many">%1$d temporadas</item>
+        <item quantity="other">%1$d temporadas</item>
+    </plurals>
 </resources>

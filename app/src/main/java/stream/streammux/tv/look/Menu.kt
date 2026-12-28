@@ -132,13 +132,21 @@ internal fun MenuShade(width: Dp, solid: Float, strength: () -> Float, modifier:
     }
 )
 
+/** How far a page darkens the menu beside it, from 0 to 1, while something on it plays. Read it while drawing only. */
+internal object Lights {
+    val down = androidx.compose.runtime.mutableFloatStateOf(0f)
+}
+
 /** The closed menu: who is watching, the pages with the current one marked, and our symbol. */
 @Composable
 internal fun Rail(
     items: List<DrawerItem>, selectedRoute: String?, profile: String, profileColor: String, avatar: String?, showProfile: Boolean,
     onOpen: () -> Unit, modifier: Modifier = Modifier
 ) = BoxWithConstraints(
-    modifier.width(62.dp).fillMaxHeight().focusProperties { canFocus = false }.clickable(onClick = onOpen).padding(vertical = Edge)
+    modifier.width(62.dp).fillMaxHeight().graphicsLayer {
+        compositingStrategy = CompositingStrategy.ModulateAlpha
+        alpha = 1f - Lights.down.floatValue / 2
+    }.focusProperties { canFocus = false }.clickable(onClick = onOpen).padding(vertical = Edge)
 ) {
     if (showProfile && profile.isNotEmpty()) Box(Modifier.height(RowHeight).padding(start = 17.dp), Alignment.Center) {
         ProfileAvatarCircle(profile, profileColor, size = 28.dp, avatarImageUrl = avatar, imageCrossfade = false)

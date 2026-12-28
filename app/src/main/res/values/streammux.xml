@@ -56,4 +56,19 @@
     <string name="smx_cannot_play">This title could not be played right now.</string>
     <string name="smx_nothing_found">Nothing to play for this title right now.</string>
     <string name="smx_film_coming">Preparing the best quality…</string>
+    <string name="smx_search">Search</string>
+    <string name="smx_trending_today">Trending today</string>
+    <string name="smx_genres">Genres</string>
+    <string name="smx_hints">Suggestions</string>
+    <string name="smx_space">space</string>
+    <string name="smx_erase">Delete</string>
+    <string name="smx_with">With %1$s</string>
+    <string name="smx_listening">Listening…</string>
+    <string name="smx_search_failed">Could not load. Trying again…</string>
+    <string name="smx_search_nothing">Nothing here yet.</string>
+    <string name="smx_search_nothing_for">Nothing found for “%1$s”</string>
+    <plurals name="smx_seasons">
+        <item quantity="one">%1$d season</item>
+        <item quantity="other">%1$d seasons</item>
+    </plurals>
 </resources>

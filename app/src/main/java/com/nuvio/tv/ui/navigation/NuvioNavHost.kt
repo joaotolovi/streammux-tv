@@ -1358,6 +1358,14 @@ private fun PlaybackNavHost(
         }
 
         rootComposable(Screen.Search.route) { backStackEntry ->
+            // Written from the right, the page keeps upstream's search.
+            if (com.nuvio.tv.BuildConfig.STREAMMUX && !com.nuvio.tv.ui.util.isRtlLayout()) {
+                stream.streammux.tv.search.SearchPage { itemId, itemType, addonBaseUrl ->
+                    val heroBackdrop = stream.streammux.tv.look.Pictures.of(itemId)
+                    navController.navigate(Screen.Detail.createRoute(itemId = itemId, itemType = itemType, addonBaseUrl = addonBaseUrl, heroBackdropUrl = heroBackdrop))
+                }
+                return@rootComposable
+            }
             val searchViewModel: com.nuvio.tv.ui.screens.search.SearchViewModel =
                 androidx.hilt.navigation.compose.hiltViewModel(backStackEntry)
             SearchScreen(

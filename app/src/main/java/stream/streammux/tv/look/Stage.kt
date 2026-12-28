@@ -181,10 +181,10 @@ internal fun Lettering(logo: String?, name: String, room: DpSize, modifier: Modi
     }
 }
 
-private class Art(val image: ImageBitmap, val sinks: Boolean)
+internal class Art(val image: ImageBitmap, val sinks: Boolean)
 
 /** Many files carry an empty border, which would push the letters off the margin and away from the line below. */
-private fun trimmed(art: Bitmap): Bitmap {
+internal fun trimmed(art: Bitmap): Bitmap {
     val w = art.width; val h = art.height
     val all = IntArray(w * h).also { art.getPixels(it, 0, w, 0, 0, w, h) }
     fun inked(x: Int, y: Int) = all[y * w + x] ushr 24 > 24
@@ -196,7 +196,7 @@ private fun trimmed(art: Bitmap): Bitmap {
 }
 
 /** True for dark letters with nothing bright beside them. A filled plate stays as it is: in white it would be a blank box. */
-private fun sinks(art: Bitmap): Boolean {
+internal fun sinks(art: Bitmap): Boolean {
     var inked = 0; var dark = 0; var bright = 0; var seen = 0
     val step = maxOf(1, art.width / 96)
     for (y in 0 until art.height step step) for (x in 0 until art.width step step) {

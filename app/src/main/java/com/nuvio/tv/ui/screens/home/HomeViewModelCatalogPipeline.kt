@@ -701,6 +701,8 @@ internal fun HomeViewModel.loadMoreCatalogItemsPipeline(catalogId: String, addon
     viewModelScope.launch {
         val addon = addonsCache.find { it.id == addonId }
         if (addon == null) {
+            updateCatalogRow(key) { it.copy(isLoading = false) }
+            _loadingCatalogs.update { it - key }
             return@launch
         }
 
@@ -850,7 +852,7 @@ internal suspend fun HomeViewModel.updateCatalogRowsPipeline() {
         }
 
         val computedDisplayRows = orderedRows.map { row ->
-            val shouldKeepFullRowInModern = currentLayout == HomeLayout.MODERN
+            val shouldKeepFullRowInModern = currentLayout == HomeLayout.MODERN || com.nuvio.tv.BuildConfig.STREAMMUX && currentLayout == HomeLayout.CLASSIC
             val gridTruncateLimit = 24
             if (row.items.size > gridTruncateLimit && !shouldKeepFullRowInModern) {
                 val key = row.legacyKey()
